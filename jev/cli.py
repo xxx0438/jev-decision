@@ -214,6 +214,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_eval.add_argument("--confirmed-by", default=None, help="确认数据来源的人员姓名或代号")
     p_eval.add_argument("--confirmation-ref", default=None, help="书面授权或来源复核的凭据编号/说明")
+    p_eval.add_argument(
+        "--confirmation-evidence",
+        default=None,
+        help="本地来源确认证据文件；文件内容须包含被评测标注文件的 SHA-256",
+    )
+    p_eval.add_argument(
+        "--confirmation-sha256",
+        default=None,
+        help="记录在案的证据文件 SHA-256；与当前文件不一致时保持 未评测",
+    )
     _operator_args(p_eval)
 
     # labeling-check (desensitized RFQ labeling file check)
@@ -706,6 +716,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "confirmed": bool(args.confirm_real_source),
                 "confirmed_by": args.confirmed_by,
                 "confirmation_ref": args.confirmation_ref,
+                "evidence_file": args.confirmation_evidence,
+                "evidence_sha256": args.confirmation_sha256,
+                "dataset_path": args.input,
                 "confirming_operator": (
                     guard.operator.name if (args.confirm_real_source and guard.operator is not None) else None
                 ),

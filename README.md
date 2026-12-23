@@ -320,20 +320,26 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - HTTP 请求使用 `Authorization: Bearer <操作员令牌>`，浏览器页面可使用 HTTP Basic（密码填操作员令牌）。配置操作员后，审核记录中的 reviewer 一律写为已认证的操作员名称，表单或请求里填写的名字不会被采用。停用操作员（把 `enabled` 改为 `false`）无需重启即可生效。
 - CLI 示例：`JEV_OPERATORS_FILE=operators.json JEV_OPERATOR_TOKEN=... python3 -m jev inquiries review 1 --status approved --operator alice`；`python3 -m jev operators list` 列出名称和角色；`python3 -m jev operators log --db data/inquiryos.db` 查看操作记录。
 - 未配置操作员文件时，本机单用户用法和共享令牌行为保持不变。
-- 这只是本地团队部署的最小访问控制，不是生产级多租户托管：能直接读写数据库文件和操作员文件的本机用户仍可绕过 CLI 检查，操作员文件需要用文件系统权限保护；stdio MCP 服务的导入也没有接入操作员认证。
+- 这只是本地团队部署的最小访问控制，不是生产级多租户托管：能直接读写数据库文件和操作员文件的本机用户仍可绕过 CLI 检查，操作员文件需要用文件系统权限保护；stdio MCP 服务的导入现已接入操作员认证（见下文）。
 
 ### 评测状态、访问控制补洞与防直接改库
 - `evaluate` 不再把演示、示例或合成数据标成“已评测”。只有每一条计分记录都被 `labeling-check` 接受为真实脱敏 RFQ 行，并且由具名人员确认来源（`--confirm-real-source --confirmed-by <姓名> --confirmation-ref <凭据>`）时，才输出 `已按人工标注评测`。仅凭文件自己声明的 `origin: real_desensitized` 不够；记录带 demo/example/synthetic 标记时，即使声明为真实也不算。其他情况下状态保持 `未评测`，一致率单独放在 `demo_consistency` 中，并标明不是真实评测。
 - `evaluate --db` 使用询盘库中的人工审核作为标注，但库中没有标注规范要求的来源、脱敏和标注人信息，因此始终保持 `未评测`。
 - 真实评测成立时，`classification_metrics` 给出分类字段各类别的精确率、召回率和误报数；无法计算时在输出中说明原因。1–5 分的序数字段不计算精确率/召回率。
 - 配置操作员文件后，CLI `inquiries import`、`inquiries load-demo` 和 `evaluate` 也要求操作员认证并按角色授权（导入和评测允许 admin、reviewer），结果写入操作记录，拒绝时退出码为 3。未配置操作员文件时行为不变。
-- 已知缺口：stdio MCP 服务的 `jev_import_inquiry` 仍未接入操作员认证；MCP 需要调用方传入操作员身份和令牌，这不是一行复用现有检查就能完成的，因此本次没有修改 MCP 代码。配置了操作员文件的团队部署中，不要把 MCP 服务开放给不应导入数据的调用方。
+- stdio MCP 服务的 jev_import_inquiry 此前没有接入操作员认证，现已接入，见下文“来源证据文件、MCP 导入访问控制与哈希链”。
 - SQLite 触发器阻止直接 `UPDATE`/`DELETE` `reviews`，并阻止直接 `DELETE` `classifications`；`classifications` 只允许在追加新版本时把旧版本的 `is_latest` 从 1 改为 0。旧数据库在下次打开时会自动加上这些触发器。能直接修改数据库文件的人仍可删除触发器或替换文件，所以这不是密码学意义上的不可篡改；备份和文件权限仍需要保护。
 - `inquiry_classification` 默认 confidence 仍为 0.84，来自 10,000 次合成模拟，是模拟默认值，不是真实准确率，也不是模型概率。目前仍没有真实客户 RFQ 和真实标注集，评测状态保持 `未评测`，Jev 尚未达到商用标准。
 
 ### REPLACE 绕过修复、触发器检查与来源确认说明
 - 之前 SQLite 默认关闭 recursive_triggers，直接对数据库执行 INSERT OR REPLACE / REPLACE INTO 可以用相同 id 改写已保存的分类或审核记录。现在应用打开的每个连接都设置 recursive_triggers = ON，并新增 BEFORE INSERT 触发器：新行如果与已有主键相同，或与 classifications 的唯一键 (inquiry_id, scenario, version) 相同，就中止写入。即使外部工具以默认设置（recursive_triggers 关闭）打开数据库，这类 REPLACE 也会被拒绝。正常追加、再次审核、追加新版本、备份和恢复不受影响。
 - inquiries check 现在检查 6 个追加式触发器是否存在、是否仍会中止写入；缺少或被换成不中止的触发器时，ok 为 false，退出码为 2，并列出 missing_append_only_triggers / weakened_append_only_triggers。检查不能证明触发器缺失期间记录没有被改过，也不是密码学意义上的防篡改证据。能直接修改数据库文件的人仍可删除触发器后改数据，所以这些保护不是不可绕过的。
-- MCP 工具 jev_get_inquiry 的描述和 plugin/README.md 不再无保留地写 immutable，改为说明追加式保护由触发器实现、不是密码学保护、能修改数据库文件的人可以绕过。MCP 功能没有变化，MCP 导入仍未接入操作员认证。
+- MCP 工具 jev_get_inquiry 的描述和 plugin/README.md 不再无保留地写 immutable，改为说明追加式保护由触发器实现、不是密码学保护、能修改数据库文件的人可以绕过。当时 MCP 功能没有变化；MCP 导入的操作员认证在后续提交中补上，见下文。
 - evaluate 的来源确认是调用者自己的声明。输出中的 source_confirmation 现在带 independently_verified: false 和 claim_type: caller_claim；配置了操作员并且带确认参数时，confirming_operator 记录已认证的操作员。Jev 不能证明数据来自真实 RFQ。演示、示例、合成数据仍然不会成为真实评测。
+- Jev 仍未达到商用标准。
+
+### 来源证据文件、MCP 导入访问控制与哈希链
+- evaluate 的真实评测现在除了 --confirm-real-source、--confirmed-by、--confirmation-ref，还需要 --confirmation-evidence <本地证据文件> 和 --confirmation-sha256 <记录在案的证据文件 SHA-256>。证据文件必须存在，当前 SHA-256 必须与记录值一致，并且文件内容必须包含被评测标注文件的 SHA-256，否则保持 未评测。只填自由文本的确认人和凭据不再足够。带 demo/example/synthetic 标记的数据仍然保持 未评测。即使有存储的证据文件和匹配的哈希，也只说明记录的文件没有变化，不是数据来自真实客户 RFQ 的独立证明；能写证据文件的人仍可自己制作它。目前没有真实 RFQ。
+- 配置操作员文件后，stdio MCP 服务的 jev_import_inquiry 也使用同一套操作员认证和角色检查（admin、reviewer 可导入）。操作员名称和令牌从 MCP 服务进程的环境变量 JEV_OPERATOR_NAME 和 JEV_OPERATOR_TOKEN 读取；拒绝或成功都写入 <数据库>.access-audit.jsonl，channel 为 mcp。没有新增 MCP 工具，工具列表不变。未配置操作员文件时行为不变。stdio 服务的环境由启动它的本机客户端决定，这仍是本地团队部署的访问控制，不是托管级隔离。
+- 新增追加式哈希链 append_only_chain：每次写入 classifications 或 reviews 都会追加一个链接，链接摘要包含上一个摘要和该行内容（不含 is_latest）。inquiries check 会重新计算并比对，报告 hash_chain.status 为 ok、mismatch 或 not_initialized；mismatch 时 ok 为 false，退出码 2。因此在触发器被删除期间改写、删除或插入的分类或审核记录，在应用重新打开并恢复触发器之后仍能被发现，除非哈希链本身也被一起重写。哈希链与数据在同一个数据库文件中，能修改该文件的人可以同时改数据和重建哈希链，所以它是防篡改线索，不是密码学证明。引入哈希链之前已有的记录，在应用首次打开时按当时的内容建立基线，之前发生的改动无法追溯。旧数据库没有哈希链时，check 报告 not_initialized，不会因此判为失败；备份和恢复会一起复制哈希链。
 - Jev 仍未达到商用标准。

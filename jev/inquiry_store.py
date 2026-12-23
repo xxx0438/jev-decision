@@ -180,6 +180,61 @@ WHEN NEW.id IS NOT NULL AND EXISTS (SELECT 1 FROM reviews WHERE id = NEW.id)
 BEGIN
     SELECT RAISE(ABORT, 'reviews are append-only: INSERT OR REPLACE would rewrite an existing review');
 END;
+
+-- Append-only hash chain over classifications and reviews. Each inserted row adds one link whose
+-- digest covers the previous digest and the row content (is_latest excluded, because superseding
+-- an older version legitimately flips it). inquiries check recomputes the chain, so rows changed,
+-- deleted, or inserted while the triggers were absent no longer match. The chain lives in the same
+-- database file: someone who can edit the file can rewrite rows and rebuild the chain, so this is
+-- tamper evidence against unnoticed edits, not cryptographic proof.
+CREATE TABLE IF NOT EXISTS append_only_chain (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_table TEXT NOT NULL,
+    row_id INTEGER NOT NULL,
+    content_json TEXT NOT NULL,
+    prev_digest TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    UNIQUE (source_table, row_id)
+);
+CREATE TABLE IF NOT EXISTS append_only_chain_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    initialized_at TEXT NOT NULL,
+    baseline_links INTEGER NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS classifications_chain_after_insert
+AFTER INSERT ON classifications
+BEGIN
+    INSERT INTO append_only_chain (source_table, row_id, content_json, prev_digest, digest)
+    VALUES ('classifications', NEW.id, json_array(NEW.id, NEW.inquiry_id, NEW.version, NEW.scenario, NEW.backend, NEW.mode, NEW.model, NEW.decision_json, NEW.envelope_json, NEW.probabilities_available, NEW.inquiry_type, NEW.customer_type, NEW.industry, NEW.product_category, NEW.buying_stage, NEW.purchase_intent_score, NEW.urgency_score, NEW.is_spam, NEW.triage_inquiry_type, NEW.triage_next_branch, NEW.triage_priority, NEW.created_at), COALESCE((SELECT digest FROM append_only_chain ORDER BY seq DESC LIMIT 1), '0000000000000000000000000000000000000000000000000000000000000000'),
+            jev_sha256(COALESCE((SELECT digest FROM append_only_chain ORDER BY seq DESC LIMIT 1), '0000000000000000000000000000000000000000000000000000000000000000') || '|' || 'classifications' || '|' || NEW.id || '|' || json_array(NEW.id, NEW.inquiry_id, NEW.version, NEW.scenario, NEW.backend, NEW.mode, NEW.model, NEW.decision_json, NEW.envelope_json, NEW.probabilities_available, NEW.inquiry_type, NEW.customer_type, NEW.industry, NEW.product_category, NEW.buying_stage, NEW.purchase_intent_score, NEW.urgency_score, NEW.is_spam, NEW.triage_inquiry_type, NEW.triage_next_branch, NEW.triage_priority, NEW.created_at)));
+END;
+
+CREATE TRIGGER IF NOT EXISTS reviews_chain_after_insert
+AFTER INSERT ON reviews
+BEGIN
+    INSERT INTO append_only_chain (source_table, row_id, content_json, prev_digest, digest)
+    VALUES ('reviews', NEW.id, json_array(NEW.id, NEW.inquiry_id, NEW.classification_id, NEW.reviewer, NEW.status, NEW.corrected_fields_json, NEW.effective_decision_json, NEW.note, NEW.created_at), COALESCE((SELECT digest FROM append_only_chain ORDER BY seq DESC LIMIT 1), '0000000000000000000000000000000000000000000000000000000000000000'),
+            jev_sha256(COALESCE((SELECT digest FROM append_only_chain ORDER BY seq DESC LIMIT 1), '0000000000000000000000000000000000000000000000000000000000000000') || '|' || 'reviews' || '|' || NEW.id || '|' || json_array(NEW.id, NEW.inquiry_id, NEW.classification_id, NEW.reviewer, NEW.status, NEW.corrected_fields_json, NEW.effective_decision_json, NEW.note, NEW.created_at)));
+END;
+
+CREATE TRIGGER IF NOT EXISTS append_only_chain_no_update
+BEFORE UPDATE ON append_only_chain
+BEGIN
+    SELECT RAISE(ABORT, 'append_only_chain is append-only: UPDATE is not allowed');
+END;
+CREATE TRIGGER IF NOT EXISTS append_only_chain_no_delete
+BEFORE DELETE ON append_only_chain
+BEGIN
+    SELECT RAISE(ABORT, 'append_only_chain is append-only: DELETE is not allowed');
+END;
+CREATE TRIGGER IF NOT EXISTS append_only_chain_no_replace_insert
+BEFORE INSERT ON append_only_chain
+WHEN (NEW.seq IS NOT NULL AND EXISTS (SELECT 1 FROM append_only_chain WHERE seq = NEW.seq))
+  OR EXISTS (SELECT 1 FROM append_only_chain WHERE source_table = NEW.source_table AND row_id = NEW.row_id)
+BEGIN
+    SELECT RAISE(ABORT, 'append_only_chain is append-only: INSERT OR REPLACE would rewrite an existing link');
+END;
 """
 
 FILTER_FIELDS = (
@@ -211,6 +266,69 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+
+GENESIS_DIGEST = "0000000000000000000000000000000000000000000000000000000000000000"
+CHAIN_COLUMNS = {
+    "classifications": ('id', 'inquiry_id', 'version', 'scenario', 'backend', 'mode', 'model', 'decision_json', 'envelope_json', 'probabilities_available', 'inquiry_type', 'customer_type', 'industry', 'product_category', 'buying_stage', 'purchase_intent_score', 'urgency_score', 'is_spam', 'triage_inquiry_type', 'triage_next_branch', 'triage_priority', 'created_at'),
+    "reviews": ('id', 'inquiry_id', 'classification_id', 'reviewer', 'status', 'corrected_fields_json', 'effective_decision_json', 'note', 'created_at'),
+}
+
+
+def _sqlite_sha256(*parts: Any) -> str:
+    h = hashlib.sha256()
+    for p in parts:
+        h.update(("" if p is None else str(p)).encode("utf-8"))
+    return h.hexdigest()
+
+
+def chain_digest(prev: str, table: str, row_id: int, content_json: str) -> str:
+    return _sqlite_sha256(prev + "|" + table + "|" + str(row_id) + "|" + content_json)
+
+
+def row_content_json(table: str, row: Any) -> str:
+    return json.dumps([row[c] for c in CHAIN_COLUMNS[table]], ensure_ascii=False, separators=(",", ":"))
+
+
+def _ensure_chain_baseline(conn: sqlite3.Connection) -> None:
+    """Create the baseline links for rows that existed before the hash chain was introduced.
+
+    Rows are baselined in classifications-by-id then reviews-by-id order. The baseline records the
+    rows as they are when the chain is first created; it cannot show changes made before that.
+    """
+    if conn.execute("SELECT 1 FROM append_only_chain_meta WHERE id = 1").fetchone() is not None:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if conn.execute("SELECT 1 FROM append_only_chain_meta WHERE id = 1").fetchone() is None:
+            baseline = 0
+            linked = {
+                (r[0], r[1]) for r in conn.execute("SELECT source_table, row_id FROM append_only_chain")
+            }
+            for table in ("classifications", "reviews"):
+                cols = ", ".join(CHAIN_COLUMNS[table])
+                for row in conn.execute(f"SELECT {cols} FROM {table} ORDER BY id").fetchall():
+                    if (table, row["id"]) in linked:
+                        continue
+                    prev_row = conn.execute(
+                        "SELECT digest FROM append_only_chain ORDER BY seq DESC LIMIT 1"
+                    ).fetchone()
+                    prev = prev_row[0] if prev_row else GENESIS_DIGEST
+                    content = row_content_json(table, row)
+                    conn.execute(
+                        "INSERT INTO append_only_chain (source_table, row_id, content_json, prev_digest, digest) "
+                        "VALUES (?,?,?,?,?)",
+                        (table, row["id"], content, prev, chain_digest(prev, table, row["id"], content)),
+                    )
+                    baseline += 1
+            conn.execute(
+                "INSERT INTO append_only_chain_meta (id, initialized_at, baseline_links) VALUES (1, ?, ?)",
+                (_now(), baseline),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
 def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     path = Path(db_path)
     if str(path) != ":memory:":
@@ -223,6 +341,7 @@ def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     try:
         conn = sqlite3.connect(str(path))
         conn.row_factory = sqlite3.Row
+        conn.create_function("jev_sha256", -1, _sqlite_sha256, deterministic=True)
         # Make implicit REPLACE deletes fire DELETE triggers too.
         conn.execute("PRAGMA recursive_triggers = ON")
         conn.execute("PRAGMA foreign_keys = ON")
@@ -231,6 +350,7 @@ def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
             # FULL sync keeps committed reviews/imports durable across OS crashes.
             conn.execute("PRAGMA synchronous = FULL")
         conn.executescript(SCHEMA)
+        _ensure_chain_baseline(conn)
     except sqlite3.DatabaseError as exc:
         if conn is not None:
             conn.close()

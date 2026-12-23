@@ -56,6 +56,67 @@ def _open_existing(path: Path) -> sqlite3.Connection:
     return conn
 
 
+
+def _verify_hash_chain(path: Path) -> Dict[str, Any]:
+    """Recompute the append-only hash chain and compare it with classifications and reviews."""
+    from . import inquiry_store as st
+
+    note = (
+        "The hash chain detects classification or review rows that were changed, deleted, or inserted while the "
+        "append-only triggers were absent, unless the chain itself was rebuilt. It is stored in the same database "
+        "file, so someone who can edit the file can rewrite rows and rebuild the chain; it is tamper evidence, not "
+        "cryptographic proof. Rows that existed before the chain was created are baselined as they were then."
+    )
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "append_only_chain" not in tables or "append_only_chain_meta" not in tables or not conn.execute(
+            "SELECT 1 FROM append_only_chain_meta WHERE id = 1"
+        ).fetchone():
+            return {"status": "not_initialized", "note": note + " Open the database once with the application to create it."}
+        problems: List[str] = []
+        links = conn.execute("SELECT * FROM append_only_chain ORDER BY seq").fetchall()
+        prev = st.GENESIS_DIGEST
+        linked: Dict[Any, Any] = {}
+        for link in links:
+            table = link["source_table"]
+            if table not in st.CHAIN_COLUMNS:
+                problems.append(f"link {link['seq']}: unknown table {table!r}")
+                continue
+            if link["prev_digest"] != prev:
+                problems.append(f"link {link['seq']}: prev_digest does not match the previous link")
+            if st.chain_digest(link["prev_digest"], table, link["row_id"], link["content_json"]) != link["digest"]:
+                problems.append(f"link {link['seq']}: digest does not match its content")
+            prev = link["digest"]
+            cols = ", ".join(st.CHAIN_COLUMNS[table])
+            row = conn.execute(f"SELECT {cols} FROM {table} WHERE id = ?", (link["row_id"],)).fetchone()
+            key = (table, link["row_id"])
+            linked[key] = True
+            if row is None:
+                problems.append(f"{table} row {link['row_id']} was deleted after it was recorded in the chain")
+            elif st.row_content_json(table, row) != link["content_json"]:
+                problems.append(f"{table} row {link['row_id']} changed after it was recorded in the chain")
+        for table in ("classifications", "reviews"):
+            if table not in tables:
+                continue
+            for (rid,) in conn.execute(f"SELECT id FROM {table} ORDER BY id").fetchall():
+                if (table, rid) not in linked:
+                    problems.append(f"{table} row {rid} is not recorded in the chain (inserted outside the application?)")
+        meta = conn.execute("SELECT baseline_links FROM append_only_chain_meta WHERE id = 1").fetchone()
+        return {
+            "status": "ok" if not problems else "mismatch",
+            "links": len(links),
+            "baseline_links": meta[0] if meta else None,
+            "head_digest": prev,
+            "problems": problems[:50],
+            "note": note,
+        }
+    except sqlite3.DatabaseError as exc:
+        return {"status": "error", "error": str(exc), "note": note}
+    finally:
+        conn.close()
+
 def check_database(db_path: str | Path) -> Dict[str, Any]:
     """Run SQLite integrity and foreign-key checks and report table counts."""
     path = Path(db_path)
@@ -85,12 +146,14 @@ def check_database(db_path: str | Path) -> Dict[str, Any]:
         t for t in REQUIRED_APPEND_ONLY_TRIGGERS
         if t in triggers and "RAISE(ABORT" not in triggers[t].upper().replace(" ", "")
     ]
+    chain = _verify_hash_chain(path)
     ok = (
         integrity == ["ok"]
         and not fk_violations
         and not missing
         and not missing_triggers
         and not weakened_triggers
+        and chain["status"] in ("ok", "not_initialized")
     )
     return {
         "database": str(path),
@@ -104,6 +167,7 @@ def check_database(db_path: str | Path) -> Dict[str, Any]:
             "Checks that the append-only triggers exist and still abort. It cannot prove that rows were never "
             "changed while triggers were absent, and it is not cryptographic tamper evidence."
         ),
+        "hash_chain": chain,
         "journal_mode": journal,
         "counts": counts,
     }

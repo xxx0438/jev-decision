@@ -89,7 +89,23 @@ class TestRealEvaluationGate(EvalBase):
     def test_eligible_rows_with_named_confirmation_are_evaluated_with_metrics(self):
         rows = [labeling_row("R-1"), labeling_row("R-2", labels={"inquiry_type": "spam", "is_spam": True})]
         p = self.write("lab.json", {"dataset_origin": "real_desensitized", "records": rows})
-        r = evaluate_file(p, source_confirmation=CONFIRM)
+        import hashlib
+
+        ev = self.dir / "evidence.txt"
+        ev.write_text(
+            "fixture evidence, not a real customer authorization; dataset sha256 "
+            + hashlib.sha256(Path(p).read_bytes()).hexdigest(),
+            encoding="utf-8",
+        )
+        conf = dict(
+            CONFIRM,
+            evidence_file=str(ev),
+            evidence_sha256=hashlib.sha256(ev.read_bytes()).hexdigest(),
+            dataset_path=str(p),
+        )
+        bare = evaluate_file(p, source_confirmation=CONFIRM)
+        self.assertFalse(bare["evaluated"])
+        r = evaluate_file(p, source_confirmation=conf)
         self.assertTrue(r["evaluated"])
         self.assertEqual(r["evaluation_status"], "已按人工标注评测")
         self.assertNotIn("demo_consistency", r)

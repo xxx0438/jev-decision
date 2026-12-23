@@ -259,57 +259,21 @@ class JevMCPServer:
                     conn.close()
 
             if name == "jev_import_inquiry":
-                mode = str(args.get("mode") or "paste").strip().lower()
-                is_demo = bool(args.get("is_demo", False))
-                demo_label = args.get("demo_label")
-                source_name = str(args.get("source_name") or f"mcp_{mode}")
-                conn = store.connect(self.db_path)
+                guard = self._authorize_import()
+                if guard is not None and guard[0] is not None:
+                    return True, guard[0]
+                operator = guard[1] if guard is not None else None
                 try:
-                    if mode == "paste":
-                        res = store.import_paste(
-                            conn,
-                            subject=str(args.get("subject") or ""),
-                            body=str(args.get("body") or ""),
-                            sender=str(args.get("sender") or ""),
-                            company=str(args.get("company") or ""),
-                            received_at=str(args.get("received_at") or ""),
-                            is_demo=is_demo,
-                            demo_label=demo_label,
-                            source_name=source_name,
-                            backend=self.backend,
-                        )
-                    elif mode == "eml":
-                        eml_text = args.get("eml")
-                        if not isinstance(eml_text, str) or not eml_text.strip():
-                            return True, {"error": "validation_error", "message": "'eml' must be a non-empty string."}
-                        res = store.import_eml_bytes(
-                            conn,
-                            eml_text.encode("utf-8"),
-                            source_name=source_name,
-                            is_demo=is_demo,
-                            demo_label=demo_label,
-                            backend=self.backend,
-                        )
-                    elif mode == "csv":
-                        csv_text = args.get("csv")
-                        if not isinstance(csv_text, str) or not csv_text.strip():
-                            return True, {"error": "validation_error", "message": "'csv' must be a non-empty string."}
-                        res = store.import_csv_text(
-                            conn,
-                            csv_text,
-                            source_name=source_name,
-                            is_demo=is_demo,
-                            demo_label=demo_label,
-                            backend=self.backend,
-                        )
-                    else:
-                        return True, {
-                            "error": "validation_error",
-                            "message": f"Unknown mode {mode!r}. Use paste, eml, or csv.",
-                        }
-                    return False, res
-                finally:
-                    conn.close()
+                    is_error, payload = self._import_inquiry(args)
+                except Exception:
+                    if operator is not None:
+                        self._log_import(operator, "failed")
+                    raise
+                if operator is not None:
+                    self._log_import(operator, "failed" if is_error else "ok")
+                    if isinstance(payload, dict) and not is_error:
+                        payload["operator"] = operator.name
+                return is_error, payload
 
             if name == "jev_list_schemas":
                 reg = get_schema_registry()
@@ -332,6 +296,105 @@ class JevMCPServer:
             return True, {"error": type(exc).__name__, "message": str(exc)}
 
         return True, {"error": "unknown_tool", "message": f"Unknown tool: {name}"}
+
+    def _authorize_import(self):
+        """Reuse the operator registry check for MCP imports when operators are configured.
+
+        The stdio server is started by the local client, so the operator name and token come from
+        JEV_OPERATOR_NAME and JEV_OPERATOR_TOKEN in the server environment. Returns None when no
+        operators file is configured, otherwise (error_payload_or_None, operator_or_None).
+        """
+        import os
+
+        from .access_control import (
+            OPERATOR_TOKEN_ENV,
+            AccessControlError,
+            AccessDenied,
+            authorize,
+            load_registry,
+            record_action,
+        )
+
+        try:
+            registry = load_registry(None)
+        except AccessControlError as exc:
+            return {"error": "access_control_error", "message": str(exc)}, None
+        if registry is None:
+            return None
+        name = os.environ.get("JEV_OPERATOR_NAME")
+        try:
+            op = registry.authenticate_named(name, os.environ.get(OPERATOR_TOKEN_ENV))
+            authorize(op, "import")
+        except AccessDenied as exc:
+            record_action(
+                self.db_path,
+                action="import",
+                operator=None,
+                outcome="denied",
+                channel="mcp",
+                reason=exc.reason,
+                detail={"claimed_operator": name} if name else None,
+            )
+            return {"error": "access_denied", "action": "import", "message": str(exc)}, None
+        return None, op
+
+    def _log_import(self, operator, outcome: str) -> None:
+        from .access_control import record_action
+
+        record_action(self.db_path, action="import", operator=operator, outcome=outcome, channel="mcp")
+
+    def _import_inquiry(self, args: Dict[str, Any]) -> Tuple[bool, Any]:
+            mode = str(args.get("mode") or "paste").strip().lower()
+            is_demo = bool(args.get("is_demo", False))
+            demo_label = args.get("demo_label")
+            source_name = str(args.get("source_name") or f"mcp_{mode}")
+            conn = store.connect(self.db_path)
+            try:
+                if mode == "paste":
+                    res = store.import_paste(
+                        conn,
+                        subject=str(args.get("subject") or ""),
+                        body=str(args.get("body") or ""),
+                        sender=str(args.get("sender") or ""),
+                        company=str(args.get("company") or ""),
+                        received_at=str(args.get("received_at") or ""),
+                        is_demo=is_demo,
+                        demo_label=demo_label,
+                        source_name=source_name,
+                        backend=self.backend,
+                    )
+                elif mode == "eml":
+                    eml_text = args.get("eml")
+                    if not isinstance(eml_text, str) or not eml_text.strip():
+                        return True, {"error": "validation_error", "message": "'eml' must be a non-empty string."}
+                    res = store.import_eml_bytes(
+                        conn,
+                        eml_text.encode("utf-8"),
+                        source_name=source_name,
+                        is_demo=is_demo,
+                        demo_label=demo_label,
+                        backend=self.backend,
+                    )
+                elif mode == "csv":
+                    csv_text = args.get("csv")
+                    if not isinstance(csv_text, str) or not csv_text.strip():
+                        return True, {"error": "validation_error", "message": "'csv' must be a non-empty string."}
+                    res = store.import_csv_text(
+                        conn,
+                        csv_text,
+                        source_name=source_name,
+                        is_demo=is_demo,
+                        demo_label=demo_label,
+                        backend=self.backend,
+                    )
+                else:
+                    return True, {
+                        "error": "validation_error",
+                        "message": f"Unknown mode {mode!r}. Use paste, eml, or csv.",
+                    }
+                return False, res
+            finally:
+                conn.close()
 
     def handle_message(self, msg: Any) -> Optional[Dict[str, Any]]:
         """Process one decoded JSON-RPC 2.0 request/notification. Returns None for notifications."""

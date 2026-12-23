@@ -19,6 +19,7 @@ effective (human-corrected) values, and ``rejected`` reviews are not labels.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import sqlite3
@@ -334,6 +335,76 @@ def classification_metrics(samples: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_confirmation_evidence(conf: Optional[Dict[str, Any]], dataset_path: Optional[str | Path]) -> Dict[str, Any]:
+    """Check that the source confirmation points at a stored local evidence file with a recorded hash.
+
+    The evidence file must exist, its current SHA-256 must equal the recorded --confirmation-sha256,
+    and the evidence file must contain the SHA-256 of the labeling file being evaluated, so it is tied
+    to this dataset. None of this proves the data is a real customer RFQ.
+    """
+    info: Dict[str, Any] = {
+        "evidence_file": None,
+        "evidence_sha256_recorded": None,
+        "evidence_sha256_current": None,
+        "dataset_sha256": None,
+        "evidence_binds_dataset": False,
+        "problems": [],
+    }
+    conf = conf or {}
+    evidence = conf.get("evidence_file")
+    recorded = (conf.get("evidence_sha256") or "").strip().lower() or None
+    info["evidence_sha256_recorded"] = recorded
+    if dataset_path is not None and Path(dataset_path).is_file():
+        info["dataset_sha256"] = _sha256_file(Path(dataset_path))
+    if not evidence:
+        info["problems"].append(
+            "confirmation_evidence_missing: --confirmation-evidence <local evidence file> is required; "
+            "free-text --confirmed-by/--confirmation-ref alone is not enough."
+        )
+        return info
+    info["evidence_file"] = str(evidence)
+    ep = Path(evidence)
+    if not ep.is_file():
+        info["problems"].append(f"confirmation_evidence_missing: evidence file not found: {ep}")
+        return info
+    current = _sha256_file(ep)
+    info["evidence_sha256_current"] = current
+    if not recorded:
+        info["problems"].append(
+            "confirmation_evidence_hash_missing: --confirmation-sha256 <recorded SHA-256 of the evidence file> is required."
+        )
+    elif recorded != current:
+        info["problems"].append(
+            "confirmation_evidence_hash_changed: the evidence file hash does not match the recorded --confirmation-sha256."
+        )
+    if dataset_path is None:
+        info["problems"].append("confirmation_evidence_unbound: store evaluation has no labeling file to bind.")
+    elif info["dataset_sha256"] is None:
+        info["problems"].append("confirmation_evidence_unbound: labeling file not found for binding.")
+    else:
+        try:
+            text = ep.read_text(encoding="utf-8", errors="replace").lower()
+        except OSError as exc:
+            text = ""
+            info["problems"].append(f"confirmation_evidence_unreadable: {exc}")
+        if info["dataset_sha256"] in text:
+            info["evidence_binds_dataset"] = True
+        elif not any(p.startswith("confirmation_evidence_unreadable") for p in info["problems"]):
+            info["problems"].append(
+                "confirmation_evidence_not_bound_to_dataset: the evidence file does not contain the SHA-256 of "
+                "this labeling file."
+            )
+    return info
+
+
 def _confirmation_problems(conf: Optional[Dict[str, Any]]) -> List[str]:
     if not conf or not conf.get("confirmed"):
         return [
@@ -405,6 +476,13 @@ def _score(
                 "by labeling-check as real desensitized RFQ rows (see real_evaluation_eligibility)."
             )
     blockers.extend(_confirmation_problems(source_confirmation))
+    evidence_info = None
+    if not store_source:
+        evidence_info = check_confirmation_evidence(
+            source_confirmation, (source_confirmation or {}).get("dataset_path") or source.get("path")
+        )
+        if source_confirmation and source_confirmation.get("confirmed"):
+            blockers.extend(evidence_info["problems"])
 
     agreement = _agreement(samples)
     real = not blockers
@@ -422,13 +500,17 @@ def _score(
                 "confirmation_ref": (source_confirmation or {}).get("confirmation_ref"),
                 "confirming_operator": (source_confirmation or {}).get("confirming_operator"),
                 "independently_verified": False,
+                "evidence": (
+                    {k: v for k, v in evidence_info.items() if k != "problems"} if evidence_info is not None else None
+                ),
                 "claim_type": "caller_claim",
                 "note": (
                     "The source confirmation is a claim made by the caller (--confirmed-by / --confirmation-ref). "
                     "A self-declared origin of real_desensitized is not proof either. Jev records the claim, and the "
                     "authenticated operator when operators are configured, but cannot verify that the data is real, "
                     "authorized, or desensitized. A real evaluation status therefore depends on the honesty of that "
-                    "human confirmation."
+                    "human confirmation. A stored evidence file with a matching hash only shows that the recorded "
+                    "file has not changed; it is not independent proof that the data is a real customer RFQ."
                 ),
             },
         }
