@@ -29,7 +29,7 @@ Jev 是为 MachineryAEO 开发的本地决策程序。它接收自然语言或�
 ## 目录结构
 
 ```text
-/workspace/jev-decision/
+jev-decision/
 ├── README.md                  # 本说明文档
 ├── pyproject.toml             # 轻量打包配置（纯 Python 标准库，无第三方强依赖）
 ├── docs/
@@ -62,11 +62,25 @@ Jev 是为 MachineryAEO 开发的本地决策程序。它接收自然语言或�
 
 ## 运行方式（零外部依赖，Python 3.10+）
 
-在 `/workspace/jev-decision/` 目录下直接运行（无需安装第三方包）：
+Jev 命令行（`jev/` 包）只用 Python 标准库，无需安装第三方包。克隆本仓库后，在仓库根目录运行下面的命令：
+
+```bash
+git clone https://github.com/xxx0438/jev-decision.git
+cd jev-decision
+```
+
+也可以安装成 `jev` 命令（同样不需要第三方依赖）：
+
+```bash
+python3 -m pip install .
+jev triage --input examples/inputs/inquiry_triage_01_rfq_icp.json
+```
+
+下文的 `python3 -m jev ...` 都可以换成 `jev ...`。仓库里的 `app/` 是 Inquiry Intelligence 平台骨架，它需要额外依赖，见文末。
 
 ### 1. 询盘/CRM 单条分拣（`triage`）
 ```bash
-cd /workspace/jev-decision
+cd jev-decision
 python3 -m jev triage --input examples/inputs/inquiry_triage_01_rfq_icp.json
 ```
 
@@ -77,9 +91,9 @@ python3 -m jev batch \
   --input examples/inputs/inquiry_triage_batch.csv \
   --output examples/outputs/inquiry_triage_batch_csv.jsonl
 
-# 只读分拣本机 HubSpot 导出 CSV（不修改源文件）
+# 只读分拣 HubSpot 导出的 CSV（不修改源文件）；把路径换成你自己的导出文件
 python3 -m jev batch \
-  --input /workspace/hubspot-import/hubspot_import_page1.csv \
+  --input path/to/hubspot_export.csv \
   --output examples/outputs/hubspot_page1_triage_readonly_demo.jsonl
 ```
 
@@ -152,7 +166,7 @@ HTTP 接口：
 ## 运行测试
 
 ```bash
-cd /workspace/jev-decision
+cd jev-decision
 python3 -m unittest discover -s tests -v
 ```
 
@@ -186,7 +200,7 @@ requirements.lock.txt             # 固定版本的完整依赖清单
 ### 安装依赖
 
 ```bash
-cd /workspace/jev-decision
+cd jev-decision
 uv venv .venv --python 3.13          # 已创建可跳过
 uv pip install --python .venv/bin/python -r requirements.lock.txt
 ```
@@ -194,7 +208,7 @@ uv pip install --python .venv/bin/python -r requirements.lock.txt
 ### 启动应用
 
 ```bash
-cd /workspace/jev-decision
+cd jev-decision
 .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 curl http://127.0.0.1:8000/api/v1/health
 ```
@@ -210,7 +224,7 @@ curl http://127.0.0.1:8000/api/v1/health
 ### 测试
 
 ```bash
-cd /workspace/jev-decision
+cd jev-decision
 .venv/bin/python -m pytest -q                 # 全部 pytest（含原有 Jev 测试 + Stage 0 测试）
 python3 -m unittest discover -s tests -v      # 原有 Jev 测试（系统 Python，无需依赖）
 ```
