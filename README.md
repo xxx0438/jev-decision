@@ -353,5 +353,10 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
   - 引入哈希链之前发生的改动无法追溯：旧库首次建立基线时记录的是当时的内容。
   - 只翻转 classifications 的 `is_latest` 不在哈希链范围内，这是设计如此，因为追加新版本时本来就会把旧版本的 `is_latest` 从 1 改为 0。
   - 因此哈希链只能作为篡改线索，不是防篡改证明。数据库文件和备份仍需用文件权限保护。
-- 外部 SQLite 连接追加记录：以前哈希链触发器调用只在应用连接上注册的 `jev_sha256` 函数，所以没有注册该函数的外部连接（例如 `sqlite3` 命令行）连普通 INSERT 追加 classifications 或 reviews 也会失败。现在链触发器改用纯 SQL 实现的 SHA-256，计算结果与原来完全相同，外部连接不注册任何函数也能正常追加，追加后的链仍能被 `inquiries check` 校验。INSERT OR REPLACE / REPLACE INTO 改写已有记录、UPDATE、DELETE 仍然被原来的触发器阻止。应用打开旧数据库时会重建这两个链触发器。纯 SQL 实现使用 `unhex()`，需要 SQLite 3.41 或更高版本。能修改数据库文件的人仍可删除触发器，所以上述限制不变。
+- 外部 SQLite 连接追加记录：以前哈希链触发器调用只在应用连接上注册的 `jev_sha256` 函数，所以没有注册该函数的外部连接（例如 `sqlite3` 命令行）连普通 INSERT 追加 classifications 或 reviews 也会失败。现在链触发器改用纯 SQL 实现的 SHA-256，计算结果与原来完全相同，外部连接不注册任何函数也能正常追加，追加后的链仍能被 `inquiries check` 校验。INSERT OR REPLACE / REPLACE INTO 改写已有记录、UPDATE、DELETE 仍然被原来的触发器阻止。应用打开旧数据库时会重建这两个链触发器。能修改数据库文件的人仍可删除触发器，所以上述限制不变。
+- Jev 仍未达到商用标准。
+
+### 准确率字段改名与旧版 SQLite 兼容
+- 字段改名：`evaluate` 输出中原来的 `real_world_accuracy` 已改名为 `labeled_accuracy_on_caller_claimed_source`，并同时输出 `labeled_accuracy_on_caller_claimed_source_note` 说明其含义。旧字段名即使在状态文字说明“调用方声明、未经独立核实”的情况下，单独摘出来仍像是实测的真实准确率，所以删除了旧字段名，没有保留兼容字段。该字段的取值规则不变：只有指标被计算时才有数值，否则为 `null`；带 demo/example/synthetic 标记的数据仍为 `未评测`，该字段为 `null`。这个数值是 Jev 预测与所给人工标注的平均维度一致率；来源确认和证据文件仍是调用方声明，Jev 无法独立核实数据是否真实，因此它不是实测的真实世界准确率。`labeling-check` 输出中的同名字段也改为 `labeled_accuracy_on_caller_claimed_source`，始终为 `null`。依赖旧字段名的调用方需要改读新字段名。
+- 旧版 SQLite：哈希链的纯 SQL SHA-256 以前用 `unhex()` 生成长度字节，而 `unhex()` 从 SQLite 3.41 才有，所以在 SQLite 3.40.1 上 `inquiries load-demo` 和应用自身写入、外部连接追加都会因 `no such function: unhex` 失败。现在改为从 256 字节的常量 blob 中按字节值取一个字节，不再调用 `unhex()`，摘要结果与原来完全相同。已在 SQLite 3.40.1、3.41.0 和 3.46.1 上实测：load-demo、应用写入和未注册 `jev_sha256` 的外部连接追加都成功，链摘要与 Python 重算一致，`inquiries check` 为 ok；INSERT OR REPLACE / REPLACE INTO、UPDATE、DELETE 仍被阻止。由旧版本写入的数据库在应用打开时会重建链触发器。链触发器仍使用 JSON 函数（SQLite 3.38 起默认内置），低于 3.40.1 的版本没有测试。
 - Jev 仍未达到商用标准。

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -100,7 +101,7 @@ class TestStatusWording(Base):
         self.assertTrue(r["evaluated"])
         self.assertEqual(r["evaluation_status"], CALLER_CLAIM_STATUS)
         self.assertIsNotNone(r["classification_metrics"])
-        self.assertIsNotNone(r["real_world_accuracy"])
+        self.assertIsNotNone(r["labeled_accuracy_on_caller_claimed_source"])
 
     def test_cli_output_uses_caller_claim_status(self):
         p = self.write_labeled("lab.json", [labeling_row("R-1")])
@@ -249,6 +250,161 @@ class TestExternalAppendWithoutFunction(Base):
         finally:
             conn.close()
         self.assertEqual(maint.check_database(self.db)["hash_chain"]["status"], "ok")
+
+
+NEW_ACCURACY_FIELD = "labeled_accuracy_on_caller_claimed_source"
+
+
+class TestAccuracyFieldName(Base):
+    def test_evaluated_output_has_no_real_world_accuracy_field(self):
+        p = self.write_labeled("lab.json", [labeling_row("R-1"), labeling_row("R-2")])
+        r = evaluate_file(p, source_confirmation=self.caller_written_evidence(p))
+        self.assertTrue(r["evaluated"])
+        self.assertNotIn("real_world_accuracy", r)
+        self.assertIsNotNone(r[NEW_ACCURACY_FIELD])
+        self.assertEqual(r[NEW_ACCURACY_FIELD], r["mean_dimension_accuracy"])
+        note = r[NEW_ACCURACY_FIELD + "_note"]
+        self.assertIn("caller", note)
+        self.assertIn("not measured real-world accuracy", note)
+        self.assertNotIn("real_world_accuracy", json.dumps(r))
+
+    def test_cli_output_has_no_real_world_accuracy_field(self):
+        p = self.write_labeled("lab.json", [labeling_row("R-1")])
+        conf = self.caller_written_evidence(p)
+        out = subprocess.run(
+            [sys.executable, "-m", "jev", "evaluate", "--input", str(p), "--confirm-real-source",
+             "--confirmed-by", conf["confirmed_by"], "--confirmation-ref", conf["confirmation_ref"],
+             "--confirmation-evidence", conf["evidence_file"], "--confirmation-sha256", conf["evidence_sha256"]],
+            cwd=ROOT, capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("real_world_accuracy", out.stdout)
+        r = json.loads(out.stdout)
+        self.assertIn(NEW_ACCURACY_FIELD, r)
+
+    def test_demo_marked_data_new_field_is_null_and_not_evaluated(self):
+        p = self.write_labeled("demo.json", [labeling_row("D-1", example=True), labeling_row("D-2", is_demo=True)])
+        r = evaluate_file(p, source_confirmation=self.caller_written_evidence(p))
+        self.assertFalse(r["evaluated"])
+        self.assertEqual(r["evaluation_status"], "未评测")
+        self.assertIsNone(r.get(NEW_ACCURACY_FIELD))
+        self.assertNotIn("real_world_accuracy", r)
+        r = evaluate_file(ROOT / "examples/demo/inquiryos_demo_100.json")
+        self.assertEqual(r["evaluation_status"], "未评测")
+        self.assertIsNone(r.get(NEW_ACCURACY_FIELD))
+        self.assertNotIn("real_world_accuracy", r)
+
+    def test_labeling_check_uses_new_field_name(self):
+        from jev.labeling import check_labeling_file
+        p = self.write_labeled("lab.json", [labeling_row("R-1")])
+        r = check_labeling_file(p)
+        self.assertNotIn("real_world_accuracy", r)
+        self.assertIsNone(r[NEW_ACCURACY_FIELD])
+
+
+OLD_SQLITE_LIBS = {
+    "3.40.1": os.environ.get("JEV_TEST_SQLITE_3401_LIB", "/tmp/jvdafP/libsq3400100.so"),
+    "3.41.0": os.environ.get("JEV_TEST_SQLITE_3410_LIB", "/tmp/jvdafP/libsq3410000.so"),
+}
+
+OLD_SQLITE_PROBE = r"""
+import json, os, sqlite3, subprocess, sys
+from jev import inquiry_store as st
+from jev import inquiry_maintenance as maint
+db = sys.argv[1]
+out = {"sqlite": sqlite3.sqlite_version}
+conn = st.connect(db); conn.close()
+r = subprocess.run([sys.executable, "-m", "jev", "inquiries", "load-demo", "--db", db], capture_output=True, text=True)
+out["load_demo"] = r.returncode
+out["load_demo_err"] = r.stderr[-300:]
+raw = sqlite3.connect(db)
+out["external_has_function"] = True
+try:
+    raw.execute("SELECT jev_sha256('x')")
+except sqlite3.OperationalError:
+    out["external_has_function"] = False
+try:
+    raw.execute("INSERT INTO reviews (inquiry_id, reviewer, status, corrected_fields_json, effective_decision_json, note, created_at) VALUES (1, 'ext', 'approved', '{}', '{}', ?, 't')", ("外部追加" * 30,))
+    raw.execute("INSERT INTO classifications (inquiry_id, version, is_latest, scenario, backend, mode, decision_json, envelope_json, created_at) VALUES (1, 77, 0, 'inquiry_classification', 'heuristic', 'rules', '{}', '{}', 't')")
+    raw.commit()
+    out["external_append"] = "ok"
+except Exception as e:
+    out["external_append"] = str(e)
+blocked = {}
+for name, sql in {
+    "replace": "INSERT OR REPLACE INTO reviews (id, inquiry_id, status, corrected_fields_json, effective_decision_json, created_at) SELECT id, inquiry_id, 'rejected', corrected_fields_json, effective_decision_json, created_at FROM reviews WHERE id = 1",
+    "update": "UPDATE reviews SET status = 'rejected'",
+    "delete": "DELETE FROM reviews",
+    "delete_classification": "DELETE FROM classifications",
+}.items():
+    try:
+        raw.execute(sql); raw.commit(); blocked[name] = "SUCCEEDED"
+    except sqlite3.DatabaseError as e:
+        raw.rollback(); blocked[name] = str(e)
+out["blocked"] = blocked
+out["unhex_in_schema"] = raw.execute("SELECT count(*) FROM sqlite_master WHERE sql LIKE '%unhex%'").fetchone()[0]
+raw.row_factory = sqlite3.Row
+bad = 0
+for link in raw.execute("SELECT * FROM append_only_chain ORDER BY seq").fetchall():
+    t = link["source_table"]
+    row = raw.execute("SELECT " + ", ".join(st.CHAIN_COLUMNS[t]) + " FROM " + t + " WHERE id = ?", (link["row_id"],)).fetchone()
+    content = st.row_content_json(t, row)
+    if st.chain_digest(link["prev_digest"], t, link["row_id"], content) != link["digest"] or content != link["content_json"]:
+        bad += 1
+out["links"] = raw.execute("SELECT count(*) FROM append_only_chain").fetchone()[0]
+out["mismatch"] = bad
+raw.close()
+res = maint.check_database(db)
+out["check_ok"] = res["ok"]
+out["chain_status"] = res["hash_chain"]["status"]
+print(json.dumps(out))
+"""
+
+
+class TestChainSqlAvoidsUnhex(Base):
+    def test_schema_and_stored_triggers_do_not_use_unhex(self):
+        self.assertNotIn("unhex", store.SCHEMA.lower())
+        db = str(self.dir / "nohex.db")
+        store.connect(db).close()
+        conn = sqlite3.connect(db)
+        try:
+            sqls = [s or "" for (s,) in conn.execute("SELECT sql FROM sqlite_master").fetchall()]
+        finally:
+            conn.close()
+        self.assertTrue(any("chain_after_insert" in s for s in sqls))
+        for s in sqls:
+            self.assertNotIn("unhex", s.lower())
+
+    def _run_with_lib(self, version, lib):
+        db = str(self.dir / ("old_" + version + ".db"))
+        env = dict(os.environ, LD_PRELOAD=lib, PYTHONPATH=str(ROOT))
+        proc = subprocess.run([sys.executable, "-c", OLD_SQLITE_PROBE, db], cwd=ROOT, env=env,
+                              capture_output=True, text=True, timeout=180)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["sqlite"], version)
+        self.assertEqual(out["load_demo"], 0, out["load_demo_err"])
+        self.assertFalse(out["external_has_function"])
+        self.assertEqual(out["external_append"], "ok")
+        for name, msg in out["blocked"].items():
+            self.assertIn("append-only", msg, name)
+        self.assertEqual(out["unhex_in_schema"], 0)
+        self.assertGreater(out["links"], 200)
+        self.assertEqual(out["mismatch"], 0)
+        self.assertTrue(out["check_ok"])
+        self.assertEqual(out["chain_status"], "ok")
+
+    def test_sqlite_3_40_1_load_demo_and_external_append_work(self):
+        lib = OLD_SQLITE_LIBS["3.40.1"]
+        if sys.platform != "linux" or not Path(lib).exists():
+            self.skipTest("SQLite 3.40.1 shared library not available for LD_PRELOAD")
+        self._run_with_lib("3.40.1", lib)
+
+    def test_sqlite_3_41_0_load_demo_and_external_append_work(self):
+        lib = OLD_SQLITE_LIBS["3.41.0"]
+        if sys.platform != "linux" or not Path(lib).exists():
+            self.skipTest("SQLite 3.41.0 shared library not available for LD_PRELOAD")
+        self._run_with_lib("3.41.0", lib)
 
 
 if __name__ == "__main__":

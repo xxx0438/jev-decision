@@ -490,7 +490,12 @@ def _score(
         {
             "evaluated": real,
             "evaluation_status": EVALUATED_LABELED if real else NOT_EVALUATED,
-            "real_world_accuracy": agreement["mean_dimension_accuracy"] if real else None,
+            "labeled_accuracy_on_caller_claimed_source": agreement["mean_dimension_accuracy"] if real else None,
+            "labeled_accuracy_on_caller_claimed_source_note": (
+                "Mean dimension agreement between Jev predictions and the supplied labels. When it is not null, the "
+                "source confirmation and the evidence file are claims made by the caller and have not been "
+                "independently verified, so this is not measured real-world accuracy. The former field name was removed because it suggested otherwise."
+            ),
             "demo_records_scored": demo_scored,
             "demo_only": demo_scored == len(samples),
             "real_evaluation_blockers": blockers,

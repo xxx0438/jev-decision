@@ -367,7 +367,7 @@ def check_labeling_file(
         "records": details,
         "evaluated": False,
         "evaluation_status": NOT_EVALUATED,
-        "real_world_accuracy": None,
+        "labeled_accuracy_on_caller_claimed_source": None,
         "default_confidence": SIMULATION_DEFAULT_CONFIDENCE,
         "default_confidence_note": (
             "0.84 is the default from a 10,000-run synthetic simulation; it is not real-world accuracy "

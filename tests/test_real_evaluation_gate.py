@@ -61,7 +61,7 @@ class TestRealEvaluationGate(EvalBase):
                 r = evaluate_store(conn, source_confirmation=conf)
                 self.assertFalse(r["evaluated"])
                 self.assertEqual(r["evaluation_status"], "未评测")
-                self.assertIsNone(r["real_world_accuracy"])
+                self.assertIsNone(r["labeled_accuracy_on_caller_claimed_source"])
                 self.assertFalse(r["demo_consistency"]["is_real_evaluation"])
                 self.assertIsNone(r["classification_metrics"])
         finally:

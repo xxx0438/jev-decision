@@ -78,7 +78,7 @@ class TestLabelingCheck(Base):
         self.assertEqual(res["records_eligible_for_real_evaluation"], 0)
         self.assertFalse(res["evaluated"])
         self.assertEqual(res["evaluation_status"], "未评测")
-        self.assertIsNone(res["real_world_accuracy"])
+        self.assertIsNone(res["labeled_accuracy_on_caller_claimed_source"])
         self.assertNotIn("eligible_rows_agreement", res)
         rs = self.reasons(res)
         self.assertIn("non_real_origin", rs["A"])
@@ -109,7 +109,7 @@ class TestLabelingCheck(Base):
         self.assertEqual(res["eligible_rows_agreement"]["records"], 1)
         self.assertFalse(res["evaluated"])
         self.assertEqual(res["evaluation_status"], "未评测")
-        self.assertIsNone(res["real_world_accuracy"])
+        self.assertIsNone(res["labeled_accuracy_on_caller_claimed_source"])
         self.assertEqual(res["default_confidence"], 0.84)
 
     def test_duplicate_record_id(self):

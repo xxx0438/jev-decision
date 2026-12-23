@@ -109,7 +109,7 @@ python3 -m jev labeling-check --input path/to/labels.csv --db data/inquiryos.db 
 命令逐行检查并输出 JSON：
 
 - 以下行**不计入真实评测**，并列出原因：未标注；标注值无效或询盘输入无效；`origin` 为 synthetic / demo / example / simulated，或带 `is_demo`、`example`、`synthetic` 标记；`origin` 缺失或不认识；未确认脱敏（`desensitized` 不是 `true`）；仍含明显的邮箱、网址、电话、IP 或通讯账号；缺少 `labeler`；`adjudication_status` 为 `pending` 或无效；`record_id` 缺失或重复。
-- `evaluated` 始终为 `false`，`evaluation_status` 始终为 `未评测`，`real_world_accuracy` 始终为 `null`。对符合条件的行，命令会给出与人工标注的一致率（`eligible_rows_agreement`），但这不是已确认的真实评测结果：来源和脱敏声明需要人工确认。
+- `evaluated` 始终为 `false`，`evaluation_status` 始终为 `未评测`，`labeled_accuracy_on_caller_claimed_source` 始终为 `null`。（原字段名 `real_world_accuracy` 已删除，因为这个名字单独引用时像是实测的真实准确率。）对符合条件的行，命令会给出与人工标注的一致率（`eligible_rows_agreement`），但这不是已确认的真实评测结果：来源和脱敏声明需要人工确认。
 - `--db` 以只读方式打开询盘库，比较检查前后的询盘、分类和审核记录，报告 `original_predictions_unchanged`。命令不写入标注文件或数据库。
 - `--output` 不能指向标注文件本身。
 - `--strict`：存在无效行或残留标识信息时退出码为 2。
