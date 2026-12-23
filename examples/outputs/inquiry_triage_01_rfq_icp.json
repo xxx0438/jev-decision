@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "inquiry_triage",
+  "decision_id": "jev-537a82a96b62",
+  "decision": {
+    "is_icp": "yes",
+    "intent_level": "high",
+    "urgency": "high",
+    "worth_follow_up": true,
+    "next_branch": "sales_follow_up",
+    "inquiry_type": "rfq_quote",
+    "priority": "urgent"
+  },
+  "confidence": 0.9,
+  "reason_codes": [
+    "ICP_INDUSTRY_MATCH",
+    "ICP_EXPORT_SUPPLIER_SIGNAL",
+    "TECH_SPECS_OR_DRAWING_ATTACHED",
+    "RFQ_KEYWORDS_PRESENT",
+    "URGENT_DEADLINE_SIGNAL",
+    "CRM_STAGE_ACTIVE",
+    "HIGH_BUYING_INTENT"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

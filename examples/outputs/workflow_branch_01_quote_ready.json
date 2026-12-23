@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "workflow_branch",
+  "decision_id": "jev-95783c90a62a",
+  "decision": {
+    "branch": "send_quote_prep",
+    "can_auto_proceed": true,
+    "blocking_state": "none",
+    "next_sla_hours": 12
+  },
+  "confidence": 0.85,
+  "reason_codes": [
+    "QUOTE_READY_FOR_PREP"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

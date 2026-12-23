@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jev-decision"
+version = "0.1.0"
+description = "Jev local structured decision engine + Inquiry Intelligence platform (Stage 0)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    # Inquiry Intelligence（Stage 0 起使用；版本固定）
+    "fastapi==0.168.4",
+    "uvicorn==0.58.0",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "sqlalchemy==2.1.10",
+    "jinja2==3.1.6",
+    "python-multipart==0.0.37",
+    "httpx==0.29.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+]
+
+[project.scripts]
+jev = "jev.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["jev*", "app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

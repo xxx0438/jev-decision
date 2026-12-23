@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "routing",
+  "decision_id": "jev-8ed16f963353",
+  "decision": {
+    "target_type": "rule_service",
+    "target_node": "fast_local_rules",
+    "execution_tier": "tier_0_rule",
+    "requires_fallback": false,
+    "timeout_ms": 2000
+  },
+  "confidence": 0.87,
+  "reason_codes": [
+    "LOW_LATENCY_BUDGET",
+    "SIMPLE_DETERMINISTIC_REQUEST"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

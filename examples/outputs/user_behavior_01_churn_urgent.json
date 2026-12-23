@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "user_behavior",
+  "decision_id": "jev-3b62c30f402f",
+  "decision": {
+    "churn_risk_score": 95,
+    "churn_risk_level": "critical",
+    "purchase_intent_score": 10,
+    "purchase_intent_level": "none",
+    "complaint_urgency_score": 95,
+    "complaint_urgency_level": "critical",
+    "recommended_intervention": "urgent_support_escalation"
+  },
+  "confidence": 0.83,
+  "reason_codes": [
+    "INACTIVE_ACCOUNT_SIGNAL",
+    "CHURN_CANCELLATION_SIGNAL",
+    "COMPLAINT_ESCALATION_SIGNAL"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

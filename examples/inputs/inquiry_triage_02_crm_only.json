@@ -1,0 +1,12 @@
+{
+  "example": true,
+  "note": "示例：仅 CRM 记录输入（无邮件），信息不完整需人工核对",
+  "crm": {
+    "company": "Example Top Equipment Co.",
+    "industry": "待确认",
+    "country": "China",
+    "stage": "待人工核对（官网匹配不确定）",
+    "notes": "仅有店铺页，无公开邮箱，主营工程机械待核实",
+    "match_status": "uncertain match"
+  }
+}

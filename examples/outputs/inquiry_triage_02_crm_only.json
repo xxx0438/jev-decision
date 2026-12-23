@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "inquiry_triage",
+  "decision_id": "jev-9692d3dd2748",
+  "decision": {
+    "is_icp": "yes",
+    "intent_level": "low",
+    "urgency": "low",
+    "worth_follow_up": true,
+    "next_branch": "nurture",
+    "inquiry_type": "other",
+    "priority": "low"
+  },
+  "confidence": 0.76,
+  "reason_codes": [
+    "ICP_INDUSTRY_MATCH",
+    "CRM_MISSING_CONTACT_OR_MATCH_UNCERTAIN",
+    "LOW_BUYING_INTENT"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

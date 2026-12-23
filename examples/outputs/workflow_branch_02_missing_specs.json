@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "workflow_branch",
+  "decision_id": "jev-0a24a8c76f95",
+  "decision": {
+    "branch": "request_missing_info",
+    "can_auto_proceed": true,
+    "blocking_state": "missing_data",
+    "next_sla_hours": 24
+  },
+  "confidence": 0.87,
+  "reason_codes": [
+    "MISSING_REQUIRED_FIELDS"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "lead_qualification",
+  "decision_id": "jev-e610a7f0e73d",
+  "decision": {
+    "is_icp": "yes",
+    "icp_segment": "injection_molding",
+    "purchase_intent": "high",
+    "worth_follow_up": true,
+    "recommended_action": "immediate_outreach",
+    "priority": "urgent"
+  },
+  "confidence": 0.89,
+  "reason_codes": [
+    "ICP_INDUSTRY_MATCH",
+    "ICP_EXPORT_SUPPLIER_SIGNAL",
+    "RFQ_KEYWORDS_PRESENT",
+    "URGENT_DEADLINE_SIGNAL",
+    "HIGH_BUYING_INTENT"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

@@ -1,0 +1,17 @@
+# Inquiry Intelligence 容器编排模板
+# 注意：本机未安装 Docker，此文件尚未执行 docker compose 验证。
+services:
+  app:
+    build: .
+    image: inquiry-intelligence:stage0
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_HOST: "0.0.0.0"
+      DATABASE_URL: "sqlite:///./data/inquiry_intelligence.db"
+    volumes:
+      - ./data:/srv/inquiry-intelligence/data
+    restart: unless-stopped

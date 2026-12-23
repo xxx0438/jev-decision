@@ -1,0 +1,8 @@
+{
+  "example": true,
+  "request_text": "Perform multi-step root cause analysis and architecture redesign for our distributed quote pricing service.",
+  "complexity": "high",
+  "latency_budget_ms": 40000,
+  "requires_tools": false,
+  "sensitive": false
+}

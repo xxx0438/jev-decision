@@ -1,0 +1,8 @@
+{
+  "example": true,
+  "request_text": "Run regex and schema check on incoming JSON payload.",
+  "complexity": "low",
+  "latency_budget_ms": 200,
+  "requires_tools": false,
+  "sensitive": false
+}

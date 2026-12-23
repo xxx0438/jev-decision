@@ -1,0 +1,12 @@
+{
+  "example": true,
+  "state": "incomplete",
+  "quote_ready": false,
+  "missing_fields": [
+    "cad_drawing",
+    "target_quantity"
+  ],
+  "approval_required": false,
+  "risk_flag": false,
+  "sla_breached": false
+}

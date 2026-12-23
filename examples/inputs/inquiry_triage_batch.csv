@@ -1,0 +1,5 @@
+company,industry,country,stage,subject,body,sender,attachments,notes
+"Example Precision CNC Co.","CNC machining","Germany","Qualified","URGENT RFQ: 300 pcs CNC shafts","Need FOB quote and lead time urgently, CAD attached.","buyer@example-cnc.invalid","shaft_rev2.step","High-fit OEM buyer"
+"Example Sheet Metal Works","Sheet metal fabrication","USA","New","Question on bending tolerance","Can you hold +/-0.1mm tolerance on 304 stainless sheet metal?","eng@example-metal.invalid","","Technical inquiry"
+"Example Bulk SEO","Digital Marketing","Unknown","New","Boost your website with cheap backlinks","Guaranteed #1 Google ranking and bulk mailing! Unsubscribe here.","spam@example-seo.invalid","","Unsolicited pitch"
+"Example Loader Factory","Heavy equipment / mini excavator","China","待联系（未发送开发信）","","","","","Export supplier of mini excavators and skid steer loaders"

@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "routing",
+  "decision_id": "jev-f1ab76ac7030",
+  "decision": {
+    "target_type": "llm_reasoning",
+    "target_node": "reasoning_llm_node",
+    "execution_tier": "tier_3_heavy",
+    "requires_fallback": true,
+    "timeout_ms": 45000
+  },
+  "confidence": 0.86,
+  "reason_codes": [
+    "HIGH_COMPLEXITY_REASONING"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

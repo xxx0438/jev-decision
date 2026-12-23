@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "content_moderation",
+  "decision_id": "jev-948dddc85cc6",
+  "decision": {
+    "verdict": "block",
+    "is_spam": true,
+    "is_violation": false,
+    "risk_category": "spam",
+    "severity": "medium"
+  },
+  "confidence": 0.87,
+  "reason_codes": [
+    "UNSOLICITED_PROMO_OR_SPAM"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

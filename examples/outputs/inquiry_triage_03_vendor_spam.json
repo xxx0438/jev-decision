@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "inquiry_triage",
+  "decision_id": "jev-eae9cef5e72a",
+  "decision": {
+    "is_icp": "unknown",
+    "intent_level": "none",
+    "urgency": "low",
+    "worth_follow_up": false,
+    "next_branch": "discard_spam",
+    "inquiry_type": "spam",
+    "priority": "low"
+  },
+  "confidence": 0.92,
+  "reason_codes": [
+    "INSUFFICIENT_ICP_DATA",
+    "SPAM_SIGNAL_DETECTED",
+    "NO_BUYING_INTENT"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

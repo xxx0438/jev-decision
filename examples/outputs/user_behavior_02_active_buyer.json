@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "user_behavior",
+  "decision_id": "jev-e189f89809d3",
+  "decision": {
+    "churn_risk_score": 10,
+    "churn_risk_level": "low",
+    "purchase_intent_score": 90,
+    "purchase_intent_level": "high",
+    "complaint_urgency_score": 5,
+    "complaint_urgency_level": "none",
+    "recommended_intervention": "sales_assist"
+  },
+  "confidence": 0.83,
+  "reason_codes": [
+    "PRICING_OR_QUOTE_ACTIVITY"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

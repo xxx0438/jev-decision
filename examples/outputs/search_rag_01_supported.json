@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "search_rag",
+  "decision_id": "jev-57c341b91dd8",
+  "decision": {
+    "relevance": "relevant",
+    "claim_support": "supported",
+    "should_cite": true,
+    "sufficiency": "sufficient"
+  },
+  "confidence": 0.86,
+  "reason_codes": [
+    "HIGH_LEXICAL_OVERLAP",
+    "CLAIM_DIRECTLY_SUPPORTED"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

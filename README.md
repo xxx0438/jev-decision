@@ -1,0 +1,189 @@
+# Jev 本地结构化决策引擎（v0.1）
+
+Jev 是为 MachineryAEO 开发的本地决策程序。它接收自然语言或业务上下文，**只返回程序可以直接按字段读取的结构化 JSON 与固定枚举值**，不返回需要二次解析的自然语言段落。
+
+> **评测状态：未评测**（所有输出信封均固定标记 `"evaluated": false`、`"evaluation_status": "未评测"`，不编造准确率、客户或效果数据）。
+
+---
+
+## 核心能力
+
+### v1 头条功能：询盘 / RFQ 邮件与 CRM 记录分拣（`inquiry_triage`）
+- **支持三种输入形态**：仅询盘邮件（`email`）、仅 CRM 记录（`crm`）、或邮件 + CRM 组合输入。
+- **支持批量模式（`batch`）**：读取 `.json` / `.jsonl` / `.csv` 文件，每行输出一条通过 Schema 校验的结构化决策 JSON；内置兼容英文标准字段及本机 HubSpot 导出表的中英双语列名（如 `公司名称 Company name`、`行业 Industry`、`跟进状态 Follow-up status`、`备注` 等）。
+- **核心返回字段**：`is_icp`、`intent_level`、`urgency`、`worth_follow_up`、`next_branch`、`inquiry_type`、`priority`，外加统一信封中的 `confidence` 与 `reason_codes`。
+
+### 覆盖全部 7 大通用决策场景
+1. `lead_qualification`：客户线索筛选（ICP 匹配、细分品类、采购意向、是否值得跟进）
+2. `routing`：智能路由（目标模型/服务/执行节点与超时预算）
+3. `agent_decision`：Agent 决策（调用工具、重试、升级、请求人工审批或中止）
+4. `content_moderation`：内容审核（垃圾信息、违规判定、风险类别与严重度）
+5. `search_rag`：搜索与 RAG（检索相关性、文档对结论的支持度与是否可引用）
+6. `user_behavior`：用户行为分析（流失风险、购买意向、投诉紧急度 0–100 评分与干预建议）
+7. `workflow_branch`：自动化工作流分支（根据状态决定进入的分支、是否可自动推进及 SLA）
+
+完整字段契约与枚举值见 [`docs/SCHEMA.md`](docs/SCHEMA.md)。
+
+---
+
+## 目录结构
+
+```text
+/workspace/jev-decision/
+├── README.md                  # 本说明文档
+├── pyproject.toml             # 轻量打包配置（纯 Python 标准库，无第三方强依赖）
+├── docs/
+│   └── SCHEMA.md              # 统一信封 + 8 个场景字段契约与枚举值文档
+├── jev/
+│   ├── __init__.py
+│   ├── __main__.py            # python3 -m jev 入口
+│   ├── cli.py                 # CLI: triage / batch / decide / schemas / serve
+│   ├── server.py              # 本地 HTTP API（stdlib ThreadingHTTPServer）
+│   ├── models.py              # 统一信封、所有场景的 Schema 与 Enum 定义
+│   ├── validation.py          # 输入校验 + 严格输出 Schema/Enum 校验
+│   ├── engine.py              # JevEngine 调度器与后端管理
+│   ├── batch.py               # JSON / JSONL / CSV 批量处理与 HubSpot 列名映射
+│   └── backends/
+│       ├── base.py            # 可替换后端抽象接口 DecisionBackend
+│       ├── heuristic.py       # 默认离线确定性规则后端（无需密钥）
+│       ├── mock_example.py    # 离线示例演示后端（明确标注 demo_example）
+│       └── llm.py             # OpenAI 兼容 / xAI LLM 适配器（仅在配置密钥时调用）
+├── examples/
+│   ├── inputs/                # 每场景至少 2 个示例输入（标明 example: true）+ 批量 CSV/JSONL
+│   └── outputs/               # 实际运行引擎生成的输出文件（含 HubSpot 只读分拣演示输出）
+└── tests/
+    ├── test_scenarios.py
+    ├── test_triage_and_batch.py
+    ├── test_backends.py
+    └── test_cli_and_http.py
+```
+
+---
+
+## 运行方式（零外部依赖，Python 3.10+）
+
+在 `/workspace/jev-decision/` 目录下直接运行（无需安装第三方包）：
+
+### 1. 询盘/CRM 单条分拣（`triage`）
+```bash
+cd /workspace/jev-decision
+python3 -m jev triage --input examples/inputs/inquiry_triage_01_rfq_icp.json
+```
+
+### 2. 批量分拣 CSV / JSONL / JSON（`batch`）
+```bash
+# 处理示例 CSV，每行输出一条 JSONL 决策
+python3 -m jev batch \
+  --input examples/inputs/inquiry_triage_batch.csv \
+  --output examples/outputs/inquiry_triage_batch_csv.jsonl
+
+# 只读分拣本机 HubSpot 导出 CSV（不修改源文件）
+python3 -m jev batch \
+  --input /workspace/hubspot-import/hubspot_import_page1.csv \
+  --output examples/outputs/hubspot_page1_triage_readonly_demo.jsonl
+```
+
+### 3. 通用场景决策（`decide`）
+```bash
+python3 -m jev decide lead_qualification --input examples/inputs/lead_qualification_01_icp_high.json
+python3 -m jev decide routing --input examples/inputs/routing_01_complex_code.json
+python3 -m jev decide agent_decision --input examples/inputs/agent_decision_01_human_approval.json
+python3 -m jev decide content_moderation --input examples/inputs/content_moderation_01_spam_promo.json
+python3 -m jev decide search_rag --input examples/inputs/search_rag_01_supported.json
+python3 -m jev decide user_behavior --input examples/inputs/user_behavior_01_churn_urgent.json
+python3 -m jev decide workflow_branch --input examples/inputs/workflow_branch_01_quote_ready.json
+```
+
+### 4. 查看 Schema 定义（`schemas`）与启动本地 HTTP API（`serve`）
+```bash
+# 打印所有场景的 JSON Schema 注册表
+python3 -m jev schemas
+
+# 启动本地 HTTP API（默认 127.0.0.1:8765）
+python3 -m jev serve --host 127.0.0.1 --port 8765
+```
+
+HTTP 接口：
+- `GET /health`：健康检查与当前后端状态
+- `GET /schemas`：完整字段契约
+- `POST /triage`：询盘/CRM 单条分拣
+- `POST /decide/<scenario>`：指定场景单条决策
+- `POST /batch`：批量决策，请求体 `{"scenario": "inquiry_triage", "items": [...]}`
+
+---
+
+## 可替换决策后端说明
+
+| 后端（`--backend`） | 是否可离线运行 | `engine.mode` | 说明 |
+|---|---|---|---|
+| `heuristic`（默认） | 是 | `offline_deterministic` | 纯离线确定性规则/启发式后端，零外部调用、完全可复现。 |
+| `mock_example` | 是 | `demo_example` | 明确标注为示例预设的离线演示后端，用于展示接口替换。 |
+| `llm` | 否（需密钥） | `llm_api` | OpenAI 兼容 / xAI 适配器，读取环境变量 `JEV_LLM_API_KEY` / `XAI_API_KEY` / `OPENAI_API_KEY`（可选 `JEV_LLM_BASE_URL`、`JEV_LLM_MODEL`）。**本机当前未配置真实模型密钥**：无密钥时默认直接抛出 `LLMConfigurationError`，绝不假装调用了真实模型；若显式传入 `--fallback`，会自动降级为 `heuristic` 并在输出中如实标注 `"backend": "heuristic"` 与 `"fallback_from": "llm"`。 |
+
+---
+
+## 运行测试
+
+```bash
+cd /workspace/jev-decision
+python3 -m unittest discover -s tests -v
+```
+
+
+---
+
+## Inquiry Intelligence（Stage 0：项目骨架、配置、日志脱敏、健康检查）
+
+根据 Connie 的决定，Inquiry Intelligence 平台直接在本目录扩展。已确认的决定见 [`docs/DECISIONS.md`](docs/DECISIONS.md)。现有 Jev v0.1 的代码和命令行用法不受影响。
+
+### 新增文件
+
+```text
+app/
+├── __init__.py
+├── main.py              # FastAPI 应用入口、request_id、全局异常处理
+├── config.py            # Pydantic Settings 配置（从环境变量 / .env 读取，密钥用 SecretStr）
+├── logging_config.py    # 日志配置与脱敏过滤器
+└── api/
+    ├── __init__.py
+    └── routes_health.py # GET /api/v1/health
+tests/test_health_and_config.py   # Stage 0 pytest 测试
+docs/DECISIONS.md                 # Connie 已确认的决定
+.env.example                      # 环境变量模板（不含真实密钥）
+.gitignore / .dockerignore
+Dockerfile / docker-compose.yml   # 容器模板（本机无 Docker，未构建验证）
+requirements.lock.txt             # 固定版本的完整依赖清单
+.venv/                            # 本地虚拟环境（不提交）
+```
+
+### 安装依赖
+
+```bash
+cd /workspace/jev-decision
+uv venv .venv --python 3.13          # 已创建可跳过
+uv pip install --python .venv/bin/python -r requirements.lock.txt
+```
+
+### 启动应用
+
+```bash
+cd /workspace/jev-decision
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+curl http://127.0.0.1:8000/api/v1/health
+```
+
+`GET /api/v1/health` 返回：`status`、`app`、`version`、`stage`、`app_env`、`database`（Stage 0 尚未建库，固定为 `not_configured`）、`decision_engine_mode`（`mock`/`local_jev`/`typesafe_jev`）、`hubspot_sync_mode`（`mock`/`live`）、`has_typesafe_key`、`has_hubspot_token`（只是布尔值）、`warnings`。绝不返回任何密钥。
+
+### 配置与 Mock 模式
+
+- 复制 `.env.example` 为 `.env` 后填写；`.env` 已被 `.gitignore` 忽略。
+- 没有任何密钥时，决策引擎和 HubSpot 同步都默认是 `mock`。
+- 如果设置了 `DECISION_ENGINE_MODE=typesafe_jev` 但没有 `TYPESAFE_API_KEY`，或设置了 `HUBSPOT_SYNC_MODE=live` 但没有 `HUBSPOT_ACCESS_TOKEN`，应用不会崩溃，会降级为 `mock`，并在启动日志和健康检查的 `warnings` 里说明。
+
+### 测试
+
+```bash
+cd /workspace/jev-decision
+.venv/bin/python -m pytest -q                 # 全部 pytest（含原有 Jev 测试 + Stage 0 测试）
+python3 -m unittest discover -s tests -v      # 原有 Jev 测试（系统 Python，无需依赖）
+```

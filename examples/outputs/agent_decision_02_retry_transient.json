@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "agent_decision",
+  "decision_id": "jev-a9820bc06e2d",
+  "decision": {
+    "next_action": "retry",
+    "requires_human_approval": false,
+    "risk_level": "low",
+    "retry_strategy": "exponential_backoff",
+    "recommended_tool_category": "read_only"
+  },
+  "confidence": 0.89,
+  "reason_codes": [
+    "TRANSIENT_ERROR_RETRYABLE"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

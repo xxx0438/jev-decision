@@ -1,0 +1,11 @@
+{
+  "example": true,
+  "note": "示例：非 ICP 营销推销/垃圾邮件",
+  "email": {
+    "subject": "Guaranteed #1 Google ranking & cheap backlinks for your site",
+    "body": "Hi, our SEO agency offers bulk mailing and backlinks to boost your website. Click here to claim a 100% guaranteed profit package! Unsubscribe anytime.",
+    "sender": "promo@bulk-seo-example.invalid",
+    "received_at": "2026-12-23T11:00:00+08:00",
+    "attachments": []
+  }
+}

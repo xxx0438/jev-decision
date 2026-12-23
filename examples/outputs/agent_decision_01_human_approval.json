@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "agent_decision",
+  "decision_id": "jev-3441afd18d62",
+  "decision": {
+    "next_action": "request_human_approval",
+    "requires_human_approval": true,
+    "risk_level": "high",
+    "retry_strategy": "none",
+    "recommended_tool_category": "external_action"
+  },
+  "confidence": 0.93,
+  "reason_codes": [
+    "EXTERNAL_SIDE_EFFECT_APPROVAL"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

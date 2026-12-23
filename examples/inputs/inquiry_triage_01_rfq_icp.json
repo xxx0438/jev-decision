@@ -1,0 +1,22 @@
+{
+  "example": true,
+  "note": "示例：典型 ICP 精密 CNC 加工出口询盘邮件 + CRM 线索组合",
+  "email": {
+    "subject": "URGENT RFQ: 5-axis CNC machined aluminum valve bodies (500 pcs)",
+    "body": "Hello, we are looking for an ISO 9001 CNC machining supplier for 500 pcs of precision aluminum valve bodies. Please send FOB quotation and lead time by Friday. STEP drawing attached.",
+    "sender": "procurement@nordic-hydraulics.example",
+    "received_at": "2026-12-23T09:15:00+08:00",
+    "attachments": [
+      "valve_body_rev3.step",
+      "bom_specs.pdf"
+    ]
+  },
+  "crm": {
+    "company": "Nordic Hydraulics Example GmbH",
+    "industry": "Industrial Machinery / Precision Parts",
+    "country": "Germany",
+    "stage": "Qualified",
+    "notes": "Export OEM buyer looking for long-term CNC supplier",
+    "last_contact": "2026-12-20"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "example": true,
+  "query": "Does the supplier website provide an llms.txt file?",
+  "claim": "The supplier website provides an llms.txt file.",
+  "document": "Technical audit confirmed the supplier website does not provide an llms.txt file and returns HTTP 404."
+}

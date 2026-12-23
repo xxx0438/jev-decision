@@ -1,0 +1,9 @@
+{
+  "example": true,
+  "state": "qualified_rfq",
+  "quote_ready": true,
+  "missing_fields": [],
+  "approval_required": false,
+  "risk_flag": false,
+  "sla_breached": false
+}

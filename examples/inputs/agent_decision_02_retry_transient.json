@@ -1,0 +1,9 @@
+{
+  "example": true,
+  "task": "Fetch supplier specification page",
+  "external_side_effect": false,
+  "last_error_type": "429",
+  "error_message": "HTTP 429 rate limit exceeded, temporarily unavailable",
+  "retry_count": 1,
+  "max_retries": 3
+}

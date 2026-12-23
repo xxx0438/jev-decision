@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "lead_qualification",
+  "decision_id": "jev-40ee22d56b4d",
+  "decision": {
+    "is_icp": "no",
+    "icp_segment": "non_icp",
+    "purchase_intent": "none",
+    "worth_follow_up": false,
+    "recommended_action": "disqualify",
+    "priority": "low"
+  },
+  "confidence": 0.86,
+  "reason_codes": [
+    "NON_ICP_INDUSTRY",
+    "NO_BUYING_INTENT"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

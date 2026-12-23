@@ -1,0 +1,8 @@
+{
+  "example": true,
+  "task": "Send quote follow-up email directly to 50 prospects in CRM",
+  "external_side_effect": true,
+  "last_error_type": "none",
+  "retry_count": 0,
+  "max_retries": 3
+}

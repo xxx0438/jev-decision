@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "content_moderation",
+  "decision_id": "jev-9f8bd6ccd699",
+  "decision": {
+    "verdict": "allow",
+    "is_spam": false,
+    "is_violation": false,
+    "risk_category": "none",
+    "severity": "none"
+  },
+  "confidence": 0.88,
+  "reason_codes": [
+    "CLEAN_BUSINESS_CONTENT"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}
