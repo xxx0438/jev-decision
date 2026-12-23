@@ -179,19 +179,34 @@ def _load_labeled_records(path: Path) -> List[Tuple[Dict[str, Any], str]]:
     )
 
 
+
+NON_REAL_MARKERS = ("is_demo", "example", "synthetic")
+NON_REAL_ORIGINS = ("synthetic", "demo", "example", "simulated")
+
+
+def _truthy(v: Any) -> bool:
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, int) and v == 1:
+        return True
+    if isinstance(v, str) and v.strip().lower() in ("true", "yes", "1", "y"):
+        return True
+    return False
+
+
 def _looks_demo(payload: Dict[str, Any], is_demo: bool = False) -> bool:
-    return bool(is_demo or payload.get("example") is True)
+    if is_demo:
+        return True
+    if any(_truthy(payload.get(k)) for k in NON_REAL_MARKERS):
+        return True
+    for k in ("origin", "dataset_origin"):
+        v = payload.get(k)
+        if isinstance(v, str) and v.strip().lower() in NON_REAL_ORIGINS:
+            return True
+    return False
 
 
-def _score(
-    samples: List[Dict[str, Any]],
-    *,
-    total_records: int,
-    unlabeled: int,
-    invalid: List[Dict[str, str]],
-    source: Dict[str, Any],
-    backend: str,
-) -> Dict[str, Any]:
+def _agreement(samples: List[Dict[str, Any]]) -> Dict[str, Any]:
     per_field: Dict[str, Dict[str, Any]] = {}
     mismatches: List[Dict[str, Any]] = []
     exact = 0
@@ -211,7 +226,139 @@ def _score(
                     )
         if all_ok:
             exact += 1
+    fields_out = {}
+    total_labeled = 0
+    total_correct = 0
+    for field in LABEL_FIELDS:
+        if field in per_field:
+            st = per_field[field]
+            fields_out[field] = {
+                "labeled": st["labeled"],
+                "correct": st["correct"],
+                "accuracy": round(st["correct"] / st["labeled"], 4),
+            }
+            total_labeled += st["labeled"]
+            total_correct += st["correct"]
+    return {
+        "records_scored": len(samples),
+        "dimension_predictions_scored": total_labeled,
+        "dimension_predictions_correct": total_correct,
+        "mean_dimension_accuracy": round(total_correct / total_labeled, 4) if total_labeled else None,
+        "exact_match_records": exact,
+        "exact_match_rate": round(exact / len(samples), 4) if samples else None,
+        "per_field": fields_out,
+        "mismatches": mismatches,
+    }
 
+
+def _ratio(num: int, den: int) -> Optional[float]:
+    return round(num / den, 4) if den else None
+
+
+def classification_metrics(samples: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Per-class precision, recall and false-positive counts for the categorical label fields.
+
+    precision(c) = TP / (TP + FP): of the records predicted as c, how many are labeled c.
+    recall(c)    = TP / (TP + FN): of the records labeled c, how many are predicted as c.
+    A ratio whose denominator is 0 is null (undefined), never invented.
+    """
+    fields_out: Dict[str, Any] = {}
+    categorical = tuple(ENUM_LABEL_FIELDS) + BOOL_LABEL_FIELDS
+    for field in categorical:
+        rows = [s for s in samples if field in s["labels"]]
+        if not rows:
+            continue
+        classes = set()
+        counts: Dict[Any, Dict[str, int]] = {}
+
+        def stat(c: Any) -> Dict[str, int]:
+            return counts.setdefault(c, {"tp": 0, "fp": 0, "fn": 0})
+
+        missing_pred = 0
+        for s in rows:
+            gold = s["labels"][field]
+            pred = s["prediction"].get(field)
+            classes.add(gold)
+            if pred is None:
+                missing_pred += 1
+                stat(gold)["fn"] += 1
+                continue
+            classes.add(pred)
+            if pred == gold:
+                stat(gold)["tp"] += 1
+            else:
+                stat(pred)["fp"] += 1
+                stat(gold)["fn"] += 1
+        per_class = {}
+        precisions = []
+        recalls = []
+        for c in sorted(classes, key=lambda x: (str(type(x)), str(x))):
+            st = stat(c)
+            p = _ratio(st["tp"], st["tp"] + st["fp"])
+            rc = _ratio(st["tp"], st["tp"] + st["fn"])
+            if p is not None:
+                precisions.append(p)
+            if rc is not None:
+                recalls.append(rc)
+            per_class[str(c).lower() if isinstance(c, bool) else str(c)] = {
+                "true_positives": st["tp"],
+                "false_positives": st["fp"],
+                "false_negatives": st["fn"],
+                "precision": p,
+                "recall": rc,
+            }
+        fields_out[field] = {
+            "labeled": len(rows),
+            "predictions_missing": missing_pred,
+            "false_positive_count": sum(st["fp"] for st in counts.values()),
+            "macro_precision": round(sum(precisions) / len(precisions), 4) if precisions else None,
+            "macro_recall": round(sum(recalls) / len(recalls), 4) if recalls else None,
+            "per_class": per_class,
+        }
+    not_computed = {
+        f: "Ordinal 1-5 score; per-class precision/recall are not defined for it here. See agreement (exact match)."
+        for f in INT_LABEL_FIELDS
+        if any(f in s["labels"] for s in samples)
+    }
+    for f in categorical:
+        if f not in fields_out:
+            not_computed[f] = "No scored record has a human label for this field."
+    return {
+        "fields": fields_out,
+        "not_computed": not_computed,
+        "definitions": (
+            "Per class: precision = TP/(TP+FP), recall = TP/(TP+FN); false_positive_count is the number of "
+            "records predicted as a class whose human label is a different class. null means undefined "
+            "(zero denominator). macro_* averages over classes where the ratio is defined."
+        ),
+    }
+
+
+def _confirmation_problems(conf: Optional[Dict[str, Any]]) -> List[str]:
+    if not conf or not conf.get("confirmed"):
+        return [
+            "source_not_confirmed: no named person confirmed that this dataset is real, authorized, "
+            "desensitized RFQ data (--confirm-real-source --confirmed-by <name> --confirmation-ref <ref>)."
+        ]
+    problems = []
+    if _is_blank(conf.get("confirmed_by")):
+        problems.append("source_not_confirmed: --confirmed-by <name> is required.")
+    if _is_blank(conf.get("confirmation_ref")):
+        problems.append("source_not_confirmed: --confirmation-ref <written authorization/review reference> is required.")
+    return problems
+
+
+def _score(
+    samples: List[Dict[str, Any]],
+    *,
+    total_records: int,
+    unlabeled: int,
+    invalid: List[Dict[str, str]],
+    source: Dict[str, Any],
+    backend: str,
+    source_confirmation: Optional[Dict[str, Any]] = None,
+    store_source: bool = False,
+) -> Dict[str, Any]:
     result: Dict[str, Any] = {
         "source": source,
         "backend": backend,
@@ -227,6 +374,7 @@ def _score(
                 "evaluated": False,
                 "evaluation_status": NOT_EVALUATED,
                 "accuracy": None,
+                "real_evaluation_blockers": ["no_usable_human_labels"],
                 "message": (
                     "No usable human labels were found, so nothing was scored. Labels are never inferred. "
                     "Provide labels via 'labels': {...} or label_<field> columns, or review inquiries in the store."
@@ -235,39 +383,77 @@ def _score(
         )
         return result
 
-    fields_out = {}
-    total_labeled = 0
-    total_correct = 0
-    for field in LABEL_FIELDS:
-        if field in per_field:
-            st = per_field[field]
-            fields_out[field] = {
-                "labeled": st["labeled"],
-                "correct": st["correct"],
-                "accuracy": round(st["correct"] / st["labeled"], 4),
-            }
-            total_labeled += st["labeled"]
-            total_correct += st["correct"]
     demo_scored = sum(1 for s in samples if s["is_demo"])
+    eligible = sum(1 for s in samples if s.get("real_eligible"))
+    blockers: List[str] = []
+    if demo_scored:
+        blockers.append(
+            f"non_real_records_scored: {demo_scored} of {len(samples)} scored records are marked demo, example, "
+            "synthetic, or simulated."
+        )
+    if store_source:
+        blockers.append(
+            "store_source_unconfirmed: inquiry-store reviews carry no labeling-spec origin, desensitization, "
+            "record_id, or labeler metadata, so labeling-check cannot accept them as real desensitized RFQs. "
+            "Evaluate a labeling-spec file with --input instead."
+        )
+    else:
+        not_eligible = len(samples) - eligible
+        if not_eligible:
+            blockers.append(
+                f"not_eligible_by_labeling_check: {not_eligible} of {len(samples)} scored records are not accepted "
+                "by labeling-check as real desensitized RFQ rows (see real_evaluation_eligibility)."
+            )
+    blockers.extend(_confirmation_problems(source_confirmation))
+
+    agreement = _agreement(samples)
+    real = not blockers
     result.update(
         {
-            "evaluated": True,
-            "evaluation_status": EVALUATED_LABELED,
-            "dimension_predictions_scored": total_labeled,
-            "dimension_predictions_correct": total_correct,
-            "mean_dimension_accuracy": round(total_correct / total_labeled, 4),
-            "exact_match_records": exact,
-            "exact_match_rate": round(exact / len(samples), 4),
-            "per_field": fields_out,
-            "mismatches": mismatches,
+            "evaluated": real,
+            "evaluation_status": EVALUATED_LABELED if real else NOT_EVALUATED,
+            "real_world_accuracy": agreement["mean_dimension_accuracy"] if real else None,
             "demo_records_scored": demo_scored,
             "demo_only": demo_scored == len(samples),
-            "scope_note": SCOPE_NOTE,
+            "real_evaluation_blockers": blockers,
+            "source_confirmation": {
+                "confirmed": bool(source_confirmation and source_confirmation.get("confirmed")),
+                "confirmed_by": (source_confirmation or {}).get("confirmed_by"),
+                "confirmation_ref": (source_confirmation or {}).get("confirmation_ref"),
+                "note": (
+                    "A self-declared origin of real_desensitized is not proof. Real evaluation also requires a named "
+                    "person to confirm the source; Jev records that confirmation but cannot verify it."
+                ),
+            },
         }
     )
+    if real:
+        result.update(agreement)
+        result["classification_metrics"] = classification_metrics(samples)
+        result["scope_note"] = SCOPE_NOTE
+    else:
+        result["accuracy"] = None
+        result["demo_consistency"] = dict(
+            agreement,
+            is_real_evaluation=False,
+            note=(
+                "Agreement between Jev predictions and the supplied labels on these records only. This is NOT a "
+                "real evaluation: the evaluation status stays 未评测 because the records are demo/example/synthetic "
+                "or their source is not confirmed as real desensitized RFQs."
+            ),
+        )
+        result["classification_metrics"] = None
+        result["classification_metrics_note"] = (
+            "Precision, recall, and false-positive counts are reported only when a real evaluation is allowed. "
+            "They are omitted here because: " + " ".join(blockers)
+        )
+        result["message"] = (
+            "Scored records exist, but this is not a real evaluation. evaluation_status stays 未评测. "
+            "See demo_consistency for the agreement figure, which is not a real evaluation."
+        )
     if demo_scored:
         result["demo_note"] = (
-            f"{demo_scored} of {len(samples)} scored records are marked demo/example (fictional data); "
+            f"{demo_scored} of {len(samples)} scored records are marked demo/example/synthetic (fictional data); "
             "scores on demo data are not real-world accuracy."
         )
     return result
@@ -277,20 +463,48 @@ def _predict(engine: JevEngine, payload: Dict[str, Any]) -> Dict[str, Any]:
     return engine.decide("inquiry_classification", payload)["decision"]
 
 
-def evaluate_file(input_path: str | Path, *, backend: str = "heuristic") -> Dict[str, Any]:
+def evaluate_file(
+    input_path: str | Path,
+    *,
+    backend: str = "heuristic",
+    source_confirmation: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Score a labeled file. Real evaluation only if every scored row is accepted by labeling-check
+    as a real desensitized RFQ row and a named person confirmed the source."""
+    from .labeling import LabelingInputError, check_labeling_file, load_labeling_file
+
     path = Path(input_path)
-    records = _load_labeled_records(path)
+    try:
+        loaded = load_labeling_file(path)
+        check = check_labeling_file(path, backend=backend)
+    except LabelingInputError as exc:
+        raise EvaluationInputError(str(exc)) from exc
+    except (ValueError, OSError) as exc:
+        raise EvaluationInputError(str(exc)) from exc
+    checks = check["records"]
     engine = JevEngine(backend=backend)
     samples: List[Dict[str, Any]] = []
     invalid: List[Dict[str, str]] = []
     unlabeled = 0
-    for record, location in records:
+    eligibility: List[Dict[str, Any]] = []
+    for idx, (meta, record, location) in enumerate(loaded):
+        row_check = checks[idx] if idx < len(checks) else {"eligible_for_real_evaluation": False, "exclusion_reasons": ["not_checked"]}
+        if meta.get("_row_error"):
+            invalid.append({"location": location, "message": f"{location}: {meta['_row_error']}"})
+            continue
         labels, problems = _extract_labels(record, location)
         if isinstance(record.get("input"), dict):
             payload = dict(record["input"])
         else:
             payload = _strip_label_keys(record)
             payload.pop("input", None)
+        merged = dict(payload)
+        for k in ("is_demo", "example", "synthetic", "origin", "dataset_origin"):
+            if k in meta and k not in merged:
+                merged[k] = meta[k]
+            if k in record and k not in merged:
+                merged[k] = record[k]
+        is_demo = _looks_demo(merged) or _looks_demo(record) or _looks_demo(meta)
         if problems:
             invalid.append({"location": location, "message": " ".join(problems)})
             continue
@@ -308,33 +522,56 @@ def evaluate_file(input_path: str | Path, *, backend: str = "heuristic") -> Dict
         if bad:
             invalid.append({"location": location, "message": " ".join(bad)})
             continue
+        clean_payload = {k: v for k, v in payload.items() if k not in (
+            "record_id", "origin", "desensitized", "labeler", "labeled_at", "second_labeler",
+            "adjudication_status", "is_demo", "synthetic", "dataset_origin", "spec_version",
+        )}
         try:
-            validate_input("inquiry_classification", payload)
-            prediction = _predict(engine, payload)
+            validate_input("inquiry_classification", clean_payload)
+            prediction = _predict(engine, clean_payload)
         except JevValidationError as exc:
             invalid.append({"location": location, "message": f"{location}: inquiry input invalid: {exc}"})
             continue
+        real_eligible = bool(row_check.get("eligible_for_real_evaluation")) and not is_demo
         samples.append(
             {
                 "location": location,
                 "labels": norm,
                 "prediction": prediction,
-                "is_demo": _looks_demo(payload) or _looks_demo(record),
+                "is_demo": is_demo,
+                "real_eligible": real_eligible,
             }
         )
-    return _score(
+        eligibility.append(
+            {
+                "location": location,
+                "record_id": row_check.get("record_id"),
+                "eligible_for_real_evaluation": real_eligible,
+                "exclusion_reasons": row_check.get("exclusion_reasons", []),
+            }
+        )
+    result = _score(
         samples,
-        total_records=len(records),
+        total_records=len(loaded),
         unlabeled=unlabeled,
         invalid=invalid,
         source={"type": "file", "path": str(path)},
         backend=backend,
+        source_confirmation=source_confirmation,
     )
+    result["real_evaluation_eligibility"] = {
+        "checked_by": "labeling-check (docs/RFQ_LABELING_SPEC.md)",
+        "scored_records_eligible": sum(1 for e in eligibility if e["eligible_for_real_evaluation"]),
+        "records": eligibility[:200],
+    }
+    return result
 
 
-def evaluate_store(conn: sqlite3.Connection) -> Dict[str, Any]:
+def evaluate_store(
+    conn: sqlite3.Connection, *, source_confirmation: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
     rows = conn.execute(
-        "SELECT i.id, i.is_demo, c.decision_json AS original, r.status, r.effective_decision_json "
+        "SELECT i.id, i.is_demo, i.source_type, c.decision_json AS original, r.status, r.effective_decision_json "
         "FROM inquiries i "
         "LEFT JOIN classifications c ON c.inquiry_id = i.id AND c.scenario = 'inquiry_classification' AND c.is_latest = 1 "
         "LEFT JOIN reviews r ON r.id = (SELECT MAX(r2.id) FROM reviews r2 WHERE r2.inquiry_id = i.id) "
@@ -344,7 +581,6 @@ def evaluate_store(conn: sqlite3.Connection) -> Dict[str, Any]:
     invalid: List[Dict[str, str]] = []
     unlabeled = 0
     rejected = 0
-    backends = set()
     for row in rows:
         loc = f"inquiry {row['id']}"
         status = row["status"]
@@ -393,7 +629,13 @@ def evaluate_store(conn: sqlite3.Connection) -> Dict[str, Any]:
             unlabeled += 1
             continue
         samples.append(
-            {"location": loc, "labels": labels, "prediction": original, "is_demo": bool(row["is_demo"])}
+            {
+                "location": loc,
+                "labels": labels,
+                "prediction": original,
+                "is_demo": bool(row["is_demo"]) or row["source_type"] == "demo",
+                "real_eligible": False,
+            }
         )
     result = _score(
         samples,
@@ -402,6 +644,8 @@ def evaluate_store(conn: sqlite3.Connection) -> Dict[str, Any]:
         invalid=invalid,
         source={"type": "store", "label_source": "latest human review per inquiry"},
         backend="stored_original_prediction",
+        source_confirmation=source_confirmation,
+        store_source=True,
     )
     result["records_rejected_not_labeled"] = rejected
     result["label_rule"] = (

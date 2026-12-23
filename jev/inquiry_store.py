@@ -110,6 +110,56 @@ CREATE TABLE IF NOT EXISTS taxonomy_assignments (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (inquiry_id, field)
 );
+-- Tamper resistance for direct SQL edits. The application appends classifications and
+-- reviews and never rewrites them; these triggers also reject direct UPDATE/DELETE.
+-- The only allowed change to classifications is marking an older version as superseded
+-- (is_latest 1 -> 0, or leaving an already superseded row at 0) when a new version
+-- is appended, with every other column unchanged.
+-- Someone who can edit the database file can still drop these triggers; this raises the
+-- bar and makes casual edits fail, it is not cryptographic immutability.
+CREATE TRIGGER IF NOT EXISTS classifications_no_delete
+BEFORE DELETE ON classifications
+BEGIN
+    SELECT RAISE(ABORT, 'classifications are append-only: DELETE is not allowed');
+END;
+CREATE TRIGGER IF NOT EXISTS classifications_append_only_update
+BEFORE UPDATE ON classifications
+WHEN NOT (((OLD.is_latest = 1 AND NEW.is_latest = 0) OR (OLD.is_latest = 0 AND NEW.is_latest = 0))
+      AND NEW.id IS OLD.id
+      AND NEW.inquiry_id IS OLD.inquiry_id
+      AND NEW.version IS OLD.version
+      AND NEW.scenario IS OLD.scenario
+      AND NEW.backend IS OLD.backend
+      AND NEW.mode IS OLD.mode
+      AND NEW.model IS OLD.model
+      AND NEW.decision_json IS OLD.decision_json
+      AND NEW.envelope_json IS OLD.envelope_json
+      AND NEW.probabilities_available IS OLD.probabilities_available
+      AND NEW.inquiry_type IS OLD.inquiry_type
+      AND NEW.customer_type IS OLD.customer_type
+      AND NEW.industry IS OLD.industry
+      AND NEW.product_category IS OLD.product_category
+      AND NEW.buying_stage IS OLD.buying_stage
+      AND NEW.purchase_intent_score IS OLD.purchase_intent_score
+      AND NEW.urgency_score IS OLD.urgency_score
+      AND NEW.is_spam IS OLD.is_spam
+      AND NEW.triage_inquiry_type IS OLD.triage_inquiry_type
+      AND NEW.triage_next_branch IS OLD.triage_next_branch
+      AND NEW.triage_priority IS OLD.triage_priority
+      AND NEW.created_at IS OLD.created_at)
+BEGIN
+    SELECT RAISE(ABORT, 'classifications are append-only: only superseding an older version (is_latest 1 -> 0) is allowed');
+END;
+CREATE TRIGGER IF NOT EXISTS reviews_no_update
+BEFORE UPDATE ON reviews
+BEGIN
+    SELECT RAISE(ABORT, 'reviews are append-only: UPDATE is not allowed');
+END;
+CREATE TRIGGER IF NOT EXISTS reviews_no_delete
+BEFORE DELETE ON reviews
+BEGIN
+    SELECT RAISE(ABORT, 'reviews are append-only: DELETE is not allowed');
+END;
 """
 
 FILTER_FIELDS = (

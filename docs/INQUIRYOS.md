@@ -142,6 +142,21 @@ python3 -m jev evaluate --db data/inquiryos.db
 - Store labels: latest review `approved` = the values in effect were confirmed; `corrected` = only the fields the
   reviewer changed; `rejected` and unreviewed inquiries are not labels.
 - Records marked `example: true` or demo are counted in `demo_records_scored`; demo-only scores are not real-world accuracy.
+- **Real-evaluation gate:** `evaluate` reports `evaluated: true` / `已按人工标注评测` only when every scored record is a row that
+  `labeling-check` accepts as a real desensitized RFQ row (declared `origin: real_desensitized`, confirmed desensitized,
+  labeler present, no demo/example/synthetic marker, no residual identifiers, and so on), and a named person confirms the
+  source: `evaluate --input labels.json --confirm-real-source --confirmed-by <name> --confirmation-ref <reference>`.
+  A self-declared `origin: real_desensitized` alone is not enough. `evaluate` now also reads the labeling-spec
+  `{"records": [...]}` file format. Otherwise the status stays `未评测`, the reasons are listed in
+  `real_evaluation_blockers`, and the agreement figures are reported separately under `demo_consistency`
+  (`is_real_evaluation: false`).
+- `evaluate --db` never reports a real evaluation: store reviews carry no labeling-spec origin, desensitization, or labeler
+  metadata, so their source cannot be confirmed through `labeling-check`. It reports `demo_consistency` only.
+- When a real evaluation is allowed, `classification_metrics` gives per-class precision, recall, and false-positive counts
+  for the categorical fields (`inquiry_type`, `customer_type`, `industry`, `product_category`, `buying_stage`, `is_spam`).
+  Ordinal scores are listed under `not_computed` with the reason. Otherwise `classification_metrics` is `null` and
+  `classification_metrics_note` explains why.
+- There are still no real customer RFQs or real labeled sets, so the evaluation status remains `未评测`. Jev is not commercially ready.
 - The decision envelope still always says `evaluated: false` / `未评测`.
 
 ## Configurable categories and custom fields

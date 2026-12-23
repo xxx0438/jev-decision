@@ -55,6 +55,7 @@ ACTION_ROLES: Dict[str, tuple] = {
     "import": ("admin", "reviewer"),
     "review": ("admin", "reviewer"),
     "labeling": ("admin", "reviewer"),
+    "evaluate": ("admin", "reviewer"),
     "taxonomy_values": ("admin", "reviewer"),
     "taxonomy_edit": ("admin",),
     "backup": ("admin",),

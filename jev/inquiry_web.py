@@ -373,7 +373,7 @@ def render_detail(
     # Original immutable Jev outputs
     for c in latest:
         env = c["original_output"]
-        parts.append(f"<h2>Original {html.escape(c['scenario'])} (version {c['version']}, immutable)</h2>")
+        parts.append(f"<h2>Original {html.escape(c['scenario'])} (version {c['version']}, append-only; direct UPDATE/DELETE blocked by database triggers)</h2>")
         parts.append(f"<pre>{_e(json.dumps(env, ensure_ascii=False, indent=2))}</pre>")
     parts.append("<h2>Original input payload</h2>")
     parts.append(f"<pre>{_e(json.dumps(item['payload'], ensure_ascii=False, indent=2))}</pre>")

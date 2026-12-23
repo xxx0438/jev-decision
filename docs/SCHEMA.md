@@ -12,10 +12,10 @@
 | 字段 | 类型 | 说明 / 允许值 |
 |---|---|---|
 | `schema_version` | `string` | 固定为 `"1.0.0"` |
-| `scenario` | `enum` | `inquiry_triage` | `lead_qualification` | `routing` | `agent_decision` | `content_moderation` | `search_rag` | `user_behavior` | `workflow_branch` |
+| `scenario` | `enum` | `inquiry_classification` | `inquiry_triage` | `lead_qualification` | `routing` | `agent_decision` | `content_moderation` | `search_rag` | `user_behavior` | `workflow_branch` |
 | `decision_id` | `string` | 确定性决策 ID（格式 `jev-<12位hex>`） |
 | `decision` | `object` | 场景专属固定字段对象（见下文各场景契约） |
-| `confidence` | `float` | 置信度，范围 `[0.0, 1.0]` |
+| `confidence` | `float` | 范围 `[0.0, 1.0]`。这是规则给出的固定分值，**不是真实准确率，也不是模型概率**。`inquiry_classification` 的默认值 `0.84` 来自 10,000 次合成模拟（seed 20261224），是合成模拟默认值；`inquiry_triage` 等其他场景按分支写死常数（约 0.65–0.92）。所有输出仍为 `evaluated: false` / `未评测`。 |
 | `reason_codes` | `list[enum]` | 非空原因码枚举列表（见文末完整清单） |
 | `engine` | `object` | `{ "backend": "heuristic"|"mock_example"|"llm", "mode": "offline_deterministic"|"demo_example"|"llm_api", "model": string|null, "fallback_from": string|null }` |
 | `evaluated` | `bool` | 固定为 `false`（除非经过真实评测集评测） |
@@ -24,6 +24,10 @@
 ---
 
 ## 二、各场景字段契约
+
+### `inquiry_classification`（工业询盘分类）
+- 对一条询盘输出 `inquiry_type`、`customer_type`、`industry`、`product_category`、`buying_stage`、`purchase_intent_score`（1–5）、`urgency_score`（1–5）、`is_spam` 等固定字段；字段与允许值见 `jev/inquiry_classification.py` 和 [`RFQ_LABELING_SPEC.md`](RFQ_LABELING_SPEC.md) 第 3 节。
+- 默认 `confidence` 为 `0.84`，来自合成模拟，不是真实准确率，也不是模型概率。评测状态保持 `未评测`，直到有经确认来源的真实脱敏 RFQ 标注。
 
 ### 0. `inquiry_triage`（v1 头条功能：询盘/RFQ 邮件与 CRM 分拣）
 - **输入**：`email`（可选：`subject`, `body`, `sender`, `received_at`, `attachments`）和/或 `crm`（可选：`company`, `industry`, `country`, `stage`, `notes`, `last_contact`, `website`, `source`, `contact_name`, `match_status`），至少提供其一。

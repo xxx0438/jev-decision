@@ -31,14 +31,31 @@ Jev 是为 MachineryAEO 开发的本地决策程序。它接收自然语言或�
 ```text
 jev-decision/
 ├── README.md                  # 本说明文档
-├── pyproject.toml             # 轻量打包配置（纯 Python 标准库，无第三方强依赖）
+├── LICENSE                    # Personal Use, Noncommercial License（允许个人非商业使用，不允许商用）
+├── pyproject.toml             # 轻量打包配置（jev/ 只用 Python 标准库）
+├── requirements.lock.txt      # app/ 使用的第三方依赖锁定
+├── Dockerfile, docker-compose.yml, .dockerignore
+├── .github/workflows/tests.yml
 ├── docs/
-│   └── SCHEMA.md              # 统一信封 + 8 个场景字段契约与枚举值文档
+│   ├── SCHEMA.md              # 统一信封 + 各场景字段契约与枚举值
+│   ├── INQUIRYOS.md           # 询盘库、审核、评测、备份说明
+│   ├── RFQ_LABELING_SPEC.md   # 真实 RFQ 脱敏与人工标注规范
+│   └── DECISIONS.md           # 已确认的产品决定
 ├── jev/
-│   ├── __init__.py
-│   ├── __main__.py            # python3 -m jev 入口
-│   ├── cli.py                 # CLI: triage / batch / decide / schemas / serve
+│   ├── __init__.py, __main__.py   # python3 -m jev 入口
+│   ├── cli.py                 # CLI：triage / batch / decide / schemas / inquiries / evaluate / labeling-check / simulate / operators / mcp / serve
 │   ├── server.py              # 本地 HTTP API（stdlib ThreadingHTTPServer）
+│   ├── inquiry_web.py         # 本地询盘网页（列表、导入、审核、分类配置）
+│   ├── inquiry_store.py       # InquiryOS SQLite 询盘库（分类与审核记录由触发器防止直接改写）
+│   ├── inquiry_maintenance.py # 数据库检查、备份、恢复、定时备份、审核审计导出
+│   ├── inquiry_classification.py # inquiry_classification 场景规则
+│   ├── evaluation.py          # 用人工标注离线评分；只有确认来源的真实脱敏 RFQ 才算真实评测
+│   ├── labeling.py            # labeling-check：检查脱敏 RFQ 标注文件
+│   ├── simulation.py          # 合成模拟（默认 confidence 0.84 的来源，不是真实评测）
+│   ├── demo_data.py           # 内置虚构演示询盘
+│   ├── taxonomy.py            # 可配置分类与自定义字段
+│   ├── access_control.py      # 命名操作员、角色与操作记录
+│   ├── mcp_server.py          # 已有的 stdio MCP 服务（未发布）
 │   ├── models.py              # 统一信封、所有场景的 Schema 与 Enum 定义
 │   ├── validation.py          # 输入校验 + 严格输出 Schema/Enum 校验
 │   ├── engine.py              # JevEngine 调度器与后端管理
@@ -48,14 +65,16 @@ jev-decision/
 │       ├── heuristic.py       # 默认离线确定性规则后端（无需密钥）
 │       ├── mock_example.py    # 离线示例演示后端（明确标注 demo_example）
 │       └── llm.py             # OpenAI 兼容 / xAI LLM 适配器（仅在配置密钥时调用）
+├── app/                       # 另一个 FastAPI Inquiry Intelligence Stage 0 骨架（只有健康检查）
+├── plugin/                    # 已有的插件清单（未发布到任何市场）
+├── reports/                   # 早期样例与问题记录
 ├── examples/
-│   ├── inputs/                # 每场景至少 2 个示例输入（标明 example: true）+ 批量 CSV/JSONL
-│   └── outputs/               # 实际运行引擎生成的输出文件（含 HubSpot 只读分拣演示输出）
-└── tests/
-    ├── test_scenarios.py
-    ├── test_triage_and_batch.py
-    ├── test_backends.py
-    └── test_cli_and_http.py
+│   ├── inputs/                # 每场景示例输入（标明 example: true）+ 批量 CSV/JSONL
+│   ├── outputs/               # 实际运行引擎生成的输出文件
+│   ├── demo/                  # 虚构演示询盘
+│   ├── labeling/              # 空的标注模板
+│   └── taxonomy_example.json
+└── tests/                     # unittest / pytest 测试
 ```
 
 ---
@@ -302,3 +321,12 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - CLI 示例：`JEV_OPERATORS_FILE=operators.json JEV_OPERATOR_TOKEN=... python3 -m jev inquiries review 1 --status approved --operator alice`；`python3 -m jev operators list` 列出名称和角色；`python3 -m jev operators log --db data/inquiryos.db` 查看操作记录。
 - 未配置操作员文件时，本机单用户用法和共享令牌行为保持不变。
 - 这只是本地团队部署的最小访问控制，不是生产级多租户托管：能直接读写数据库文件和操作员文件的本机用户仍可绕过 CLI 检查，操作员文件需要用文件系统权限保护；stdio MCP 服务的导入也没有接入操作员认证。
+
+### 评测状态、访问控制补洞与防直接改库
+- `evaluate` 不再把演示、示例或合成数据标成“已评测”。只有每一条计分记录都被 `labeling-check` 接受为真实脱敏 RFQ 行，并且由具名人员确认来源（`--confirm-real-source --confirmed-by <姓名> --confirmation-ref <凭据>`）时，才输出 `已按人工标注评测`。仅凭文件自己声明的 `origin: real_desensitized` 不够；记录带 demo/example/synthetic 标记时，即使声明为真实也不算。其他情况下状态保持 `未评测`，一致率单独放在 `demo_consistency` 中，并标明不是真实评测。
+- `evaluate --db` 使用询盘库中的人工审核作为标注，但库中没有标注规范要求的来源、脱敏和标注人信息，因此始终保持 `未评测`。
+- 真实评测成立时，`classification_metrics` 给出分类字段各类别的精确率、召回率和误报数；无法计算时在输出中说明原因。1–5 分的序数字段不计算精确率/召回率。
+- 配置操作员文件后，CLI `inquiries import`、`inquiries load-demo` 和 `evaluate` 也要求操作员认证并按角色授权（导入和评测允许 admin、reviewer），结果写入操作记录，拒绝时退出码为 3。未配置操作员文件时行为不变。
+- 已知缺口：stdio MCP 服务的 `jev_import_inquiry` 仍未接入操作员认证；MCP 需要调用方传入操作员身份和令牌，这不是一行复用现有检查就能完成的，因此本次没有修改 MCP 代码。配置了操作员文件的团队部署中，不要把 MCP 服务开放给不应导入数据的调用方。
+- SQLite 触发器阻止直接 `UPDATE`/`DELETE` `reviews`，并阻止直接 `DELETE` `classifications`；`classifications` 只允许在追加新版本时把旧版本的 `is_latest` 从 1 改为 0。旧数据库在下次打开时会自动加上这些触发器。能直接修改数据库文件的人仍可删除触发器或替换文件，所以这不是密码学意义上的不可篡改；备份和文件权限仍需要保护。
+- `inquiry_classification` 默认 confidence 仍为 0.84，来自 10,000 次合成模拟，是模拟默认值，不是真实准确率，也不是模型概率。目前仍没有真实客户 RFQ 和真实标注集，评测状态保持 `未评测`，Jev 尚未达到商用标准。

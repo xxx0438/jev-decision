@@ -84,7 +84,10 @@ class TestEvaluation(Base):
         ]
         p = self.write("lab.jsonl", "\n".join(json.dumps(x) for x in rows))
         r = evaluate_file(p)
-        self.assertTrue(r["evaluated"])
+        # Rows without labeling-spec origin and without a named source confirmation are not a real evaluation.
+        self.assertFalse(r["evaluated"])
+        self.assertEqual(r["evaluation_status"], "未评测")
+        r = dict(r, **r["demo_consistency"])
         self.assertEqual(r["records_labeled_scored"], 2)
         self.assertEqual(r["records_unlabeled"], 1)
         self.assertEqual(r["records_invalid"], 1)
@@ -111,8 +114,9 @@ class TestEvaluation(Base):
         p = self.write("w.json", json.dumps(rows))
         r = evaluate_file(p)
         self.assertEqual(r["records_labeled_scored"], 1)
+        self.assertFalse(r["evaluated"])
         self.assertTrue(r["demo_only"])
-        self.assertEqual(set(r["per_field"]), {"inquiry_type", "is_spam", "urgency_score"})
+        self.assertEqual(set(r["demo_consistency"]["per_field"]), {"inquiry_type", "is_spam", "urgency_score"})
 
     def test_store_without_reviews_is_not_evaluated(self):
         self.load_demo()
@@ -138,9 +142,12 @@ class TestEvaluation(Base):
             r = evaluate_store(conn)
         finally:
             conn.close()
-        self.assertTrue(r["evaluated"])
+        # Demo store reviews are never a real evaluation.
+        self.assertFalse(r["evaluated"])
+        self.assertEqual(r["evaluation_status"], "未评测")
         self.assertEqual(r["records_labeled_scored"], 2)
         self.assertEqual(r["records_rejected_not_labeled"], 1)
+        r = dict(r, per_field=r["demo_consistency"]["per_field"])
         self.assertEqual(r["per_field"]["customer_type"], {"labeled": 2, "correct": 1, "accuracy": 0.5})
         self.assertEqual(r["per_field"]["inquiry_type"]["labeled"], 1)
         self.assertTrue(r["demo_only"])

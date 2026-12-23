@@ -116,10 +116,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("--input", "-i", required=True)
     p_imp.add_argument("--demo", action="store_true", help="将导入记录标记为演示数据")
     _db_arg(p_imp)
+    _operator_args(p_imp)
 
     p_demo = inq_sub.add_parser("load-demo", help="导入内置的 100 条虚构演示询盘（明确标注 DEMO）")
     p_demo.add_argument("--count", type=int, default=100)
     _db_arg(p_demo)
+    _operator_args(p_demo)
 
     p_list = inq_sub.add_parser("list", help="列出/搜索/筛选询盘")
     p_list.add_argument("--q", help="搜索主题、正文、公司、发件人或原始记录")
@@ -205,6 +207,14 @@ def build_parser() -> argparse.ArgumentParser:
     src.add_argument("--db", help="使用询盘库中每条询盘最新的人工审核作为标注")
     p_eval.add_argument("--backend", choices=["heuristic", "mock_example", "llm"], default="heuristic")
     p_eval.add_argument("--output", "-o", help="可选：将评测结果写入文件")
+    p_eval.add_argument(
+        "--confirm-real-source",
+        action="store_true",
+        help="由具名人员确认该标注文件是经授权、已脱敏的真实 RFQ（需要 --confirmed-by 和 --confirmation-ref）",
+    )
+    p_eval.add_argument("--confirmed-by", default=None, help="确认数据来源的人员姓名或代号")
+    p_eval.add_argument("--confirmation-ref", default=None, help="书面授权或来源复核的凭据编号/说明")
+    _operator_args(p_eval)
 
     # labeling-check (desensitized RFQ labeling file check)
     p_lab = sub.add_parser(
@@ -405,10 +415,23 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
             result["operator"] = guard.operator.name
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
+    import_guard = None
+    if args.inquiries_command in ("import", "load-demo"):
+        # Authorize before opening (and possibly creating) the database.
+        import_guard = _CliAccess(args, args.db or store.DEFAULT_DB_PATH, "import")
+        if not import_guard.allowed():
+            return 3
     conn = store.connect(args.db or store.DEFAULT_DB_PATH)
     try:
         if args.inquiries_command == "import":
-            result = store.import_file(conn, args.input, is_demo=args.demo)
+            try:
+                result = store.import_file(conn, args.input, is_demo=args.demo)
+            except Exception:
+                import_guard.record("failed", target=Path(args.input).name)
+                raise
+            import_guard.record("ok", target=Path(args.input).name)
+            if import_guard.operator is not None:
+                result["operator"] = import_guard.operator.name
             result.pop("ids", None)
             print(json.dumps(result, ensure_ascii=False))
             # Invalid rows are reported above; a non-zero exit makes sure they are not missed.
@@ -427,6 +450,9 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
                 is_demo=True,
                 demo_label=DEMO_LABEL,
             )
+            import_guard.record("ok", target="builtin_demo")
+            if import_guard.operator is not None:
+                result["operator"] = import_guard.operator.name
             result.pop("ids", None)
             result["label"] = DEMO_LABEL
             print(json.dumps(result, ensure_ascii=False))
@@ -670,21 +696,47 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "evaluate":
             from . import evaluation
+            from . import inquiry_store as store
 
-            if args.input:
-                result = evaluation.evaluate_file(args.input, backend=args.backend)
-            else:
-                from . import inquiry_store as store
-
-                db = Path(args.db)
-                if not db.is_file():
-                    raise ValueError(f"Inquiry database not found: {db}")
-                conn = store.connect(db)
-                try:
-                    result = evaluation.evaluate_store(conn)
-                finally:
-                    conn.close()
-                result["source"]["path"] = str(db)
+            log_db = (args.db if args.db else None) or store.DEFAULT_DB_PATH
+            guard = _CliAccess(args, log_db, "evaluate")
+            if not guard.allowed():
+                return 3
+            confirmation = {
+                "confirmed": bool(args.confirm_real_source),
+                "confirmed_by": args.confirmed_by,
+                "confirmation_ref": args.confirmation_ref,
+            }
+            if (args.confirmed_by or args.confirmation_ref) and not args.confirm_real_source:
+                guard.record("failed")
+                raise ValueError("--confirmed-by/--confirmation-ref require --confirm-real-source.")
+            if args.confirm_real_source and (not (args.confirmed_by or "").strip() or not (args.confirmation_ref or "").strip()):
+                guard.record("failed")
+                raise ValueError("--confirm-real-source requires --confirmed-by <name> and --confirmation-ref <reference>.")
+            try:
+                if args.input:
+                    result = evaluation.evaluate_file(
+                        args.input, backend=args.backend, source_confirmation=confirmation
+                    )
+                else:
+                    db = Path(args.db)
+                    if not db.is_file():
+                        raise ValueError(f"Inquiry database not found: {db}")
+                    conn = store.connect(db)
+                    try:
+                        result = evaluation.evaluate_store(conn, source_confirmation=confirmation)
+                    finally:
+                        conn.close()
+                    result["source"]["path"] = str(db)
+            except evaluation.EvaluationInputError as exc:
+                guard.record("failed", target=Path(args.input).name if args.input else None)
+                raise ValueError(str(exc)) from exc
+            except Exception:
+                guard.record("failed")
+                raise
+            guard.record("ok", target=Path(args.input).name if args.input else Path(args.db).name)
+            if guard.operator is not None:
+                result["evaluated_by_operator"] = guard.operator.name
             rendered = json.dumps(result, ensure_ascii=False, indent=2)
             if args.output:
                 out_path = Path(args.output)
