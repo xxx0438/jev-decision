@@ -496,15 +496,20 @@ class HeuristicBackend(DecisionBackend):
         if has_attachment:
             reasons.append(ReasonCode.TECH_SPECS_OR_DRAWING_ATTACHED.value)
 
-        is_vendor_pitch = _contains_any_words(email_text, VENDOR_PITCH_KEYWORDS)
-        is_rfq = _contains_any_words(email_text, RFQ_KEYWORDS) or has_attachment
-        is_support = _contains_any_words(email_text, SUPPORT_KEYWORDS)
-        is_technical = _contains_any_words(email_text, TECHNICAL_KEYWORDS)
+        # CRM notes often carry the inquiry itself (e.g. "customer sent RFQ for 500 pcs"),
+        # so inquiry-type signals are read from the email and the CRM notes together.
+        notes_text = _flatten_text(crm.get("notes", "")).lower()
+        signal_text = f"{email_text} {notes_text}".strip()
+
+        is_vendor_pitch = _contains_any_words(signal_text, VENDOR_PITCH_KEYWORDS)
+        is_rfq = _contains_any_words(signal_text, RFQ_KEYWORDS) or has_attachment
+        is_support = _contains_any_words(signal_text, SUPPORT_KEYWORDS)
+        is_technical = _contains_any_words(signal_text, TECHNICAL_KEYWORDS)
         is_urgent = _has_unnegated_urgent_signal(combined_text)
 
         # "unsubscribe" alone is a weak signal: real buyer mail and newsletters carry it in footers.
         # Treat it as spam only when no genuine inquiry signal is present.
-        spam_hits = {kw for kw in SPAM_KEYWORDS if _keyword_pattern(kw).search(email_text)}
+        spam_hits = {kw for kw in SPAM_KEYWORDS if _keyword_pattern(kw).search(signal_text)}
         strong_spam_hits = spam_hits - {"unsubscribe"}
         has_inquiry_signal = is_rfq or is_support or is_technical or has_attachment
         is_spam = bool(strong_spam_hits) or ("unsubscribe" in spam_hits and not has_inquiry_signal)
