@@ -323,7 +323,7 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - 这只是本地团队部署的最小访问控制，不是生产级多租户托管：能直接读写数据库文件和操作员文件的本机用户仍可绕过 CLI 检查，操作员文件需要用文件系统权限保护；stdio MCP 服务的导入现已接入操作员认证（见下文）。
 
 ### 评测状态、访问控制补洞与防直接改库
-- `evaluate` 不再把演示、示例或合成数据标成“已评测”。只有每一条计分记录都被 `labeling-check` 接受为真实脱敏 RFQ 行，并且由具名人员确认来源（`--confirm-real-source --confirmed-by <姓名> --confirmation-ref <凭据>`）时，才输出 `已按人工标注评测`。仅凭文件自己声明的 `origin: real_desensitized` 不够；记录带 demo/example/synthetic 标记时，即使声明为真实也不算。其他情况下状态保持 `未评测`，一致率单独放在 `demo_consistency` 中，并标明不是真实评测。
+- `evaluate` 不再把演示、示例或合成数据标成“已评测”。只有每一条计分记录都被 `labeling-check` 接受为真实脱敏 RFQ 行，并且由具名人员确认来源（`--confirm-real-source --confirmed-by <姓名> --confirmation-ref <凭据>`）时，才会计分并输出指标（当时的状态文字为 `已按人工标注评测`，现已改为标明调用方声明的文字，见下文）。仅凭文件自己声明的 `origin: real_desensitized` 不够；记录带 demo/example/synthetic 标记时，即使声明为真实也不算。其他情况下状态保持 `未评测`，一致率单独放在 `demo_consistency` 中，并标明不是真实评测。
 - `evaluate --db` 使用询盘库中的人工审核作为标注，但库中没有标注规范要求的来源、脱敏和标注人信息，因此始终保持 `未评测`。
 - 真实评测成立时，`classification_metrics` 给出分类字段各类别的精确率、召回率和误报数；无法计算时在输出中说明原因。1–5 分的序数字段不计算精确率/召回率。
 - 配置操作员文件后，CLI `inquiries import`、`inquiries load-demo` 和 `evaluate` 也要求操作员认证并按角色授权（导入和评测允许 admin、reviewer），结果写入操作记录，拒绝时退出码为 3。未配置操作员文件时行为不变。
@@ -340,6 +340,18 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 
 ### 来源证据文件、MCP 导入访问控制与哈希链
 - evaluate 的真实评测现在除了 --confirm-real-source、--confirmed-by、--confirmation-ref，还需要 --confirmation-evidence <本地证据文件> 和 --confirmation-sha256 <记录在案的证据文件 SHA-256>。证据文件必须存在，当前 SHA-256 必须与记录值一致，并且文件内容必须包含被评测标注文件的 SHA-256，否则保持 未评测。只填自由文本的确认人和凭据不再足够。带 demo/example/synthetic 标记的数据仍然保持 未评测。即使有存储的证据文件和匹配的哈希，也只说明记录的文件没有变化，不是数据来自真实客户 RFQ 的独立证明；能写证据文件的人仍可自己制作它。目前没有真实 RFQ。
-- 配置操作员文件后，stdio MCP 服务的 jev_import_inquiry 也使用同一套操作员认证和角色检查（admin、reviewer 可导入）。操作员名称和令牌从 MCP 服务进程的环境变量 JEV_OPERATOR_NAME 和 JEV_OPERATOR_TOKEN 读取；拒绝或成功都写入 <数据库>.access-audit.jsonl，channel 为 mcp。没有新增 MCP 工具，工具列表不变。未配置操作员文件时行为不变。stdio 服务的环境由启动它的本机客户端决定，这仍是本地团队部署的访问控制，不是托管级隔离。
+- 配置操作员文件后，stdio MCP 服务的 jev_import_inquiry 也使用同一套操作员认证和角色检查（admin、reviewer 可导入）。操作员名称和令牌从 MCP 服务进程的环境变量 JEV_OPERATOR_NAME 和 JEV_OPERATOR_TOKEN 读取；拒绝或成功都写入 <数据库>.access-audit.jsonl，channel 为 mcp。没有新增 MCP 工具，工具列表不变。**未配置操作员文件（未设置 `JEV_OPERATORS_FILE` 和 `--operators-file`）时，MCP 导入 `jev_import_inquiry` 不做任何认证**：任何能启动该 stdio 服务的本机客户端都可以导入，不需要操作员名称或令牌，也不会写操作记录。stdio 服务的环境由启动它的本机客户端决定，这仍是本地团队部署的访问控制，不是托管级隔离。
 - 新增追加式哈希链 append_only_chain：每次写入 classifications 或 reviews 都会追加一个链接，链接摘要包含上一个摘要和该行内容（不含 is_latest）。inquiries check 会重新计算并比对，报告 hash_chain.status 为 ok、mismatch 或 not_initialized；mismatch 时 ok 为 false，退出码 2。因此在触发器被删除期间改写、删除或插入的分类或审核记录，在应用重新打开并恢复触发器之后仍能被发现，除非哈希链本身也被一起重写。哈希链与数据在同一个数据库文件中，能修改该文件的人可以同时改数据和重建哈希链，所以它是防篡改线索，不是密码学证明。引入哈希链之前已有的记录，在应用首次打开时按当时的内容建立基线，之前发生的改动无法追溯。旧数据库没有哈希链时，check 报告 not_initialized，不会因此判为失败；备份和恢复会一起复制哈希链。
+- Jev 仍未达到商用标准。
+
+### 评测状态措辞、MCP 未认证说明、哈希链限制与外部 SQLite 追加
+- 评测状态措辞：当每一条计分记录都被 `labeling-check` 接受，并且调用方提供了来源确认和证据文件（证据文件存在、哈希一致、内容包含标注文件的 SHA-256）时，`evaluate` 仍会计算并输出指标（`evaluated: true`，`classification_metrics`），但 `evaluation_status` 不再是 `已按人工标注评测`，而是 `已按人工标注计算指标（来源确认和证据文件均为调用方声明，未经独立核实）`。原因是来源确认和证据文件都可以由调用方自己编写：把演示文本改写、去掉 demo 标记并声明为真实后，调用方自己写一个包含标注文件 SHA-256 的证据文件，就能让指标被计算出来。这个状态只说明“按所给标注算出了指标”，不证明数据来源真实，也不代表经过独立核实。带 demo/example/synthetic 标记的数据仍然是 `evaluated: false` / `未评测`。目前没有真实客户 RFQ 和真实标注集。
+- MCP 导入认证：只有配置了操作员文件时，`jev_import_inquiry` 才会认证操作员并检查角色。未配置操作员文件时，MCP 导入不认证。操作员检查（CLI、HTTP、MCP）都是本地团队级控制，依赖启动进程的环境变量和操作员文件、数据库文件的文件系统权限；能修改这些环境变量或读写这些文件的本机用户可以绕过，它不是托管级或生产级隔离。
+- 哈希链的限制：
+  - 哈希链和数据在同一个数据库文件里。能修改该文件的人可以在改数据后按同样算法重算整条链，`inquiries check` 会显示 ok。
+  - 能修改该文件的人也可以删掉 `append_only_chain` 和 `append_only_chain_meta` 两张表；应用下次打开时会按当时（可能已被改过）的 classifications 和 reviews 重新建立基线，之后 check 显示 ok。
+  - 引入哈希链之前发生的改动无法追溯：旧库首次建立基线时记录的是当时的内容。
+  - 只翻转 classifications 的 `is_latest` 不在哈希链范围内，这是设计如此，因为追加新版本时本来就会把旧版本的 `is_latest` 从 1 改为 0。
+  - 因此哈希链只能作为篡改线索，不是防篡改证明。数据库文件和备份仍需用文件权限保护。
+- 外部 SQLite 连接追加记录：以前哈希链触发器调用只在应用连接上注册的 `jev_sha256` 函数，所以没有注册该函数的外部连接（例如 `sqlite3` 命令行）连普通 INSERT 追加 classifications 或 reviews 也会失败。现在链触发器改用纯 SQL 实现的 SHA-256，计算结果与原来完全相同，外部连接不注册任何函数也能正常追加，追加后的链仍能被 `inquiries check` 校验。INSERT OR REPLACE / REPLACE INTO 改写已有记录、UPDATE、DELETE 仍然被原来的触发器阻止。应用打开旧数据库时会重建这两个链触发器。纯 SQL 实现使用 `unhex()`，需要 SQLite 3.41 或更高版本。能修改数据库文件的人仍可删除触发器，所以上述限制不变。
 - Jev 仍未达到商用标准。

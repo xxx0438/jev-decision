@@ -142,7 +142,7 @@ python3 -m jev evaluate --db data/inquiryos.db
 - Store labels: latest review `approved` = the values in effect were confirmed; `corrected` = only the fields the
   reviewer changed; `rejected` and unreviewed inquiries are not labels.
 - Records marked `example: true` or demo are counted in `demo_records_scored`; demo-only scores are not real-world accuracy.
-- **Real-evaluation gate:** `evaluate` reports `evaluated: true` / `已按人工标注评测` only when every scored record is a row that
+- **Real-evaluation gate:** `evaluate` reports `evaluated: true` with `evaluation_status` `已按人工标注计算指标（来源确认和证据文件均为调用方声明，未经独立核实）` (metrics are computed, but the status says the source confirmation and evidence file are caller claims, not independently verified) only when every scored record is a row that
   `labeling-check` accepts as a real desensitized RFQ row (declared `origin: real_desensitized`, confirmed desensitized,
   labeler present, no demo/example/synthetic marker, no residual identifiers, and so on), and a named person confirms the
   source: `evaluate --input labels.json --confirm-real-source --confirmed-by <name> --confirmation-ref <reference>`.

@@ -32,7 +32,7 @@ from .inquiry_classification import BUYING_STAGES, CUSTOMER_TYPES, INDUSTRIES, I
 from .validation import JevValidationError, validate_input
 
 NOT_EVALUATED = "\u672a\u8bc4\u6d4b"
-EVALUATED_LABELED = "\u5df2\u6309\u4eba\u5de5\u6807\u6ce8\u8bc4\u6d4b"
+EVALUATED_LABELED = ('\u5df2\u6309\u4eba\u5de5\u6807\u6ce8\u8ba1\u7b97\u6307\u6807\uff08\u6765\u6e90\u786e\u8ba4\u548c\u8bc1\u636e\u6587\u4ef6\u5747\u4e3a\u8c03\u7528\u65b9\u58f0\u660e\uff0c\u672a\u7ecf\u72ec\u7acb\u6838\u5b9e\uff09')
 
 ENUM_LABEL_FIELDS: Dict[str, Tuple[str, ...]] = {
     "inquiry_type": INQUIRY_TYPES,

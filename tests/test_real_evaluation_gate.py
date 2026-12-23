@@ -107,7 +107,7 @@ class TestRealEvaluationGate(EvalBase):
         self.assertFalse(bare["evaluated"])
         r = evaluate_file(p, source_confirmation=conf)
         self.assertTrue(r["evaluated"])
-        self.assertEqual(r["evaluation_status"], "已按人工标注评测")
+        self.assertEqual(r["evaluation_status"], "已按人工标注计算指标（来源确认和证据文件均为调用方声明，未经独立核实）")
         self.assertNotIn("demo_consistency", r)
         m = r["classification_metrics"]["fields"]["inquiry_type"]
         self.assertEqual(m["labeled"], 2)
