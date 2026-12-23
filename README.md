@@ -244,7 +244,32 @@ python3 -m unittest discover -s tests -v      # 原有 Jev 测试（系统 Pytho
 
 InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`](docs/INQUIRYOS.md)。
 
-- 新场景 `inquiry_classification`：输出询盘类型、客户类型、行业、产品大类、采购阶段、采购意向分 1–5、紧急度分 1–5、是否垃圾邮件，并保留原 `inquiry_triage` 结论。当前后端不提供概率，`probabilities_available` 固定为 `false`，不会编造置信度。
-- Phase 1 询盘库（SQLite）：`python3 -m jev inquiries load-demo --db data/inquiryos.db` 导入 100 条标注为 DEMO 的虚构询盘；`inquiries list` / `show` 支持搜索、筛选和详情；`python3 -m jev serve --db data/inquiryos.db` 后打开 `http://127.0.0.1:8765/inquiries` 浏览。
+- 新场景 `inquiry_classification`：输出询盘类型、客户类型、行业、产品大类、采购阶段、采购意向分 1–5、紧急度分 1–5、是否垃圾邮件，并保留原 `inquiry_triage` 结论。当前后端不提供模型概率，`probabilities_available` 固定为 `false`；默认 `confidence` 为 `0.84`，来自可复现的 10,000 次合成模拟测试（`python3 -m jev simulate --count 10000 --seed 20261224`，6 个维度 60,000 次判断命中 50,519 次 = `0.8420`），**不是真实世界准确率，也不是模型概率**。后续计划增加独立 Agent 按任务实时调整置信度（本轮未实现）。
+- Phase 1 询盘库（SQLite）：`python3 -m jev inquiries load-demo --db data/inquiryos.db` 导入 100 条标注为 DEMO 的虚构询盘；支持 JSON / JSONL / CSV / EML 导入、`inquiries list` / `show`、追加写入的人工审核纠偏记录（`inquiries review`，永不覆盖原始 Jev 预测）；`python3 -m jev serve --db data/inquiryos.db` 后可访问 `/inquiries`（列表与筛选）、`/inquiries/import`（粘贴 / EML / CSV 网页导入）和 `/inquiries/<id>`（详情与人工审核历史）。
+
+## MCP 服务与本地插件（纯标准库，接入外部 Agent）
+
+本仓库内置纯标准库 stdio MCP 服务（无需第三方依赖，不绑定公网端口，不连 HubSpot，不发邮件）和本地插件配置清单（见 [`plugin/`](plugin/README.md)，未发布到任何外部插件市场）：
+
+- **启动命令**：
+  ```bash
+  python3 -m jev mcp --db data/inquiryos.db
+  ```
+- **暴露的工具**：`jev_decide`、`jev_classify_inquiry`、`jev_list_inquiries`、`jev_get_inquiry`、`jev_import_inquiry`、`jev_list_schemas`。
+- **客户端配置示例**（Cursor / Claude Desktop，见 [`plugin/mcp.json`](plugin/mcp.json)）：
+  ```json
+  {
+    "mcpServers": {
+      "jev-inquiryos": {
+        "command": "python3",
+        "args": ["-m", "jev", "mcp", "--db", "data/inquiryos.db"],
+        "cwd": "/path/to/jev-decision",
+        "env": {
+          "JEV_DB_PATH": "data/inquiryos.db"
+        }
+      }
+    }
+  }
+  ```
 - `serve --host` 绑定到非本机地址（如 `0.0.0.0`）时，必须设置 `JEV_SERVER_TOKEN` 或 `--auth-token`，否则拒绝启动；设置令牌后每个请求都要带 `Authorization: Bearer <token>`。只在 `127.0.0.1` 本地使用时行为不变。
 - `inquiry_triage` 修正：退信/自动回复（即使主题里带 RFQ）不再进入销售跟进；CRM 阶段为 closed lost / unsubscribed 的记录不再进入销售跟进；“do not need a quote”“不需要报价”不再判为 RFQ；不带数量的 `units` 不再判为 RFQ；售后损坏件只提到 lead time 时保持 support；“supports titanium” 这类动词用法不再当成 support。

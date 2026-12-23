@@ -99,7 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
     def _db_arg(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("--db", default=None, help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）")
 
-    p_imp = inq_sub.add_parser("import", help="从 JSON/JSONL/CSV 导入询盘并运行 Jev 分类")
+    p_imp = inq_sub.add_parser("import", help="从 JSON/JSONL/CSV/EML 导入询盘并运行 Jev 分类")
     p_imp.add_argument("--input", "-i", required=True)
     p_imp.add_argument("--demo", action="store_true", help="将导入记录标记为演示数据")
     _db_arg(p_imp)
@@ -114,6 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
         p_list.add_argument(f"--{f}")
     p_list.add_argument("--spam", choices=["yes", "no"])
     p_list.add_argument("--demo", choices=["yes", "no"])
+    p_list.add_argument("--review-status", choices=["unreviewed", "approved", "corrected", "rejected"])
     p_list.add_argument("--min-intent", type=int, choices=[1, 2, 3, 4, 5])
     p_list.add_argument("--min-urgency", type=int, choices=[1, 2, 3, 4, 5])
     p_list.add_argument("--sort", choices=["id", "newest", "intent", "urgency"], default="id")
@@ -125,8 +126,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_show.add_argument("id", type=int)
     _db_arg(p_show)
 
+    p_rev = inq_sub.add_parser("review", help="记录人工审核与纠偏（追加写入，永不覆盖原始 Jev 预测）")
+    p_rev.add_argument("id", type=int)
+    p_rev.add_argument("--status", choices=["approved", "corrected", "rejected"], required=True)
+    p_rev.add_argument("--reviewer", default=None)
+    p_rev.add_argument("--note", default=None)
+    for f in ("inquiry-type", "customer-type", "industry", "product-category", "buying-stage"):
+        p_rev.add_argument(f"--{f}")
+    p_rev.add_argument("--purchase-intent-score", type=int, choices=[1, 2, 3, 4, 5])
+    p_rev.add_argument("--urgency-score", type=int, choices=[1, 2, 3, 4, 5])
+    p_rev.add_argument("--is-spam", choices=["yes", "no"])
+    _db_arg(p_rev)
+
     p_sum = inq_sub.add_parser("summary", help="询盘库统计")
     _db_arg(p_sum)
+
+    # simulate (reproducible synthetic benchmark for default confidence)
+    p_sim = sub.add_parser("simulate", help="运行合成询盘分类模拟测试（用于复现默认 confidence 基线，非真实世界评测）")
+    p_sim.add_argument("--count", type=int, default=10000)
+    p_sim.add_argument("--seed", type=int, default=20261224)
+
+    # mcp (stdlib stdio MCP server)
+    p_mcp = sub.add_parser("mcp", help="启动纯标准库 stdio MCP 服务，供外部 Agent/客户端调用 Jev 与 InquiryOS")
+    p_mcp.add_argument("--db", default=None, help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）")
+    p_mcp.add_argument("--backend", choices=["heuristic", "mock_example", "llm"], default="heuristic")
+    p_mcp.add_argument("--fallback", action="store_true")
 
     # serve
     p_serve = sub.add_parser("serve", help="启动本地 HTTP API 服务（纯标准库）")
@@ -145,6 +169,11 @@ def build_parser() -> argparse.ArgumentParser:
             "Bearer token required on every request (or set JEV_SERVER_TOKEN). "
             "Required when --host is not a loopback address such as 127.0.0.1."
         ),
+    )
+    p_serve.add_argument(
+        "--db",
+        default=None,
+        help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）",
     )
 
     return parser
@@ -196,6 +225,7 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
                 filters={k: v for k, v in filters.items() if v},
                 is_spam=_yn(args.spam),
                 is_demo=_yn(args.demo),
+                review_status=args.review_status,
                 min_intent=args.min_intent,
                 min_urgency=args.min_urgency,
                 sort=args.sort,
@@ -210,6 +240,36 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
                 print(json.dumps({"error": "not_found", "id": args.id}), file=sys.stderr)
                 return 2
             print(json.dumps(item, ensure_ascii=False, indent=2))
+            return 0
+        if args.inquiries_command == "review":
+            corrections: Dict[str, Any] = {}
+            for arg_name, field in (
+                ("inquiry_type", "inquiry_type"),
+                ("customer_type", "customer_type"),
+                ("industry", "industry"),
+                ("product_category", "product_category"),
+                ("buying_stage", "buying_stage"),
+                ("purchase_intent_score", "purchase_intent_score"),
+                ("urgency_score", "urgency_score"),
+            ):
+                val = getattr(args, arg_name)
+                if val is not None:
+                    corrections[field] = val
+            if args.is_spam is not None:
+                corrections["is_spam"] = _yn(args.is_spam)
+            try:
+                review = store.add_review(
+                    conn,
+                    args.id,
+                    status=args.status,
+                    corrections=corrections,
+                    reviewer=args.reviewer,
+                    note=args.note,
+                )
+            except KeyError:
+                print(json.dumps({"error": "not_found", "id": args.id}), file=sys.stderr)
+                return 2
+            print(json.dumps(review, ensure_ascii=False, indent=2))
             return 0
         if args.inquiries_command == "summary":
             print(json.dumps(store.summary(conn), ensure_ascii=False, indent=2))
@@ -278,6 +338,23 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "inquiries":
             return _run_inquiries_command(args)
+
+        if args.command == "simulate":
+            from .simulation import run_simulation
+
+            result = run_simulation(count=args.count, seed=args.seed)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "mcp":
+            from .mcp_server import JevMCPServer
+
+            mcp = JevMCPServer(
+                db_path=args.db,
+                backend=args.backend,
+                fallback_to_heuristic=args.fallback,
+            )
+            return mcp.serve_stdio()
 
         if args.command == "serve":
             server = create_server(

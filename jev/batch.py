@@ -244,16 +244,129 @@ def _load_csv_records(text: str, input_path: Path, scenario: str) -> List[BatchR
     return records
 
 
+
+import email as _stdlib_email
+from email import policy as _email_policy
+import re as _re
+
+
+def _strip_html_tags(raw_html: str) -> str:
+    text = _re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", raw_html)
+    text = _re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>|</tr>", "\n", text)
+    text = _re.sub(r"<[^>]+>", " ", text)
+    text = _re.sub(r"[ \t]+", " ", text)
+    text = _re.sub(r"\n\s*\n+", "\n\n", text)
+    return text.strip()
+
+
+def parse_eml_bytes(raw: bytes) -> Dict[str, Any]:
+    """Parse raw RFC 5322 .eml bytes into an InquiryOS/Jev inquiry payload, preserving headers."""
+    if not raw or not raw.strip():
+        raise ValueError("EML content is empty.")
+    msg = _stdlib_email.message_from_bytes(raw, policy=_email_policy.default)
+
+    def _hdr(name: str) -> str:
+        val = msg.get(name)
+        return str(val).strip() if val is not None else ""
+
+    sender = _hdr("From")
+    subject = _hdr("Subject")
+    received_at = _hdr("Date")
+
+    headers: Dict[str, str] = {}
+    for key in ("From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID"):
+        v = _hdr(key)
+        if v:
+            headers[key] = v
+
+    plain_parts: List[str] = []
+    html_parts: List[str] = []
+    attachments: List[str] = []
+
+    if msg.is_multipart():
+        for part in msg.walk():
+            if part.is_multipart():
+                continue
+            disp = (part.get_content_disposition() or "").lower()
+            filename = part.get_filename()
+            if disp == "attachment" or filename:
+                if filename:
+                    attachments.append(str(filename).strip())
+                continue
+            ctype = (part.get_content_type() or "").lower()
+            try:
+                content = part.get_content()
+            except Exception:
+                payload_bytes = part.get_payload(decode=True) or b""
+                content = payload_bytes.decode("utf-8", errors="replace")
+            if not isinstance(content, str):
+                continue
+            if ctype == "text/plain" and content.strip():
+                plain_parts.append(content.strip())
+            elif ctype == "text/html" and content.strip():
+                html_parts.append(content.strip())
+    else:
+        ctype = (msg.get_content_type() or "").lower()
+        try:
+            content = msg.get_content()
+        except Exception:
+            payload_bytes = msg.get_payload(decode=True) or b""
+            content = payload_bytes.decode("utf-8", errors="replace")
+        if isinstance(content, str) and content.strip():
+            if ctype == "text/html":
+                html_parts.append(content.strip())
+            else:
+                plain_parts.append(content.strip())
+
+    body = "\n\n".join(plain_parts) if plain_parts else (
+        _strip_html_tags("\n\n".join(html_parts)) if html_parts else ""
+    )
+
+    email_obj: Dict[str, Any] = {}
+    if sender:
+        email_obj["sender"] = sender
+    if subject:
+        email_obj["subject"] = subject
+    if body:
+        email_obj["body"] = body
+    if received_at:
+        email_obj["received_at"] = received_at
+    if attachments:
+        email_obj["attachments"] = attachments
+    if headers:
+        email_obj["headers"] = headers
+
+    if not any(email_obj.get(k) for k in ("sender", "subject", "body")):
+        raise ValueError("EML message has no readable sender, subject, or body.")
+    return {"email": email_obj}
+
+
+def load_csv_text(
+    text: str,
+    *,
+    source_name: str = "<csv>",
+    scenario: str = "inquiry_classification",
+) -> List[BatchRecord]:
+    """Parse CSV text directly into BatchRecords using the standard Jev CSV header mapping."""
+    return _load_csv_records(text, Path(source_name), scenario)
+
+
 def load_batch_records_with_locations(
     input_path: Path, scenario: str = "inquiry_triage"
 ) -> List[BatchRecord]:
-    """Load records from .json, .jsonl, or .csv, keeping each record's source location."""
+    """Load records from .json, .jsonl, .csv, or .eml, keeping each record's source location."""
     input_path = Path(input_path)
     suffix = input_path.suffix.lower()
-    if suffix not in (".json", ".jsonl", ".csv"):
+    if suffix not in (".json", ".jsonl", ".csv", ".eml"):
         if not input_path.exists():
             raise ValueError(f"Batch input file not found: {input_path}")
-        raise ValueError(f"Unsupported batch file format '{suffix}'. Use .json, .jsonl, or .csv.")
+        raise ValueError(f"Unsupported batch file format '{suffix}'. Use .json, .jsonl, .csv, or .eml.")
+    if suffix == ".eml":
+        if not input_path.exists():
+            raise ValueError(f"Batch input file not found: {input_path}")
+        if input_path.is_dir():
+            raise ValueError(f"Batch input path is a directory, not a file: {input_path}")
+        return [BatchRecord(parse_eml_bytes(input_path.read_bytes()), input_path.name)]
     text = _read_text(input_path)
     if suffix == ".jsonl":
         return _load_jsonl_records(text, input_path)

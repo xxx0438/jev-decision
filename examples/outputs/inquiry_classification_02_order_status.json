@@ -16,7 +16,7 @@
     "triage_next_branch": "request_more_info",
     "triage_priority": "low"
   },
-  "confidence": 0.5,
+  "confidence": 0.84,
   "reason_codes": [
     "INQUIRYOS_RULE_CLASSIFICATION",
     "PROBABILITIES_UNAVAILABLE",

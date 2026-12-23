@@ -1,8 +1,11 @@
-"""Read-only InquiryOS browse pages and JSON endpoints for the local stdlib HTTP server."""
+"""InquiryOS local web pages (browse, import, human review) and form helpers for the stdlib HTTP server."""
 
 from __future__ import annotations
 
+import email as _stdlib_email
+from email import policy as _email_policy
 import html
+import json
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlencode
 
@@ -25,14 +28,28 @@ OPTIONS = {
 
 _STYLE = """
 body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;margin:24px;color:#1d2433;background:#f7f8fa}
-h1{font-size:22px;margin:0 0 4px} .muted{color:#667085;font-size:13px}
+h1{font-size:22px;margin:0 0 6px} h2{font-size:17px;margin:20px 0 8px}
+.muted{color:#667085;font-size:13px}
+.nav{display:flex;gap:14px;margin-bottom:14px;font-size:14px}
 .demo{display:inline-block;background:#fff4d6;border:1px solid #e0b84c;color:#7a5300;border-radius:4px;padding:1px 6px;font-size:12px}
+.badge{display:inline-block;border-radius:4px;padding:1px 6px;font-size:12px;border:1px solid #d0d5dd;background:#f2f4f7;color:#344054}
+.badge-approved{background:#ecfdf3;border-color:#a6f4c5;color:#067647}
+.badge-corrected{background:#eff8ff;border-color:#b2ddff;color:#175cd3}
+.badge-rejected{background:#fef3f2;border-color:#fecdca;color:#b42318}
 form.filters{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0;background:#fff;padding:12px;border:1px solid #e4e7ec;border-radius:8px}
+.card{background:#fff;border:1px solid #e4e7ec;border-radius:8px;padding:14px;margin:14px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+label{font-size:12px;color:#344054;display:block}
+input[type=text],input[type=file],select,textarea{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #d0d5dd;border-radius:6px;font-size:13px;font-family:inherit;margin-top:3px}
+textarea{min-height:90px}
+button{background:#1f4fd1;color:#fff;border:none;border-radius:6px;padding:7px 14px;font-size:13px;cursor:pointer}
 table{border-collapse:collapse;width:100%;background:#fff;border:1px solid #e4e7ec}
 th,td{border-bottom:1px solid #eceef2;padding:6px 8px;text-align:left;font-size:13px;vertical-align:top}
 th{background:#f0f2f5} a{color:#1f4fd1;text-decoration:none}
-pre{background:#fff;border:1px solid #e4e7ec;padding:12px;overflow:auto;white-space:pre-wrap}
+pre{background:#fff;border:1px solid #e4e7ec;padding:12px;overflow:auto;white-space:pre-wrap;font-size:12px}
 .banner{background:#eef4ff;border:1px solid #b9ccf5;padding:8px 12px;border-radius:6px;margin:12px 0;font-size:13px}
+.banner-ok{background:#ecfdf3;border:1px solid #a6f4c5;color:#067647}
+.banner-err{background:#fef3f2;border:1px solid #fecdca;color:#b42318}
 """
 
 
@@ -40,10 +57,20 @@ def _e(value: Any) -> str:
     return html.escape("" if value is None else str(value))
 
 
+def _nav() -> str:
+    return (
+        "<div class='nav'>"
+        "<a href='/inquiries'>Inquiries</a>"
+        "<a href='/inquiries/import'>Import (Paste / EML / CSV)</a>"
+        "</div>"
+    )
+
+
 def _page(title: str, body: str) -> bytes:
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-        f"<title>{_e(title)}</title><style>{_STYLE}</style></head><body>{body}</body></html>"
+        f"<title>{_e(title)}</title><style>{_STYLE}</style></head>"
+        f"<body>{_nav()}{body}</body></html>"
     ).encode("utf-8")
 
 
@@ -61,6 +88,23 @@ def _int(value: Optional[str]) -> Optional[int]:
         return None
 
 
+def _format_confidence(confidence: Any, probabilities_available: Any) -> str:
+    if confidence is None:
+        return "unavailable"
+    if not probabilities_available:
+        return f"{confidence} (simulation default)"
+    return str(confidence)
+
+
+def _review_badge(status: str) -> str:
+    cls = {
+        "approved": "badge badge-approved",
+        "corrected": "badge badge-corrected",
+        "rejected": "badge badge-rejected",
+    }.get(status, "badge")
+    return f"<span class='{cls}'>{_e(status)}</span>"
+
+
 def query_from_params(params: Dict[str, List[str]]) -> Dict[str, Any]:
     spam = _first(params, "spam")
     demo = _first(params, "demo")
@@ -69,6 +113,7 @@ def query_from_params(params: Dict[str, List[str]]) -> Dict[str, Any]:
         "filters": {f: _first(params, f) for f in OPTIONS if _first(params, f)},
         "is_spam": None if spam is None else spam == "yes",
         "is_demo": None if demo is None else demo == "yes",
+        "review_status": _first(params, "review_status"),
         "min_intent": _int(_first(params, "min_intent")),
         "min_urgency": _int(_first(params, "min_urgency")),
         "sort": _first(params, "sort") or "id",
@@ -77,12 +122,47 @@ def query_from_params(params: Dict[str, List[str]]) -> Dict[str, Any]:
     }
 
 
-def _select(name: str, options: Tuple[str, ...], current: Optional[str], any_label: str = "any") -> str:
-    opts = [f"<option value=''>{_e(any_label)}</option>"]
+def _select(
+    name: str,
+    options: Tuple[str, ...],
+    current: Optional[str],
+    any_label: Optional[str] = "any",
+) -> str:
+    opts = []
+    if any_label is not None:
+        opts.append(f"<option value=''>{_e(any_label)}</option>")
     for o in options:
         sel = " selected" if o == current else ""
         opts.append(f"<option value='{_e(o)}'{sel}>{_e(o)}</option>")
     return f"<label>{_e(name)}<br><select name='{_e(name)}'>{''.join(opts)}</select></label>"
+
+
+def parse_form_data(content_type: str, raw: bytes) -> Tuple[Dict[str, str], Dict[str, Tuple[str, bytes]]]:
+    """Parse application/x-www-form-urlencoded or multipart/form-data without deprecated cgi."""
+    ctype = (content_type or "").strip()
+    fields: Dict[str, str] = {}
+    files: Dict[str, Tuple[str, bytes]] = {}
+    if ctype.lower().startswith("multipart/form-data"):
+        header_bytes = f"Content-Type: {ctype}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1", errors="ignore")
+        msg = _stdlib_email.message_from_bytes(header_bytes + raw, policy=_email_policy.default)
+        if not msg.is_multipart():
+            raise ValueError("Invalid multipart/form-data body.")
+        for part in msg.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            if not name:
+                continue
+            filename = part.get_filename()
+            payload = part.get_payload(decode=True) or b""
+            if filename is not None:
+                files[str(name)] = (str(filename), payload)
+            else:
+                fields[str(name)] = payload.decode("utf-8", errors="replace")
+        return fields, files
+
+    parsed = parse_qs(raw.decode("utf-8", errors="replace"), keep_blank_values=True)
+    for k, vals in parsed.items():
+        fields[k] = vals[0] if vals else ""
+    return fields, files
 
 
 def render_list(conn, params: Dict[str, List[str]]) -> bytes:
@@ -91,60 +171,91 @@ def render_list(conn, params: Dict[str, List[str]]) -> bytes:
     stats = store.summary(conn)
     parts = [
         "<h1>InquiryOS inquiries (Jev)</h1>",
-        f"<div class='muted'>{stats['total']} inquiries stored, {stats['demo']} labeled demo. "
-        "Classification: offline Jev rules, not evaluated; probabilities unavailable.</div>",
+        f"<div class='muted'>{stats['total']} inquiries stored, {stats['demo']} labeled demo, "
+        f"{stats['reviewed']} human-reviewed. "
+        "Classification: offline Jev rules, not evaluated; confidence uses 10,000-run simulation default 0.84 (probabilities_available=false; not real-world accuracy or a model probability).</div>",
         "<form class='filters' method='get' action='/inquiries'>",
-        f"<label>search<br><input name='q' value='{_e(query['q'] or '')}' placeholder='subject, body, company'></label>",
+        f"<label>search<br><input type='text' name='q' value='{_e(query['q'] or '')}' placeholder='subject, body, company'></label>",
     ]
     for field, options in OPTIONS.items():
         parts.append(_select(field, options, query["filters"].get(field)))
-    parts.append(_select("spam", ("yes", "no"), None if query["is_spam"] is None else ("yes" if query["is_spam"] else "no")))
-    parts.append(_select("demo", ("yes", "no"), None if query["is_demo"] is None else ("yes" if query["is_demo"] else "no")))
-    parts.append(_select("min_intent", ("1", "2", "3", "4", "5"), None if query["min_intent"] is None else str(query["min_intent"])))
-    parts.append(_select("sort", ("id", "newest", "intent", "urgency"), query["sort"], any_label="id"))
-    parts.append("<div style='align-self:end'><button type='submit'>Filter</button> <a href='/inquiries'>reset</a></div></form>")
-    parts.append(f"<div class='muted'>{result['total']} match(es)</div>")
+    parts.append(_select("review_status", store.REVIEW_FILTER_STATUSES, query["review_status"]))
+    parts.append(_select("spam", ("yes", "no"), _first(params, "spam")))
+    parts.append(_select("demo", ("yes", "no"), _first(params, "demo")))
+    parts.append(_select("min_intent", ("1", "2", "3", "4", "5"), _first(params, "min_intent")))
+    parts.append(_select("min_urgency", ("1", "2", "3", "4", "5"), _first(params, "min_urgency")))
+    parts.append(_select("sort", ("id", "newest", "intent", "urgency"), query["sort"], "default"))
+    parts.append("<label>&nbsp;<br><button type='submit'>Filter</button> <a href='/inquiries'>reset</a></label>")
+    parts.append("</form>")
     parts.append(
-        "<table><tr><th>ID</th><th>Subject</th><th>Company</th><th>Inquiry type</th><th>Customer</th>"
-        "<th>Industry</th><th>Product</th><th>Stage</th><th>Intent</th><th>Urgency</th><th>Spam</th><th>Triage branch</th></tr>"
+        f"<p class='muted'>Showing {len(result['items'])} of {result['total']} matching inquiries "
+        f"(offset {result['offset']}).</p>"
     )
-    for it in result["items"]:
-        demo = " <span class='demo'>DEMO</span>" if it["is_demo"] else ""
-        subject = it["subject"] or "(no subject)"
+    parts.append(
+        "<table><tr><th>ID</th><th>Subject / Company</th><th>Type</th><th>Customer</th>"
+        "<th>Industry</th><th>Product</th><th>Stage</th><th>Intent</th><th>Urgency</th>"
+        "<th>Confidence</th><th>Review</th><th>Spam</th></tr>"
+    )
+    for row in result["items"]:
+        demo_tag = " <span class='demo'>DEMO</span>" if row["is_demo"] else ""
+        conf_str = _format_confidence(row.get("confidence"), row.get("probabilities_available"))
+        rev_status = row.get("review_status") or "unreviewed"
+        eff_note = ""
+        if row.get("effective_inquiry_type") and row["effective_inquiry_type"] != row.get("inquiry_type"):
+            eff_note = f"<div class='muted'>reviewed: {_e(row['effective_inquiry_type'])}</div>"
         parts.append(
-            f"<tr><td><a href='/inquiries/{it['id']}'>{it['id']}</a></td>"
-            f"<td><a href='/inquiries/{it['id']}'>{_e(subject)}</a>{demo}</td>"
-            f"<td>{_e(it['company'])}</td><td>{_e(it['inquiry_type'])}</td><td>{_e(it['customer_type'])}</td>"
-            f"<td>{_e(it['industry'])}</td><td>{_e(it['product_category'])}</td><td>{_e(it['buying_stage'])}</td>"
-            f"<td>{_e(it['purchase_intent_score'])}</td><td>{_e(it['urgency_score'])}</td>"
-            f"<td>{'yes' if it['is_spam'] else 'no'}</td><td>{_e(it['triage_next_branch'])}</td></tr>"
+            f"<tr><td><a href='/inquiries/{row['id']}'>{row['id']}</a></td>"
+            f"<td><a href='/inquiries/{row['id']}'>{_e(row['subject'] or '(no subject)')}</a>{demo_tag}"
+            f"<div class='muted'>{_e(row['company'] or row['sender'] or '')}</div></td>"
+            f"<td>{_e(row['inquiry_type'])}{eff_note}</td><td>{_e(row['customer_type'])}</td>"
+            f"<td>{_e(row['industry'])}</td><td>{_e(row['product_category'])}</td>"
+            f"<td>{_e(row['buying_stage'])}</td><td>{_e(row['purchase_intent_score'])}</td>"
+            f"<td>{_e(row['urgency_score'])}</td>"
+            f"<td class='muted'>{_e(conf_str)}</td>"
+            f"<td>{_review_badge(rev_status)}</td>"
+            f"<td>{'yes' if row['is_spam'] else 'no'}</td></tr>"
         )
     parts.append("</table>")
-    nav = []
-    base = {k: v[0] for k, v in params.items() if v and k != "offset"}
-    if result["offset"] > 0:
-        nav.append(f"<a href='/inquiries?{urlencode({**base, 'offset': max(0, result['offset'] - result['limit'])})}'>previous</a>")
-    if result["offset"] + result["limit"] < result["total"]:
-        nav.append(f"<a href='/inquiries?{urlencode({**base, 'offset': result['offset'] + result['limit']})}'>next</a>")
-    if nav:
-        parts.append("<p>" + " | ".join(nav) + "</p>")
+    next_offset = result["offset"] + result["limit"]
+    if next_offset < result["total"]:
+        q_next = {k: v[0] for k, v in params.items() if v}
+        q_next["offset"] = str(next_offset)
+        parts.append(f"<p><a href='/inquiries?{urlencode(q_next)}'>Next page &rarr;</a></p>")
     return _page("InquiryOS inquiries", "".join(parts))
 
 
-def render_detail(conn, inquiry_id: int) -> Optional[bytes]:
-    import json
-
+def render_detail(
+    conn,
+    inquiry_id: int,
+    *,
+    saved: bool = False,
+    error_message: Optional[str] = None,
+) -> Optional[bytes]:
     item = store.get_inquiry(conn, inquiry_id)
     if item is None:
         return None
     demo = ""
     if item["is_demo"]:
         demo = f"<div class='banner'><span class='demo'>DEMO</span> {_e(item['demo_label'] or 'Labeled demo data.')}</div>"
+    notice = ""
+    if saved:
+        notice = "<div class='banner banner-ok'>Review saved. Original Jev prediction was preserved unchanged.</div>"
+    elif error_message:
+        notice = f"<div class='banner banner-err'>Review could not be saved: {_e(error_message)}</div>"
+
     latest = [c for c in item["classifications"] if c["is_latest"]]
+    latest_cls = next((c for c in latest if c["scenario"] == "inquiry_classification"), None)
+    eff_wrapper = item.get("effective_classification") or {}
+    eff = eff_wrapper.get("decision") or {}
+    orig_dec = (latest_cls["original_output"]["decision"]) if latest_cls else {}
+    orig_conf = (latest_cls["original_output"].get("confidence")) if latest_cls else None
+    prob_avail = orig_dec.get("probabilities_available", False)
+
     parts = [
         "<p><a href='/inquiries'>&larr; back to list</a></p>",
-        f"<h1>Inquiry #{item['id']}: {_e(item['subject'] or '(no subject)')}</h1>",
+        f"<h1>Inquiry #{item['id']}: {_e(item['subject'] or '(no subject)')} {_review_badge(item['review_status'])}</h1>",
         demo,
+        notice,
         "<table>",
         f"<tr><th>Sender</th><td>{_e(item['sender'])}</td></tr>",
         f"<tr><th>Company</th><td>{_e(item['company'])}</td></tr>",
@@ -156,9 +267,100 @@ def render_detail(conn, inquiry_id: int) -> Optional[bytes]:
         "<h2>Body</h2>",
         f"<pre>{_e(item['body'] or '')}</pre>",
     ]
+
+    # Effective classification summary
+    parts.append("<h2>Effective classification</h2>")
+    parts.append(
+        f"<p class='muted'>Source: <strong>{_e(eff_wrapper.get('source', 'ai_original'))}</strong> | "
+        f"Confidence: <strong>{_e(_format_confidence(orig_conf, prob_avail))}</strong> "
+        f"(probabilities_available={_e(prob_avail)})</p>"
+    )
+    parts.append("<table><tr><th>Dimension</th><th>Original Jev prediction</th><th>Current effective value</th></tr>")
+    for field in store.CORRECTABLE_FIELDS:
+        ov = orig_dec.get(field)
+        ev = eff.get(field)
+        diff_mark = " <strong>(corrected)</strong>" if ov != ev else ""
+        parts.append(
+            f"<tr><td>{_e(field)}</td><td>{_e(ov)}</td><td>{_e(ev)}{diff_mark}</td></tr>"
+        )
+    parts.append("</table>")
+
+    # Human review & correction form
+    parts.append("<h2>Human review &amp; correction</h2>")
+    parts.append(
+        "<div class='card'>"
+        "<p class='muted'>Submitting a review appends a new entry to the correction history. "
+        "The original Jev prediction is never overwritten.</p>"
+        f"<form method='post' action='/inquiries/{item['id']}/review'>"
+        "<div class='grid'>"
+        f"{_select('status', store.REVIEW_STATUSES, 'approved' if item['review_status'] == 'unreviewed' else item['review_status'], any_label=None)}"
+        "<label>reviewer<br><input type='text' name='reviewer' placeholder='name or initials'></label>"
+    )
+    for field, options in OPTIONS.items():
+        parts.append(_select(field, options, eff.get(field), any_label=None))
+    parts.append(
+        _select(
+            "purchase_intent_score",
+            ("1", "2", "3", "4", "5"),
+            str(eff.get("purchase_intent_score", 1)),
+            any_label=None,
+        )
+    )
+    parts.append(
+        _select(
+            "urgency_score",
+            ("1", "2", "3", "4", "5"),
+            str(eff.get("urgency_score", 1)),
+            any_label=None,
+        )
+    )
+    parts.append(
+        _select(
+            "is_spam",
+            ("no", "yes"),
+            "yes" if eff.get("is_spam") else "no",
+            any_label=None,
+        )
+    )
+    parts.append(
+        "</div>"
+        "<label style='margin-top:10px'>review note<br>"
+        "<textarea name='note' placeholder='Optional reason for approval, correction, or rejection'></textarea></label>"
+        "<p style='margin-top:10px'><button type='submit'>Save review</button></p>"
+        "</form></div>"
+    )
+
+    # Review history table
+    parts.append("<h2>Review &amp; correction history</h2>")
+    if not item["reviews"]:
+        parts.append("<p class='muted'>No human reviews recorded yet.</p>")
+    else:
+        parts.append(
+            "<table><tr><th>#</th><th>Timestamp (UTC)</th><th>Reviewer</th>"
+            "<th>Status</th><th>Corrected fields</th><th>Note</th></tr>"
+        )
+        for rv in item["reviews"]:
+            changes = rv["corrected_fields"]
+            if changes:
+                change_html = "<br>".join(
+                    f"{_e(k)}: {_e(v['from'])} &rarr; <strong>{_e(v['to'])}</strong>"
+                    for k, v in changes.items()
+                )
+            else:
+                change_html = "<span class='muted'>none</span>"
+            parts.append(
+                f"<tr><td>{rv['id']}</td><td>{_e(rv['created_at'])}</td>"
+                f"<td>{_e(rv['reviewer'] or '(anonymous)')}</td>"
+                f"<td>{_review_badge(rv['status'])}</td>"
+                f"<td>{change_html}</td>"
+                f"<td>{_e(rv['note'] or '')}</td></tr>"
+            )
+        parts.append("</table>")
+
+    # Original immutable Jev outputs
     for c in latest:
         env = c["original_output"]
-        parts.append(f"<h2>Latest {html.escape(c['scenario'])} (version {c['version']})</h2>")
+        parts.append(f"<h2>Original {html.escape(c['scenario'])} (version {c['version']}, immutable)</h2>")
         parts.append(f"<pre>{_e(json.dumps(env, ensure_ascii=False, indent=2))}</pre>")
     parts.append("<h2>Original input payload</h2>")
     parts.append(f"<pre>{_e(json.dumps(item['payload'], ensure_ascii=False, indent=2))}</pre>")
@@ -166,6 +368,92 @@ def render_detail(conn, inquiry_id: int) -> Optional[bytes]:
     if older:
         parts.append(f"<p class='muted'>{len(older)} earlier classification version(s) kept.</p>")
     return _page(f"Inquiry {item['id']}", "".join(parts))
+
+
+def render_import(
+    *,
+    result: Optional[Dict[str, Any]] = None,
+    error_message: Optional[str] = None,
+) -> bytes:
+    parts = [
+        "<h1>Import inquiries</h1>",
+        "<div class='muted'>Import real or clearly labeled demo inquiries via paste, EML, or CSV. "
+        "Duplicates are skipped automatically; every imported inquiry is classified by Jev and stored locally.</div>",
+    ]
+    if error_message:
+        parts.append(f"<div class='banner banner-err'>Import error: {_e(error_message)}</div>")
+    if result is not None:
+        links = ", ".join(f"<a href='/inquiries/{i}'>#{i}</a>" for i in result.get("ids", [])[:20])
+        more = f" (+{len(result.get('ids', [])) - 20} more)" if len(result.get("ids", [])) > 20 else ""
+        parts.append(
+            "<div class='banner banner-ok'>"
+            f"Imported: <strong>{result.get('imported', 0)}</strong> | "
+            f"Duplicates skipped: <strong>{result.get('duplicates_skipped', 0)}</strong> | "
+            f"Invalid: <strong>{len(result.get('invalid', []))}</strong>"
+            + (f"<br>Created records: {links}{more}" if links else "")
+            + "</div>"
+        )
+        if result.get("invalid"):
+            parts.append("<table><tr><th>Location</th><th>Error</th></tr>")
+            for inv in result["invalid"][:20]:
+                parts.append(f"<tr><td>{_e(inv['location'])}</td><td>{_e(inv['message'])}</td></tr>")
+            parts.append("</table>")
+
+    demo_controls = (
+        "<div style='margin-top:8px'>"
+        "<label style='display:inline'><input type='checkbox' name='is_demo' value='1'> Mark as DEMO data</label> "
+        "<input type='text' name='demo_label' placeholder='Optional demo label (e.g. DEMO: sample)' style='width:260px;display:inline'>"
+        "</div>"
+    )
+
+    # 1. Paste inquiry
+    parts.append(
+        "<div class='card'>"
+        "<h2>1. Paste inquiry</h2>"
+        "<form method='post' action='/inquiries/import'>"
+        "<input type='hidden' name='mode' value='paste'>"
+        "<div class='grid'>"
+        "<label>Sender email<br><input type='text' name='sender' placeholder='buyer@factory.example'></label>"
+        "<label>Subject<br><input type='text' name='subject' placeholder='RFQ for 200 pcs CNC housings'></label>"
+        "<label>Company<br><input type='text' name='company' placeholder='Acme Precision Ltd'></label>"
+        "<label>Received at<br><input type='text' name='received_at' placeholder='2026-12-24T09:00:00Z'></label>"
+        "</div>"
+        "<label style='margin-top:8px'>Email / inquiry body<br>"
+        "<textarea name='body' placeholder='Paste the customer inquiry message here...'></textarea></label>"
+        + demo_controls
+        + "<p style='margin-top:10px'><button type='submit'>Import pasted inquiry</button></p>"
+        "</form></div>"
+    )
+
+    # 2. EML import
+    parts.append(
+        "<div class='card'>"
+        "<h2>2. Import EML (.eml file or raw EML source)</h2>"
+        "<form method='post' action='/inquiries/import' enctype='multipart/form-data'>"
+        "<input type='hidden' name='mode' value='eml'>"
+        "<label>Upload .eml file<br><input type='file' name='eml_file' accept='.eml,message/rfc822'></label>"
+        "<label style='margin-top:8px'>Or paste raw RFC 5322 EML source<br>"
+        "<textarea name='eml_text' placeholder='From: buyer@example.com&#10;Subject: RFQ&#10;&#10;Please quote...'></textarea></label>"
+        + demo_controls
+        + "<p style='margin-top:10px'><button type='submit'>Import EML</button></p>"
+        "</form></div>"
+    )
+
+    # 3. CSV import
+    parts.append(
+        "<div class='card'>"
+        "<h2>3. Import CSV (.csv file or CSV text)</h2>"
+        "<form method='post' action='/inquiries/import' enctype='multipart/form-data'>"
+        "<input type='hidden' name='mode' value='csv'>"
+        "<label>Upload .csv file (UTF-8)<br><input type='file' name='csv_file' accept='.csv,text/csv'></label>"
+        "<label style='margin-top:8px'>Or paste CSV text (with header row: subject,body,sender,company,...)<br>"
+        "<textarea name='csv_text' placeholder='subject,body,sender,company&#10;RFQ,Please quote 100 pcs CNC shafts,buyer@example.com,Acme'></textarea></label>"
+        + demo_controls
+        + "<p style='margin-top:10px'><button type='submit'>Import CSV</button></p>"
+        "</form></div>"
+    )
+
+    return _page("Import inquiries", "".join(parts))
 
 
 def parse_query(query: str) -> Dict[str, List[str]]:

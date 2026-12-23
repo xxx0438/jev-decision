@@ -1,0 +1,39 @@
+{
+  "name": "jev-inquiryos",
+  "version": "1.0.0",
+  "description": "Local stdio MCP plugin for Jev structured decisions and InquiryOS industrial B2B inquiry classification, browsing, and safe local import.",
+  "repository": "https://github.com/xxx0438/jev-decision",
+  "published_to_marketplace": false,
+  "transport": "stdio",
+  "entrypoint": {
+    "command": "python3",
+    "args": [
+      "-m",
+      "jev",
+      "mcp",
+      "--db",
+      "data/inquiryos.db"
+    ],
+    "python_module": "jev.mcp_server"
+  },
+  "tools": [
+    "jev_decide",
+    "jev_classify_inquiry",
+    "jev_list_inquiries",
+    "jev_get_inquiry",
+    "jev_import_inquiry",
+    "jev_list_schemas"
+  ],
+  "safety": {
+    "network_bind": "none (stdio only)",
+    "hubspot_writes": false,
+    "sends_email": false,
+    "dependencies": "Python 3.10+ standard library only"
+  },
+  "confidence_disclosure": {
+    "inquiry_classification_default": 0.84,
+    "basis": "10,000-run synthetic simulation (seed=20261224, 50,519/60,000 exact dimension matches = 0.8420)",
+    "probabilities_available": false,
+    "is_real_world_accuracy": false
+  }
+}

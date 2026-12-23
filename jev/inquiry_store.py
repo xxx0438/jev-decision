@@ -1,4 +1,4 @@
-"""InquiryOS inquiry store inside Jev: SQLite database, import, listing, search and filters.
+"""InquiryOS inquiry store inside Jev: SQLite database, import, listing, search, filters, and human review history.
 
 Pure standard library (``sqlite3``), so it runs without third-party packages.
 
@@ -6,6 +6,10 @@ Pure standard library (``sqlite3``), so it runs without third-party packages.
 - ``classifications`` is append-only: every Jev run (``inquiry_triage`` and
   ``inquiry_classification``) is stored with the full original output envelope, the
   backend, and whether probabilities were available. Re-running adds a new version.
+  Original Jev predictions are NEVER overwritten by human reviews.
+- ``reviews`` is append-only: every human review or correction adds a new row
+  referencing the inquiry and classification version, recording the changed fields
+  and the resulting effective decision for auditability.
 - Nothing here connects to email or HubSpot.
 """
 
@@ -20,8 +24,15 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .backends.heuristic import _flatten_text, _normalize_inquiry_payload
-from .batch import load_batch_records_with_locations
+from .batch import load_batch_records_with_locations, load_csv_text, parse_eml_bytes
 from .engine import JevEngine
+from .inquiry_classification import (
+    BUYING_STAGES,
+    CUSTOMER_TYPES,
+    INDUSTRIES,
+    INQUIRY_TYPES,
+    PRODUCT_CATEGORIES,
+)
 from .validation import JevValidationError, validate_input
 
 DEFAULT_DB_PATH = os.environ.get("JEV_DB_PATH", "data/inquiryos.db")
@@ -73,6 +84,19 @@ CREATE TABLE IF NOT EXISTS classifications (
 );
 CREATE INDEX IF NOT EXISTS idx_classifications_latest
     ON classifications (inquiry_id, scenario, is_latest);
+CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inquiry_id INTEGER NOT NULL REFERENCES inquiries(id) ON DELETE CASCADE,
+    classification_id INTEGER REFERENCES classifications(id) ON DELETE SET NULL,
+    reviewer TEXT,
+    status TEXT NOT NULL,
+    corrected_fields_json TEXT NOT NULL,
+    effective_decision_json TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reviews_inquiry
+    ON reviews (inquiry_id, id DESC);
 """
 
 FILTER_FIELDS = (
@@ -81,6 +105,22 @@ FILTER_FIELDS = (
     "industry",
     "product_category",
     "buying_stage",
+)
+
+REVIEW_STATUSES = ("approved", "corrected", "rejected")
+REVIEW_FILTER_STATUSES = ("unreviewed",) + REVIEW_STATUSES
+
+CORRECTABLE_ENUM_FIELDS: Dict[str, Tuple[str, ...]] = {
+    "inquiry_type": INQUIRY_TYPES,
+    "customer_type": CUSTOMER_TYPES,
+    "industry": INDUSTRIES,
+    "product_category": PRODUCT_CATEGORIES,
+    "buying_stage": BUYING_STAGES,
+}
+CORRECTABLE_INT_FIELDS = ("purchase_intent_score", "urgency_score")
+CORRECTABLE_BOOL_FIELDS = ("is_spam",)
+CORRECTABLE_FIELDS = (
+    tuple(CORRECTABLE_ENUM_FIELDS.keys()) + CORRECTABLE_INT_FIELDS + CORRECTABLE_BOOL_FIELDS
 )
 
 
@@ -190,6 +230,12 @@ def import_records(
             duplicates += 1
             continue
         email, crm = _normalize_inquiry_payload(payload)
+        flagged_demo = bool(is_demo or payload.get("example") is True)
+        resolved_demo_label = (
+            (demo_label or payload.get("note") or "DEMO: labeled demo data")
+            if flagged_demo
+            else None
+        )
         cur = conn.execute(
             """INSERT INTO inquiries (
                 content_hash, source_type, source_name, source_location, is_demo, demo_label,
@@ -201,8 +247,8 @@ def import_records(
                 source_type,
                 source_name,
                 location,
-                1 if (is_demo or payload.get("example") is True) else 0,
-                (demo_label or payload.get("note")) if (is_demo or payload.get("example") is True) else None,
+                1 if flagged_demo else 0,
+                resolved_demo_label,
                 _flatten_text(email.get("sender", "")) or None,
                 _flatten_text(email.get("subject", "")) or None,
                 _flatten_text(email.get("body", "")) or None,
@@ -250,14 +296,229 @@ def import_file(
     return result
 
 
+def import_paste(
+    conn: sqlite3.Connection,
+    *,
+    subject: str = "",
+    body: str = "",
+    sender: str = "",
+    company: str = "",
+    received_at: str = "",
+    is_demo: bool = False,
+    demo_label: Optional[str] = None,
+    source_name: str = "web_paste",
+    backend: str = "heuristic",
+) -> Dict[str, Any]:
+    """Import a single pasted inquiry."""
+    email_obj: Dict[str, Any] = {}
+    if sender.strip():
+        email_obj["sender"] = sender.strip()
+    if subject.strip():
+        email_obj["subject"] = subject.strip()
+    if body.strip():
+        email_obj["body"] = body.strip()
+    if received_at.strip():
+        email_obj["received_at"] = received_at.strip()
+
+    crm_obj: Dict[str, Any] = {}
+    if company.strip():
+        crm_obj["company"] = company.strip()
+
+    payload: Dict[str, Any] = {}
+    if email_obj:
+        payload["email"] = email_obj
+    if crm_obj:
+        payload["crm"] = crm_obj
+
+    return import_records(
+        conn,
+        [(payload, "pasted inquiry")],
+        source_type="paste",
+        source_name=source_name,
+        is_demo=is_demo,
+        demo_label=demo_label,
+        backend=backend,
+    )
+
+
+def import_eml_bytes(
+    conn: sqlite3.Connection,
+    raw: bytes,
+    *,
+    source_name: str = "upload.eml",
+    is_demo: bool = False,
+    demo_label: Optional[str] = None,
+    backend: str = "heuristic",
+) -> Dict[str, Any]:
+    """Parse and import a single RFC 5322 .eml message."""
+    payload = parse_eml_bytes(raw)
+    return import_records(
+        conn,
+        [(payload, source_name)],
+        source_type="eml",
+        source_name=source_name,
+        is_demo=is_demo,
+        demo_label=demo_label,
+        backend=backend,
+    )
+
+
+def import_csv_text(
+    conn: sqlite3.Connection,
+    text: str,
+    *,
+    source_name: str = "upload.csv",
+    is_demo: bool = False,
+    demo_label: Optional[str] = None,
+    backend: str = "heuristic",
+) -> Dict[str, Any]:
+    """Parse and import CSV inquiry text."""
+    records = load_csv_text(text, source_name=source_name, scenario="inquiry_classification")
+    result = import_records(
+        conn,
+        [(r.payload, r.location) for r in records],
+        source_type="csv",
+        source_name=source_name,
+        is_demo=is_demo,
+        demo_label=demo_label,
+        backend=backend,
+    )
+    result["records_in_file"] = len(records)
+    return result
+
+
+def _validate_corrections(corrections: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if not corrections:
+        return {}
+    if not isinstance(corrections, dict):
+        raise ValueError("corrections must be a JSON object.")
+    cleaned: Dict[str, Any] = {}
+    for field, value in corrections.items():
+        if value is None or value == "":
+            continue
+        if field in CORRECTABLE_ENUM_FIELDS:
+            allowed = CORRECTABLE_ENUM_FIELDS[field]
+            if not isinstance(value, str) or value not in allowed:
+                raise ValueError(
+                    f"Invalid value {value!r} for '{field}'. Allowed: {', '.join(allowed)}"
+                )
+            cleaned[field] = value
+        elif field in CORRECTABLE_INT_FIELDS:
+            if isinstance(value, bool):
+                raise ValueError(f"Field '{field}' must be an integer 1..5.")
+            try:
+                iv = int(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Field '{field}' must be an integer 1..5.") from exc
+            if not (1 <= iv <= 5):
+                raise ValueError(f"Field '{field}' must be between 1 and 5, got {iv}.")
+            cleaned[field] = iv
+        elif field in CORRECTABLE_BOOL_FIELDS:
+            if isinstance(value, bool):
+                cleaned[field] = value
+            elif isinstance(value, str) and value.lower() in ("true", "yes", "1"):
+                cleaned[field] = True
+            elif isinstance(value, str) and value.lower() in ("false", "no", "0"):
+                cleaned[field] = False
+            else:
+                raise ValueError(f"Field '{field}' must be a boolean.")
+        else:
+            raise ValueError(
+                f"Unknown correction field {field!r}. Allowed: {', '.join(CORRECTABLE_FIELDS)}"
+            )
+    return cleaned
+
+
+def add_review(
+    conn: sqlite3.Connection,
+    inquiry_id: int,
+    *,
+    status: str,
+    corrections: Optional[Dict[str, Any]] = None,
+    reviewer: Optional[str] = None,
+    note: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Append a human review or correction record without modifying original Jev predictions."""
+    if status not in REVIEW_STATUSES:
+        raise ValueError(f"Invalid review status {status!r}. Allowed: {', '.join(REVIEW_STATUSES)}")
+    if not conn.execute("SELECT 1 FROM inquiries WHERE id = ?", (inquiry_id,)).fetchone():
+        raise KeyError(f"inquiry {inquiry_id} not found")
+
+    cls_row = conn.execute(
+        "SELECT id, decision_json FROM classifications "
+        "WHERE inquiry_id = ? AND scenario = 'inquiry_classification' AND is_latest = 1",
+        (inquiry_id,),
+    ).fetchone()
+    classification_id = int(cls_row["id"]) if cls_row else None
+    original_decision = json.loads(cls_row["decision_json"]) if cls_row else {}
+
+    prev_review = conn.execute(
+        "SELECT effective_decision_json FROM reviews WHERE inquiry_id = ? ORDER BY id DESC LIMIT 1",
+        (inquiry_id,),
+    ).fetchone()
+    base_decision = (
+        json.loads(prev_review["effective_decision_json"]) if prev_review else dict(original_decision)
+    )
+
+    validated = _validate_corrections(corrections)
+    changed: Dict[str, Any] = {}
+    effective = dict(base_decision)
+    for field, new_val in validated.items():
+        if base_decision.get(field) != new_val:
+            changed[field] = {"from": base_decision.get(field), "to": new_val}
+            effective[field] = new_val
+
+    clean_note = (note or "").strip() or None
+    clean_reviewer = (reviewer or "").strip() or None
+
+    if status == "corrected" and not changed and not clean_note:
+        raise ValueError("Status 'corrected' requires at least one changed field or a review note.")
+
+    created_at = _now()
+    cur = conn.execute(
+        """INSERT INTO reviews (
+            inquiry_id, classification_id, reviewer, status,
+            corrected_fields_json, effective_decision_json, note, created_at
+        ) VALUES (?,?,?,?,?,?,?,?)""",
+        (
+            inquiry_id,
+            classification_id,
+            clean_reviewer,
+            status,
+            json.dumps(changed, ensure_ascii=False),
+            json.dumps(effective, ensure_ascii=False),
+            clean_note,
+            created_at,
+        ),
+    )
+    conn.commit()
+    return {
+        "id": int(cur.lastrowid),
+        "inquiry_id": inquiry_id,
+        "classification_id": classification_id,
+        "reviewer": clean_reviewer,
+        "status": status,
+        "corrected_fields": changed,
+        "effective_decision": effective,
+        "note": clean_note,
+        "created_at": created_at,
+    }
+
+
 _LIST_SELECT = """
 SELECT i.id, i.is_demo, i.demo_label, i.subject, i.sender, i.company, i.received_at, i.source_type,
        c.inquiry_type, c.customer_type, c.industry, c.product_category, c.buying_stage,
        c.purchase_intent_score, c.urgency_score, c.is_spam, c.probabilities_available,
-       c.triage_inquiry_type, c.triage_next_branch, c.triage_priority, c.backend, c.version
+       c.triage_inquiry_type, c.triage_next_branch, c.triage_priority, c.backend, c.version,
+       c.envelope_json,
+       COALESCE(r.status, 'unreviewed') AS review_status,
+       (SELECT COUNT(*) FROM reviews rc WHERE rc.inquiry_id = i.id) AS review_count,
+       r.effective_decision_json AS review_effective_json
 FROM inquiries i
 LEFT JOIN classifications c
   ON c.inquiry_id = i.id AND c.scenario = 'inquiry_classification' AND c.is_latest = 1
+LEFT JOIN reviews r
+  ON r.id = (SELECT MAX(r2.id) FROM reviews r2 WHERE r2.inquiry_id = i.id)
 """
 
 
@@ -272,6 +533,7 @@ def list_inquiries(
     filters: Optional[Dict[str, str]] = None,
     is_spam: Optional[bool] = None,
     is_demo: Optional[bool] = None,
+    review_status: Optional[str] = None,
     min_intent: Optional[int] = None,
     min_urgency: Optional[int] = None,
     sort: str = "id",
@@ -299,6 +561,13 @@ def list_inquiries(
     if is_demo is not None:
         where.append("i.is_demo = ?")
         params.append(1 if is_demo else 0)
+    if review_status is not None:
+        if review_status not in REVIEW_FILTER_STATUSES:
+            raise ValueError(
+                f"Unknown review_status '{review_status}'. Allowed: {', '.join(REVIEW_FILTER_STATUSES)}"
+            )
+        where.append("COALESCE(r.status, 'unreviewed') = ?")
+        params.append(review_status)
     if min_intent is not None:
         where.append("c.purchase_intent_score >= ?")
         params.append(int(min_intent))
@@ -317,14 +586,32 @@ def list_inquiries(
     limit = max(1, min(int(limit), 500))
     offset = max(0, int(offset))
     total = conn.execute(
-        "SELECT COUNT(*) AS n FROM inquiries i LEFT JOIN classifications c "
-        "ON c.inquiry_id = i.id AND c.scenario = 'inquiry_classification' AND c.is_latest = 1" + where_sql,
+        "SELECT COUNT(*) AS n FROM inquiries i "
+        "LEFT JOIN classifications c "
+        "  ON c.inquiry_id = i.id AND c.scenario = 'inquiry_classification' AND c.is_latest = 1 "
+        "LEFT JOIN reviews r "
+        "  ON r.id = (SELECT MAX(r2.id) FROM reviews r2 WHERE r2.inquiry_id = i.id)"
+        + where_sql,
         params,
     ).fetchone()["n"]
     rows = conn.execute(
         _LIST_SELECT + where_sql + f" ORDER BY {order} LIMIT ? OFFSET ?", params + [limit, offset]
     ).fetchall()
-    return {"total": total, "limit": limit, "offset": offset, "items": [dict(r) for r in rows]}
+    items: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        raw_env = d.pop("envelope_json", None)
+        eff_raw = d.pop("review_effective_json", None)
+        env = json.loads(raw_env) if raw_env else {}
+        d["confidence"] = env.get("confidence")
+        d["confidence_is_default"] = not bool(d.get("probabilities_available"))
+        if eff_raw:
+            eff = json.loads(eff_raw)
+            d["effective_inquiry_type"] = eff.get("inquiry_type", d["inquiry_type"])
+        else:
+            d["effective_inquiry_type"] = d["inquiry_type"]
+        items.append(d)
+    return {"total": total, "limit": limit, "offset": offset, "items": items}
 
 
 def get_inquiry(conn: sqlite3.Connection, inquiry_id: int) -> Optional[Dict[str, Any]]:
@@ -335,12 +622,13 @@ def get_inquiry(conn: sqlite3.Connection, inquiry_id: int) -> Optional[Dict[str,
     item["is_demo"] = bool(item["is_demo"])
     item["payload"] = json.loads(item.pop("payload_json"))
     history = conn.execute(
-        "SELECT scenario, version, is_latest, envelope_json FROM classifications "
+        "SELECT id, scenario, version, is_latest, envelope_json FROM classifications "
         "WHERE inquiry_id = ? ORDER BY scenario, version",
         (inquiry_id,),
     ).fetchall()
     item["classifications"] = [
         {
+            "id": h["id"],
             "scenario": h["scenario"],
             "version": h["version"],
             "is_latest": bool(h["is_latest"]),
@@ -348,6 +636,47 @@ def get_inquiry(conn: sqlite3.Connection, inquiry_id: int) -> Optional[Dict[str,
         }
         for h in history
     ]
+    rev_rows = conn.execute(
+        "SELECT id, inquiry_id, classification_id, reviewer, status, "
+        "corrected_fields_json, effective_decision_json, note, created_at "
+        "FROM reviews WHERE inquiry_id = ? ORDER BY id ASC",
+        (inquiry_id,),
+    ).fetchall()
+    reviews = [
+        {
+            "id": rv["id"],
+            "inquiry_id": rv["inquiry_id"],
+            "classification_id": rv["classification_id"],
+            "reviewer": rv["reviewer"],
+            "status": rv["status"],
+            "corrected_fields": json.loads(rv["corrected_fields_json"]),
+            "effective_decision": json.loads(rv["effective_decision_json"]),
+            "note": rv["note"],
+            "created_at": rv["created_at"],
+        }
+        for rv in rev_rows
+    ]
+    item["reviews"] = reviews
+    item["review_status"] = reviews[-1]["status"] if reviews else "unreviewed"
+
+    latest_cls = next(
+        (c for c in item["classifications"] if c["scenario"] == "inquiry_classification" and c["is_latest"]),
+        None,
+    )
+    if reviews:
+        item["effective_classification"] = {
+            "source": "human_reviewed",
+            "review_id": reviews[-1]["id"],
+            "decision": reviews[-1]["effective_decision"],
+        }
+    elif latest_cls is not None:
+        item["effective_classification"] = {
+            "source": "ai_original",
+            "review_id": None,
+            "decision": latest_cls["original_output"]["decision"],
+        }
+    else:
+        item["effective_classification"] = None
     return item
 
 
@@ -361,4 +690,20 @@ def summary(conn: sqlite3.Connection) -> Dict[str, Any]:
             "WHERE scenario = 'inquiry_classification' AND is_latest = 1 GROUP BY inquiry_type ORDER BY n DESC"
         )
     }
-    return {"total": total, "demo": demo, "by_inquiry_type": by_type}
+    by_review = {
+        r["review_status"]: r["n"]
+        for r in conn.execute(
+            "SELECT COALESCE(r.status, 'unreviewed') AS review_status, COUNT(*) AS n "
+            "FROM inquiries i "
+            "LEFT JOIN reviews r ON r.id = (SELECT MAX(r2.id) FROM reviews r2 WHERE r2.inquiry_id = i.id) "
+            "GROUP BY COALESCE(r.status, 'unreviewed')"
+        )
+    }
+    reviewed = sum(v for k, v in by_review.items() if k != "unreviewed")
+    return {
+        "total": total,
+        "demo": demo,
+        "reviewed": reviewed,
+        "by_inquiry_type": by_type,
+        "by_review_status": by_review,
+    }

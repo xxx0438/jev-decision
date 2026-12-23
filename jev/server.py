@@ -110,7 +110,20 @@ def create_server(
             self.close_connection = True
             return False
 
-        def _read_json_body(self) -> Tuple[bool, Any]:
+        def _send_html(self, status: int, body: bytes) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_redirect(self, location: str) -> None:
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _read_raw_body(self) -> Tuple[bool, bytes]:
             raw_length = self.headers.get("Content-Length", "0") or "0"
             try:
                 length = int(raw_length)
@@ -125,7 +138,7 @@ def create_server(
                     },
                 )
                 self.close_connection = True
-                return False, None
+                return False, b""
             if length > MAX_REQUEST_BODY_BYTES:
                 self._send_json(
                     HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
@@ -138,8 +151,13 @@ def create_server(
                     },
                 )
                 self.close_connection = True
+                return False, b""
+            return True, (self.rfile.read(length) if length > 0 else b"")
+
+        def _read_json_body(self) -> Tuple[bool, Any]:
+            ok, raw = self._read_raw_body()
+            if not ok:
                 return False, None
-            raw = self.rfile.read(length) if length > 0 else b""
             try:
                 return True, json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -166,11 +184,10 @@ def create_server(
                 try:
                     if path in ("/", "/inquiries"):
                         body = inquiry_web.render_list(conn, inquiry_web.parse_query(query))
-                        self.send_response(HTTPStatus.OK)
-                        self.send_header("Content-Type", "text/html; charset=utf-8")
-                        self.send_header("Content-Length", str(len(body)))
-                        self.end_headers()
-                        self.wfile.write(body)
+                        self._send_html(HTTPStatus.OK, body)
+                        return True
+                    if path == "/inquiries/import":
+                        self._send_html(HTTPStatus.OK, inquiry_web.render_import())
                         return True
                     if path == "/api/inquiries":
                         try:
@@ -196,17 +213,15 @@ def create_server(
                         else:
                             self._send_json(HTTPStatus.OK, item)
                         return True
-                    body = inquiry_web.render_detail(conn, inquiry_id) if inquiry_id > 0 else None
+                    qparams = inquiry_web.parse_query(query)
+                    saved = bool(qparams.get("saved") and qparams["saved"][0] == "1")
+                    body = inquiry_web.render_detail(conn, inquiry_id, saved=saved) if inquiry_id > 0 else None
                     if body is None:
                         body = inquiry_web._page("Not found", f"<p>Inquiry {_e_html(raw_id)} not found.</p>")
                         status = HTTPStatus.NOT_FOUND
                     else:
                         status = HTTPStatus.OK
-                    self.send_response(status)
-                    self.send_header("Content-Type", "text/html; charset=utf-8")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
+                    self._send_html(status, body)
                     return True
                 finally:
                     conn.close()
@@ -236,11 +251,256 @@ def create_server(
                 {"error": "not_found", "path": self.path},
             )
 
+        def _handle_inquiry_form_post(self, path: str) -> bool:
+            """Handle HTML form POSTs for /inquiries/import and /inquiries/<id>/review."""
+            from . import inquiry_store as store
+            from . import inquiry_web
+
+            if path == "/inquiries/import":
+                ok, raw = self._read_raw_body()
+                if not ok:
+                    return True
+                conn = self._inquiry_db()
+                try:
+                    try:
+                        fields, files = inquiry_web.parse_form_data(
+                            self.headers.get("Content-Type", ""), raw
+                        )
+                        mode = (fields.get("mode") or "paste").strip().lower()
+                        is_demo = bool(fields.get("is_demo"))
+                        demo_label = (fields.get("demo_label") or "").strip() or None
+                        if mode == "paste":
+                            result = store.import_paste(
+                                conn,
+                                subject=fields.get("subject", ""),
+                                body=fields.get("body", ""),
+                                sender=fields.get("sender", ""),
+                                company=fields.get("company", ""),
+                                received_at=fields.get("received_at", ""),
+                                is_demo=is_demo,
+                                demo_label=demo_label,
+                                backend=engine.backend.backend_name,
+                            )
+                        elif mode == "eml":
+                            uploaded = files.get("eml_file")
+                            eml_text = fields.get("eml_text", "")
+                            if uploaded and uploaded[1]:
+                                fname, fbytes = uploaded
+                                result = store.import_eml_bytes(
+                                    conn,
+                                    fbytes,
+                                    source_name=fname or "upload.eml",
+                                    is_demo=is_demo,
+                                    demo_label=demo_label,
+                                    backend=engine.backend.backend_name,
+                                )
+                            elif eml_text.strip():
+                                result = store.import_eml_bytes(
+                                    conn,
+                                    eml_text.encode("utf-8"),
+                                    source_name="pasted.eml",
+                                    is_demo=is_demo,
+                                    demo_label=demo_label,
+                                    backend=engine.backend.backend_name,
+                                )
+                            else:
+                                raise ValueError("Provide an .eml file or paste raw EML source.")
+                        elif mode == "csv":
+                            uploaded = files.get("csv_file")
+                            csv_text = fields.get("csv_text", "")
+                            if uploaded and uploaded[1]:
+                                fname, fbytes = uploaded
+                                try:
+                                    decoded = fbytes.decode("utf-8-sig")
+                                except UnicodeDecodeError as exc:
+                                    raise ValueError("Uploaded CSV must be valid UTF-8.") from exc
+                                result = store.import_csv_text(
+                                    conn,
+                                    decoded,
+                                    source_name=fname or "upload.csv",
+                                    is_demo=is_demo,
+                                    demo_label=demo_label,
+                                    backend=engine.backend.backend_name,
+                                )
+                            elif csv_text.strip():
+                                result = store.import_csv_text(
+                                    conn,
+                                    csv_text,
+                                    source_name="pasted.csv",
+                                    is_demo=is_demo,
+                                    demo_label=demo_label,
+                                    backend=engine.backend.backend_name,
+                                )
+                            else:
+                                raise ValueError("Provide a .csv file or paste CSV text.")
+                        else:
+                            raise ValueError(f"Unknown import mode {mode!r}.")
+                        self._send_html(HTTPStatus.OK, inquiry_web.render_import(result=result))
+                    except ValueError as exc:
+                        self._send_html(
+                            HTTPStatus.BAD_REQUEST,
+                            inquiry_web.render_import(error_message=str(exc)),
+                        )
+                    return True
+                finally:
+                    conn.close()
+
+            if path.startswith("/inquiries/") and path.endswith("/review"):
+                raw_id = path[len("/inquiries/") : -len("/review")].strip("/")
+                try:
+                    inquiry_id = int(raw_id)
+                except ValueError:
+                    inquiry_id = -1
+                ok, raw = self._read_raw_body()
+                if not ok:
+                    return True
+                conn = self._inquiry_db()
+                try:
+                    if inquiry_id <= 0 or store.get_inquiry(conn, inquiry_id) is None:
+                        body = inquiry_web._page("Not found", f"<p>Inquiry {_e_html(raw_id)} not found.</p>")
+                        self._send_html(HTTPStatus.NOT_FOUND, body)
+                        return True
+                    try:
+                        fields, _ = inquiry_web.parse_form_data(
+                            self.headers.get("Content-Type", ""), raw
+                        )
+                        corrections = {
+                            k: fields[k]
+                            for k in store.CORRECTABLE_FIELDS
+                            if k in fields and fields[k] != ""
+                        }
+                        store.add_review(
+                            conn,
+                            inquiry_id,
+                            status=fields.get("status", "approved"),
+                            corrections=corrections,
+                            reviewer=fields.get("reviewer"),
+                            note=fields.get("note"),
+                        )
+                        self._send_redirect(f"/inquiries/{inquiry_id}?saved=1")
+                    except ValueError as exc:
+                        body = inquiry_web.render_detail(conn, inquiry_id, error_message=str(exc))
+                        self._send_html(HTTPStatus.BAD_REQUEST, body or b"")
+                    return True
+                finally:
+                    conn.close()
+
+            return False
+
+        def _handle_inquiry_api_post(self, path: str, data: Any) -> bool:
+            """Handle JSON API POSTs for /api/inquiries/import and /api/inquiries/<id>/reviews."""
+            from . import inquiry_store as store
+
+            if path == "/api/inquiries/import":
+                if not isinstance(data, dict):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "invalid_request", "message": "Expected JSON object."},
+                    )
+                    return True
+                mode = str(data.get("mode") or "paste").strip().lower()
+                is_demo = bool(data.get("is_demo", False))
+                demo_label = data.get("demo_label")
+                source_name = str(data.get("source_name") or f"api_{mode}")
+                conn = self._inquiry_db()
+                try:
+                    try:
+                        if mode == "paste":
+                            result = store.import_paste(
+                                conn,
+                                subject=str(data.get("subject") or ""),
+                                body=str(data.get("body") or ""),
+                                sender=str(data.get("sender") or ""),
+                                company=str(data.get("company") or ""),
+                                received_at=str(data.get("received_at") or ""),
+                                is_demo=is_demo,
+                                demo_label=demo_label,
+                                source_name=source_name,
+                                backend=engine.backend.backend_name,
+                            )
+                        elif mode == "eml":
+                            eml_text = data.get("eml")
+                            if not isinstance(eml_text, str) or not eml_text.strip():
+                                raise ValueError("Field 'eml' must be a non-empty string.")
+                            result = store.import_eml_bytes(
+                                conn,
+                                eml_text.encode("utf-8"),
+                                source_name=source_name,
+                                is_demo=is_demo,
+                                demo_label=demo_label,
+                                backend=engine.backend.backend_name,
+                            )
+                        elif mode == "csv":
+                            csv_text = data.get("csv")
+                            if not isinstance(csv_text, str) or not csv_text.strip():
+                                raise ValueError("Field 'csv' must be a non-empty string.")
+                            result = store.import_csv_text(
+                                conn,
+                                csv_text,
+                                source_name=source_name,
+                                is_demo=is_demo,
+                                demo_label=demo_label,
+                                backend=engine.backend.backend_name,
+                            )
+                        else:
+                            raise ValueError(f"Unknown import mode {mode!r}. Use paste, eml, or csv.")
+                        self._send_json(HTTPStatus.OK, result)
+                    except ValueError as exc:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": "import_error", "message": str(exc)},
+                        )
+                    return True
+                finally:
+                    conn.close()
+
+            if path.startswith("/api/inquiries/") and path.endswith("/reviews"):
+                raw_id = path[len("/api/inquiries/") : -len("/reviews")].strip("/")
+                try:
+                    inquiry_id = int(raw_id)
+                except ValueError:
+                    inquiry_id = -1
+                if not isinstance(data, dict):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"error": "invalid_request", "message": "Expected JSON object."},
+                    )
+                    return True
+                conn = self._inquiry_db()
+                try:
+                    try:
+                        review = store.add_review(
+                            conn,
+                            inquiry_id,
+                            status=str(data.get("status") or ""),
+                            corrections=data.get("corrections"),
+                            reviewer=data.get("reviewer"),
+                            note=data.get("note"),
+                        )
+                        self._send_json(HTTPStatus.CREATED, review)
+                    except KeyError:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found", "id": raw_id})
+                    except ValueError as exc:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {"error": "validation_error", "message": str(exc)},
+                        )
+                    return True
+                finally:
+                    conn.close()
+
+            return False
+
         def do_POST(self) -> None:  # noqa: N802
             if not self._authorized():
                 return
+            split = urlsplit(self.path)
+            if self._handle_inquiry_form_post(split.path):
+                return
             ok, data = self._read_json_body()
             if not ok:
+                return
+            if self._handle_inquiry_api_post(split.path, data):
                 return
 
             try:
