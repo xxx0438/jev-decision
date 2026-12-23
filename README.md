@@ -166,6 +166,10 @@ HTTP 接口：
 
 ---
 
+## 持续集成
+
+仓库新增 `.github/workflows/tests.yml`：每次推送到 `main` 或提交 Pull Request 时，在 Python 3.10–3.13 上运行不依赖第三方包的 unittest，并用 `requirements.lock.txt` 安装依赖后运行完整 pytest。是否通过以 GitHub 上的实际运行结果为准。
+
 ## 运行测试
 
 ```bash
