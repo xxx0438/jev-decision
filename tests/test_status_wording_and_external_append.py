@@ -302,9 +302,9 @@ class TestAccuracyFieldName(Base):
         self.assertIsNone(r[NEW_ACCURACY_FIELD])
 
 
-OLD_SQLITE_LIBS = {
-    "3.40.1": os.environ.get("JEV_TEST_SQLITE_3401_LIB", "/tmp/jvdafP/libsq3400100.so"),
-    "3.41.0": os.environ.get("JEV_TEST_SQLITE_3410_LIB", "/tmp/jvdafP/libsq3410000.so"),
+OLD_SQLITE_LIB_ENV = {
+    "3.40.1": "JEV_TEST_SQLITE_3401_LIB",
+    "3.41.0": "JEV_TEST_SQLITE_3410_LIB",
 }
 
 OLD_SQLITE_PROBE = r"""
@@ -394,17 +394,25 @@ class TestChainSqlAvoidsUnhex(Base):
         self.assertTrue(out["check_ok"])
         self.assertEqual(out["chain_status"], "ok")
 
+    def _require_old_sqlite_lib(self, version: str) -> str:
+        env_name = OLD_SQLITE_LIB_ENV[version]
+        if sys.platform != "linux":
+            self.skipTest(f"SQLite {version} LD_PRELOAD test requires Linux")
+        lib = (os.environ.get(env_name) or "").strip()
+        if not lib:
+            self.skipTest(
+                f"SQLite {version} shared library not configured; set {env_name} to a local "
+                f"SQLite {version} libsqlite3.so path to run this LD_PRELOAD test"
+            )
+        if not Path(lib).is_file():
+            self.skipTest(f"{env_name} points to missing SQLite {version} shared library: {lib}")
+        return lib
+
     def test_sqlite_3_40_1_load_demo_and_external_append_work(self):
-        lib = OLD_SQLITE_LIBS["3.40.1"]
-        if sys.platform != "linux" or not Path(lib).exists():
-            self.skipTest("SQLite 3.40.1 shared library not available for LD_PRELOAD")
-        self._run_with_lib("3.40.1", lib)
+        self._run_with_lib("3.40.1", self._require_old_sqlite_lib("3.40.1"))
 
     def test_sqlite_3_41_0_load_demo_and_external_append_work(self):
-        lib = OLD_SQLITE_LIBS["3.41.0"]
-        if sys.platform != "linux" or not Path(lib).exists():
-            self.skipTest("SQLite 3.41.0 shared library not available for LD_PRELOAD")
-        self._run_with_lib("3.41.0", lib)
+        self._run_with_lib("3.41.0", self._require_old_sqlite_lib("3.41.0"))
 
 
 if __name__ == "__main__":

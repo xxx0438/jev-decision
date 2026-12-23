@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import socket
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
 
@@ -25,6 +29,31 @@ class LLMInvocationError(RuntimeError):
 
 
 RETRYABLE_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+LLM_CALL_LOG_ENV = "JEV_LLM_CALL_LOG"
+_llm_log_lock = threading.Lock()
+
+
+def sanitize_base_url(url: str) -> str:
+    """Strip URL userinfo, query-string credentials, and fragments before storing or showing."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(raw)
+    except ValueError:
+        return "<invalid-url>"
+    if not parts.scheme and not parts.netloc:
+        return raw.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    hostname = parts.hostname or ""
+    if ":" in hostname and not hostname.startswith("["):
+        hostname = f"[{hostname}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    netloc = f"{hostname}:{port}" if port is not None else hostname
+    sanitized = urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    return sanitized.rstrip("/")
 
 
 def _env_number(name: str, default: float, *, integer: bool = False, maximum: Optional[float] = None) -> Any:
@@ -130,9 +159,11 @@ class LLMBackend(DecisionBackend):
         fallback_to_heuristic: bool = False,
         max_retries: Optional[int] = None,
         retry_backoff_sec: Optional[float] = None,
+        call_log_path: Optional[str | Path] = None,
     ) -> None:
         self.api_key = _resolve_api_key(api_key)
         self.base_url = _resolve_base_url(base_url)
+        self.sanitized_base_url = sanitize_base_url(self.base_url)
         self.model = _resolve_model(model)
         self.timeout_sec = timeout_sec
         self.fallback_to_heuristic = fallback_to_heuristic
@@ -143,7 +174,11 @@ class LLMBackend(DecisionBackend):
         if retry_backoff_sec is None:
             retry_backoff_sec = _env_number("JEV_LLM_RETRY_BACKOFF_SEC", 0.5, maximum=30.0)
         self.retry_backoff_sec = max(0.0, float(retry_backoff_sec))
-        # One record per decide() call, in memory only. Never contains the API key.
+        raw_log = call_log_path if call_log_path is not None else os.environ.get(LLM_CALL_LOG_ENV)
+        self.call_log_path: Optional[Path] = (
+            Path(str(raw_log).strip()) if raw_log is not None and str(raw_log).strip() else None
+        )
+        # One record per decide() call. Never contains the API key or URL credentials.
         self.call_records: List[Dict[str, Any]] = []
 
     @property
@@ -231,11 +266,34 @@ class LLMBackend(DecisionBackend):
             fallback_from=BackendName.LLM.value,
         )
 
+    def _sanitize_error_text(self, text: str) -> str:
+        out = str(text)
+        if self.base_url and self.base_url != self.sanitized_base_url:
+            out = out.replace(self.base_url, self.sanitized_base_url)
+        if self.api_key:
+            out = out.replace(self.api_key, "[REDACTED]")
+        return out
+
+    def _append_call_log(self, record: Dict[str, Any]) -> None:
+        if self.call_log_path is None:
+            return
+        from ..inquiry_store import mkdir_private
+
+        line = json.dumps(record, ensure_ascii=False) + "\n"
+        with _llm_log_lock:
+            mkdir_private(self.call_log_path.parent)
+            fd = os.open(str(self.call_log_path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            try:
+                os.write(fd, line.encode("utf-8"))
+            finally:
+                os.close(fd)
+
     def _new_record(self, scenario: str) -> Dict[str, Any]:
         return {
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "scenario": scenario,
             "model": self.model,
-            "base_url": self.base_url,
+            "base_url": self.sanitized_base_url,
             "attempts": 0,
             "retry_count": 0,
             "max_retries": self.max_retries,
@@ -270,7 +328,7 @@ class LLMBackend(DecisionBackend):
             record["outcome"] = "fallback_heuristic"
             record["fallback_used"] = True
             return self._fallback_result(scenario, payload)
-        err = LLMInvocationError(message)
+        err = LLMInvocationError(self._sanitize_error_text(message))
         err.call_record = record  # type: ignore[attr-defined]
         if cause is not None:
             raise err from cause
@@ -279,6 +337,14 @@ class LLMBackend(DecisionBackend):
     def decide(self, scenario: str, payload: Dict[str, Any]) -> BackendResult:
         record = self._new_record(scenario)
         self.call_records.append(record)
+        try:
+            return self._decide_with_record(scenario, payload, record)
+        finally:
+            self._append_call_log(record)
+
+    def _decide_with_record(
+        self, scenario: str, payload: Dict[str, Any], record: Dict[str, Any]
+    ) -> BackendResult:
         if not self.api_key:
             record["outcome"] = "not_called_no_api_key"
             if self.fallback_to_heuristic:
@@ -332,7 +398,7 @@ class LLMBackend(DecisionBackend):
                     continue
                 return self._fail(record, scenario, payload, f"LLM invocation failed: HTTP {exc.code}", exc)
             except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
-                entry["error"] = f"{type(exc).__name__}: {getattr(exc, 'reason', exc)}"
+                entry["error"] = self._sanitize_error_text(f"{type(exc).__name__}: {getattr(exc, 'reason', exc)}")
                 if retry_index < self.max_retries:
                     entry["retried"] = True
                     self._sleep_before_retry(retry_index)

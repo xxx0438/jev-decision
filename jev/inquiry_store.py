@@ -15,6 +15,10 @@ Pure standard library (``sqlite3``), so it runs without third-party packages.
 
 from __future__ import annotations
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX
+    fcntl = None  # type: ignore[assignment]
 import hashlib
 import json
 import os
@@ -423,31 +427,165 @@ def _ensure_chain_baseline(conn: sqlite3.Connection) -> None:
         conn.rollback()
         raise
 
+def mkdir_private(directory: Path) -> None:
+    """Create missing directories with mode 0700; never chmod pre-existing directories."""
+    to_create: List[Path] = []
+    cur = directory
+    while not cur.exists():
+        to_create.append(cur)
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+    for d in reversed(to_create):
+        d.mkdir(mode=0o700, exist_ok=True)
+        if os.name == "posix":
+            try:
+                os.chmod(d, 0o700)
+            except OSError:
+                pass
+
+
+def db_lock_path(db_path: str | Path) -> Path:
+    """Return the sidecar lock file path used to coordinate app connections with restore."""
+    resolved = Path(db_path).resolve()
+    return resolved.with_name(resolved.name + ".lock")
+
+
+class _LockedConnection(sqlite3.Connection):
+    """SQLite connection holding a shared flock on <db>.lock until closed.
+
+    restore_database requires an exclusive lock on the same file so a restore
+    cannot replace the database while an application connection still has it open.
+    """
+
+    _jev_lock_fd: Optional[int] = None
+
+    def _attach_lock(self, fd: int) -> None:
+        self._jev_lock_fd = fd
+
+    def _release_lock(self) -> None:
+        fd = self._jev_lock_fd
+        self._jev_lock_fd = None
+        if fd is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            self._release_lock()
+
+    def __del__(self) -> None:
+        self._release_lock()
+
+
 def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     path = Path(db_path)
-    if str(path) != ":memory:":
-        path.parent.mkdir(parents=True, exist_ok=True)
+    is_memory = str(path) == ":memory:"
     from .inquiry_maintenance import InquiryStoreError
 
-    if str(path) != ":memory:" and path.is_dir():
+    if not is_memory and path.is_dir():
         raise InquiryStoreError(f"Database path is a directory, not a file: {path}")
-    conn = None
+    if not is_memory:
+        mkdir_private(path.parent)
+
+    lock_fd: Optional[int] = None
+    existed = True
+    side_existed: Dict[str, bool] = {}
+    if not is_memory:
+        existed = path.exists()
+        side_existed = {s: path.with_name(path.name + s).exists() for s in ("-wal", "-shm")}
+        if fcntl is not None:
+            lpath = db_lock_path(path)
+            lpath_existed = lpath.exists()
+            try:
+                lock_fd = os.open(str(lpath), os.O_RDWR | os.O_CREAT, 0o600)
+                if not lpath_existed and os.name == "posix":
+                    try:
+                        os.chmod(lpath, 0o600)
+                    except OSError:
+                        pass
+                fcntl.flock(lock_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                if lock_fd is not None:
+                    os.close(lock_fd)
+                raise InquiryStoreError(
+                    f"Cannot open inquiry database {path}: another operation (such as restore) "
+                    "holds an exclusive lock."
+                ) from exc
+            except OSError:
+                if lock_fd is not None:
+                    os.close(lock_fd)
+                raise
+        if not existed:
+            try:
+                fd = os.open(str(path), os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+                os.close(fd)
+                if os.name == "posix":
+                    os.chmod(path, 0o600)
+            except FileExistsError:
+                existed = True
+            except OSError:
+                if lock_fd is not None:
+                    try:
+                        if fcntl is not None:
+                            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                    os.close(lock_fd)
+                raise
+
+    conn: Optional[_LockedConnection] = None
     try:
-        conn = sqlite3.connect(str(path))
+        conn = sqlite3.connect(str(path), factory=_LockedConnection)
+        if lock_fd is not None:
+            conn._attach_lock(lock_fd)
+            lock_fd = None
         conn.row_factory = sqlite3.Row
         conn.create_function("jev_sha256", -1, _sqlite_sha256, deterministic=True)
         # Make implicit REPLACE deletes fire DELETE triggers too.
         conn.execute("PRAGMA recursive_triggers = ON")
         conn.execute("PRAGMA foreign_keys = ON")
-        if str(path) != ":memory:":
+        if not is_memory:
             conn.execute("PRAGMA journal_mode = WAL")
             # FULL sync keeps committed reviews/imports durable across OS crashes.
             conn.execute("PRAGMA synchronous = FULL")
         conn.executescript(SCHEMA)
         _ensure_chain_baseline(conn)
+        if not is_memory and os.name == "posix":
+            private_main = not existed
+            if not private_main:
+                try:
+                    private_main = (path.stat().st_mode & 0o077) == 0
+                except OSError:
+                    private_main = False
+            if private_main:
+                for suffix in ("-wal", "-shm"):
+                    side = path.with_name(path.name + suffix)
+                    if not side_existed.get(suffix, False) and side.exists():
+                        try:
+                            os.chmod(side, 0o600)
+                        except OSError:
+                            pass
     except sqlite3.DatabaseError as exc:
         if conn is not None:
             conn.close()
+        elif lock_fd is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(lock_fd)
         raise InquiryStoreError(
             f"Cannot open inquiry database {path}: {exc}. "
             "Check that the path is a writable SQLite file; restore from a backup if it is damaged."
@@ -455,6 +593,13 @@ def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     except OSError:
         if conn is not None:
             conn.close()
+        elif lock_fd is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(lock_fd)
         raise
     return conn
 

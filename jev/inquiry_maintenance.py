@@ -7,16 +7,21 @@ connects to email, HubSpot, or any external service.
 
 from __future__ import annotations
 
-import fcntl
+from contextlib import contextmanager
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX
+    fcntl = None  # type: ignore[assignment]
 import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 REQUIRED_TABLES = ("inquiries", "classifications", "reviews")
 REQUIRED_APPEND_ONLY_TRIGGERS = (
@@ -41,20 +46,114 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def _open_existing(path: Path) -> sqlite3.Connection:
+def _chmod_private_file(path: Path) -> None:
+    if os.name == "posix":
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+
+def _is_permission_sqlite_error(path: Path, exc: sqlite3.DatabaseError) -> bool:
+    msg = str(exc).lower()
+    if "readonly" in msg or "permission" in msg:
+        return True
+    if "unable to open database file" in msg and os.name == "posix" and not os.access(path, os.R_OK):
+        return True
+    return False
+
+
+def _format_open_error(path: Path, exc: BaseException) -> InquiryStoreError:
+    if isinstance(exc, PermissionError):
+        return InquiryStoreError(f"Permission denied reading database {path}: {exc}")
+    if isinstance(exc, sqlite3.DatabaseError) and _is_permission_sqlite_error(path, exc):
+        return InquiryStoreError(f"Permission error opening database {path} read-only: {exc}")
+    return InquiryStoreError(f"{path} is not a readable SQLite database: {exc}")
+
+
+@contextmanager
+def _readonly_sqlite_target(path: Path) -> Iterator[Path]:
+    """Yield a readable SQLite path without creating -wal/-shm beside ``path``.
+
+    Never uses ``immutable=1``, which would silently ignore committed transactions
+    in an uncheckpointed ``-wal`` file. Instead, when ``path`` is a WAL database
+    without an existing ``-shm`` file (or when direct ``mode=ro`` hits a read-only
+    permission error), copies ``path`` and any ``-wal`` side file into a private
+    temporary directory so SQLite builds its temporary ``-shm`` there.
+    """
     if not path.exists():
         raise InquiryStoreError(f"Database file not found: {path}")
     if path.is_dir():
         raise InquiryStoreError(f"Database path is a directory, not a file: {path}")
     try:
+        with path.open("rb") as fh:
+            header = fh.read(20)
+    except PermissionError as exc:
+        raise _format_open_error(path, exc) from exc
+    except OSError as exc:
+        raise InquiryStoreError(f"Cannot read database file {path}: {exc}") from exc
+
+    wal_file = path.with_name(path.name + "-wal")
+    shm_file = path.with_name(path.name + "-shm")
+    is_wal = wal_file.exists() or (
+        len(header) >= 20
+        and header[:16] == b"SQLite format 3\x00"
+        and (header[18] == 2 or header[19] == 2)
+    )
+
+    need_stage = is_wal and not shm_file.exists()
+    if not need_stage and is_wal and shm_file.exists():
+        # Probe direct read-only open; if the directory or -shm is read-only and SQLite
+        # needs to update -shm, fall back to a staged copy instead of failing.
+        try:
+            probe = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                probe.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+            finally:
+                probe.close()
+        except sqlite3.DatabaseError as exc:
+            if _is_permission_sqlite_error(path, exc):
+                need_stage = True
+
+    if not need_stage:
+        yield path
+        return
+
+    with tempfile.TemporaryDirectory(prefix="jev-ro-") as tmp_dir:
+        if os.name == "posix":
+            try:
+                os.chmod(tmp_dir, 0o700)
+            except OSError:
+                pass
+        staged = Path(tmp_dir) / path.name
+        try:
+            shutil.copyfile(path, staged)
+            _chmod_private_file(staged)
+            if wal_file.exists():
+                staged_wal = Path(tmp_dir) / wal_file.name
+                shutil.copyfile(wal_file, staged_wal)
+                _chmod_private_file(staged_wal)
+        except PermissionError as exc:
+            raise _format_open_error(path, exc) from exc
+        except OSError as exc:
+            raise InquiryStoreError(f"Cannot stage read-only copy of {path}: {exc}") from exc
+        yield staged
+
+
+def _open_existing(path: Path, *, display_path: Optional[Path] = None) -> sqlite3.Connection:
+    shown = display_path or path
+    if not path.exists():
+        raise InquiryStoreError(f"Database file not found: {shown}")
+    if path.is_dir():
+        raise InquiryStoreError(f"Database path is a directory, not a file: {shown}")
+    try:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         conn.execute("PRAGMA recursive_triggers = ON")
         conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
     except sqlite3.DatabaseError as exc:
-        raise InquiryStoreError(f"{path} is not a readable SQLite database: {exc}") from exc
+        raise _format_open_error(shown, exc) from exc
     conn.row_factory = sqlite3.Row
     return conn
-
 
 
 def _verify_hash_chain(path: Path) -> Dict[str, Any]:
@@ -117,39 +216,58 @@ def _verify_hash_chain(path: Path) -> Dict[str, Any]:
     finally:
         conn.close()
 
+
+def _legacy_triggers_note(legacy_unhex: List[str], *, context: str = "check") -> str:
+    if legacy_unhex:
+        return (
+            "inquiries check opens the database read-only and does not rebuild triggers. "
+            "If this list is not empty, the database still has chain triggers from an older version "
+            "that call unhex(); on SQLite before 3.41 an external append then fails with "
+            "'no such function: unhex'. Run 'python3 -m jev inquiries upgrade-triggers --db <path>' "
+            "(or open the database once for writing with the application) to rebuild them. "
+            "The check result ok stays true so old databases can still be backed up before upgrading."
+        )
+    if context == "check":
+        return "No chain trigger calls unhex(). inquiries check is read-only and does not modify triggers."
+    return "No chain trigger calls unhex()."
+
+
 def check_database(db_path: str | Path) -> Dict[str, Any]:
-    """Run SQLite integrity and foreign-key checks and report table counts."""
+    """Run SQLite integrity and foreign-key checks and report table counts without modifying source files."""
     path = Path(db_path)
-    conn = _open_existing(path)
-    try:
-        integrity = [r[0] for r in conn.execute("PRAGMA integrity_check").fetchall()]
-        fk_violations = [list(r) for r in conn.execute("PRAGMA foreign_key_check").fetchall()]
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        triggers = {
-            r[0]: (r[1] or "")
-            for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'")
-        }
-        missing = [t for t in REQUIRED_TABLES if t not in tables]
-        counts = {}
-        for t in sorted(tables):
-            if t.startswith("sqlite_"):
-                continue
-            counts[t] = conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
-        journal = conn.execute("PRAGMA journal_mode").fetchone()[0]
-    except sqlite3.DatabaseError as exc:
-        raise InquiryStoreError(f"{path}: integrity check failed to run: {exc}") from exc
-    finally:
-        conn.close()
+    with _readonly_sqlite_target(path) as target:
+        conn = _open_existing(target, display_path=path)
+        try:
+            integrity = [r[0] for r in conn.execute("PRAGMA integrity_check").fetchall()]
+            fk_violations = [list(r) for r in conn.execute("PRAGMA foreign_key_check").fetchall()]
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            triggers = {
+                r[0]: (r[1] or "")
+                for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'")
+            }
+            missing = [t for t in REQUIRED_TABLES if t not in tables]
+            counts = {}
+            for t in sorted(tables):
+                if t.startswith("sqlite_"):
+                    continue
+                counts[t] = conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+            journal = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        except sqlite3.DatabaseError as exc:
+            if _is_permission_sqlite_error(path, exc):
+                raise InquiryStoreError(f"Permission error checking database {path}: {exc}") from exc
+            raise InquiryStoreError(f"{path}: integrity check failed to run: {exc}") from exc
+        finally:
+            conn.close()
+        chain = _verify_hash_chain(target)
     missing_triggers = [t for t in REQUIRED_APPEND_ONLY_TRIGGERS if t not in triggers]
     # A trigger that exists but no longer aborts has been replaced by a no-op.
     weakened_triggers = [
         t for t in REQUIRED_APPEND_ONLY_TRIGGERS
         if t in triggers and "RAISE(ABORT" not in triggers[t].upper().replace(" ", "")
     ]
-    chain = _verify_hash_chain(path)
     # Databases written by older versions (for example daf7dda) can keep chain triggers that call
     # unhex(), which SQLite before 3.41 does not have. This check is read-only and never rebuilds
-    # them; opening the database for writing with the application does.
+    # them; run inquiries upgrade-triggers (or open for writing with the application) to upgrade.
     legacy_unhex = sorted(
         name for name, sql in triggers.items()
         if name in ("classifications_chain_after_insert", "reviews_chain_after_insert")
@@ -177,37 +295,64 @@ def check_database(db_path: str | Path) -> Dict[str, Any]:
         ),
         "hash_chain": chain,
         "legacy_unhex_chain_triggers": legacy_unhex,
-        "legacy_unhex_chain_triggers_note": (
-            "inquiries check opens the database read-only and does not rebuild triggers. If this list is not "
-            "empty, the database still has chain triggers from an older version that call unhex(); on SQLite "
-            "before 3.41 an external append then fails with 'no such function: unhex'. Open the database once "
-            "for writing with the application (for example inquiry_store.connect, or any CLI write such as a "
-            "review) to rebuild them. The check result ok does not cover this upgrade."
-            if legacy_unhex else
-            "No chain trigger calls unhex(). inquiries check is read-only and does not modify triggers."
-        ),
+        "needs_trigger_upgrade": bool(legacy_unhex),
+        "legacy_unhex_chain_triggers_note": _legacy_triggers_note(legacy_unhex, context="check"),
         "journal_mode": journal,
         "counts": counts,
     }
 
 
+def upgrade_triggers(db_path: str | Path) -> Dict[str, Any]:
+    """Explicitly rebuild legacy unhex() chain triggers by opening the database for writing."""
+    from . import inquiry_store as st
+
+    path = Path(db_path)
+    before_check = check_database(path)
+    if not before_check["ok"]:
+        raise InquiryStoreError(
+            f"Refusing to upgrade triggers on {path}: integrity check failed "
+            f"({before_check['integrity_check'][:3]}, missing_tables={before_check['missing_tables']})."
+        )
+    before = list(before_check["legacy_unhex_chain_triggers"])
+    conn = st.connect(path)
+    conn.close()
+    after_check = check_database(path)
+    after = list(after_check["legacy_unhex_chain_triggers"])
+    if not after_check["ok"]:
+        raise InquiryStoreError(f"Post-upgrade verification failed for {path}.")
+    return {
+        "status": "upgraded" if before else "already_current",
+        "database": str(path),
+        "upgraded_triggers": [t for t in before if t not in after],
+        "legacy_unhex_chain_triggers_before": before,
+        "legacy_unhex_chain_triggers_after": after,
+        "needs_trigger_upgrade": bool(after),
+        "ok": after_check["ok"],
+        "hash_chain_status": after_check["hash_chain"]["status"],
+    }
+
+
 def _snapshot_to(source: Path, dest: Path) -> None:
-    src = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
-    src.execute("PRAGMA recursive_triggers = ON")
-    try:
-        dst = sqlite3.connect(str(dest))
-        dst.execute("PRAGMA recursive_triggers = ON")
+    with _readonly_sqlite_target(source) as target:
+        src = sqlite3.connect(f"file:{target}?mode=ro", uri=True)
+        src.execute("PRAGMA recursive_triggers = ON")
         try:
-            src.backup(dst)
-            dst.execute("PRAGMA journal_mode = DELETE")
+            dst = sqlite3.connect(str(dest))
+            dst.execute("PRAGMA recursive_triggers = ON")
+            try:
+                src.backup(dst)
+                dst.execute("PRAGMA journal_mode = DELETE")
+            finally:
+                dst.close()
         finally:
-            dst.close()
-    finally:
-        src.close()
+            src.close()
+    _chmod_private_file(dest)
 
 
 def backup_database(db_path: str | Path, output: str | Path, *, overwrite: bool = False) -> Dict[str, Any]:
     """Write a consistent snapshot of the inquiry database to ``output`` and verify it."""
+    from .inquiry_store import mkdir_private
+
     src = Path(db_path)
     dest = Path(output)
     check = check_database(src)
@@ -222,7 +367,7 @@ def backup_database(db_path: str | Path, output: str | Path, *, overwrite: bool 
         raise InquiryStoreError(f"Backup output already exists: {dest}. Use --overwrite to replace it.")
     if dest.is_dir():
         raise InquiryStoreError(f"Backup output is a directory: {dest}")
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_private(dest.parent)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(dest.parent))
     os.close(fd)
     tmp = Path(tmp_name)
@@ -232,12 +377,14 @@ def backup_database(db_path: str | Path, output: str | Path, *, overwrite: bool 
         if not verify["ok"]:
             raise InquiryStoreError(f"Backup verification failed for {dest}.")
         os.replace(tmp, dest)
+        _chmod_private_file(dest)
     except sqlite3.DatabaseError as exc:
         raise InquiryStoreError(f"Backup failed: {exc}") from exc
     finally:
         if tmp.exists():
             tmp.unlink()
-    return {
+    legacy = verify["legacy_unhex_chain_triggers"]
+    result: Dict[str, Any] = {
         "status": "backed_up",
         "database": str(src),
         "backup": str(dest),
@@ -245,16 +392,27 @@ def backup_database(db_path: str | Path, output: str | Path, *, overwrite: bool 
         "bytes": dest.stat().st_size,
         "counts": verify["counts"],
         "verified": True,
+        "legacy_unhex_chain_triggers": legacy,
+        "needs_trigger_upgrade": bool(legacy),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    if legacy:
+        result["legacy_unhex_chain_triggers_note"] = _legacy_triggers_note(legacy, context="backup")
+    return result
 
 
 def restore_database(backup: str | Path, db_path: str | Path, *, force: bool = False) -> Dict[str, Any]:
     """Restore the inquiry database from a verified backup.
 
+    Acquires an exclusive flock on ``<db>.lock`` so a restore is refused if any
+    application connection still has the target database open. A refused restore
+    never deletes or replaces the target database.
+
     If the target database already exists, ``force`` is required, and the current
     database is first saved next to it as ``<db>.pre-restore-<UTC timestamp>``.
     """
+    from .inquiry_store import db_lock_path, mkdir_private
+
     src = Path(backup)
     dest = Path(db_path)
     check = check_database(src)
@@ -267,47 +425,86 @@ def restore_database(backup: str | Path, db_path: str | Path, *, force: bool = F
         raise InquiryStoreError("Backup and target database are the same file.")
     if dest.is_dir():
         raise InquiryStoreError(f"Target database path is a directory: {dest}")
-    saved_previous: Optional[str] = None
-    if dest.exists():
-        if not force:
-            raise InquiryStoreError(
-                f"Target database already exists: {dest}. Use --force to replace it "
-                "(the current database is saved first)."
-            )
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        prev = dest.with_name(f"{dest.name}.pre-restore-{stamp}")
+    if dest.exists() and not force:
+        raise InquiryStoreError(
+            f"Target database already exists: {dest}. Use --force to replace it "
+            "(the current database is saved first)."
+        )
+
+    mkdir_private(dest.parent)
+    lock_fd: Optional[int] = None
+    if fcntl is not None:
+        lpath = db_lock_path(dest)
+        lpath_existed = lpath.exists()
+        lock_fd = os.open(str(lpath), os.O_RDWR | os.O_CREAT, 0o600)
+        if not lpath_existed:
+            _chmod_private_file(lpath)
         try:
-            _snapshot_to(dest, prev)
-            saved_previous = str(prev)
-        except sqlite3.DatabaseError:
-            # Current file is unreadable as SQLite; keep a byte copy instead of losing it.
-            prev.write_bytes(dest.read_bytes())
-            saved_previous = str(prev)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".restore", dir=str(dest.parent))
-    os.close(fd)
-    tmp = Path(tmp_name)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            os.close(lock_fd)
+            raise InquiryStoreError(
+                f"Refusing to restore {dest}: another connection still has this database open. "
+                "Close all open connections and stop any running Jev service before restoring; "
+                "the database was not modified."
+            ) from exc
+
+    saved_previous: Optional[str] = None
     try:
-        _snapshot_to(src, tmp)
-        for suffix in ("-wal", "-shm"):
-            side = dest.with_name(dest.name + suffix)
-            if side.exists():
-                side.unlink()
-        os.replace(tmp, dest)
-    except sqlite3.DatabaseError as exc:
-        raise InquiryStoreError(f"Restore failed: {exc}") from exc
+        if dest.exists():
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            prev = dest.with_name(f"{dest.name}.pre-restore-{stamp}")
+            try:
+                _snapshot_to(dest, prev)
+                saved_previous = str(prev)
+            except (sqlite3.DatabaseError, InquiryStoreError):
+                # Current file is unreadable as SQLite; keep a byte copy instead of losing it.
+                prev.write_bytes(dest.read_bytes())
+                _chmod_private_file(prev)
+                saved_previous = str(prev)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".restore", dir=str(dest.parent))
+        os.close(fd)
+        tmp = Path(tmp_name)
+        try:
+            _snapshot_to(src, tmp)
+            for suffix in ("-wal", "-shm"):
+                side = dest.with_name(dest.name + suffix)
+                if side.exists():
+                    side.unlink()
+            os.replace(tmp, dest)
+            _chmod_private_file(dest)
+        except sqlite3.DatabaseError as exc:
+            raise InquiryStoreError(f"Restore failed: {exc}") from exc
+        finally:
+            if tmp.exists():
+                tmp.unlink()
+        restored = check_database(dest)
     finally:
-        if tmp.exists():
-            tmp.unlink()
-    restored = check_database(dest)
-    return {
+        if lock_fd is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
+
+    legacy = restored["legacy_unhex_chain_triggers"]
+    result: Dict[str, Any] = {
         "status": "restored" if restored["ok"] else "restored_with_errors",
         "backup": str(src),
         "database": str(dest),
         "previous_database_saved_as": saved_previous,
         "counts": restored["counts"],
+        "legacy_unhex_chain_triggers": legacy,
+        "needs_trigger_upgrade": bool(legacy),
         "ok": restored["ok"],
     }
+    if legacy:
+        result["legacy_unhex_chain_triggers_note"] = _legacy_triggers_note(legacy, context="restore")
+    return result
 
 
 def export_audit(conn: sqlite3.Connection, inquiry_id: Optional[int] = None) -> List[Dict[str, Any]]:
@@ -354,26 +551,25 @@ SCHEDULED_BACKUP_RE = re.compile(
 
 
 def _scheduled_backups(directory: Path) -> List[Path]:
-    found = []
-    for p in directory.iterdir():
-        m = SCHEDULED_BACKUP_RE.match(p.name)
-        if m and p.is_file() and not p.is_symlink():
-            found.append((m.group(1), int(m.group(2) or 0), p.name, p))
-    found.sort(key=lambda t: (t[0], t[1], t[2]))
-    return [t[3] for t in found]
+    if not directory.exists():
+        return []
+    matches = [p for p in directory.iterdir() if p.is_file() and SCHEDULED_BACKUP_RE.match(p.name)]
+    matches.sort(key=lambda p: p.name)
+    return matches
 
 
-def scheduled_backup(
-    db_path: str | Path, directory: str | Path, *, keep: int = 7
-) -> Dict[str, Any]:
-    """Write one verified local snapshot into ``directory`` and keep the newest ``keep`` snapshots.
+def scheduled_backup(db_path: str | Path, directory: str | Path, *, keep: int = 7) -> Dict[str, Any]:
+    """Write a verified timestamped snapshot to ``directory`` and keep only the newest ``keep``.
 
-    Intended to be run by cron, a systemd timer, or any scheduler. Each run creates a new file
-    named ``inquiryos-backup-<UTC timestamp>.sqlite``. Retention only removes files that match
-    that naming pattern; other files in the directory are never touched. Old snapshots are
-    removed only after the new snapshot has been written and verified. Snapshots stay on the
-    local filesystem; nothing is copied off the machine.
+    Designed to be called from cron or a systemd timer. Only files matching
+    ``inquiryos-backup-<UTC>.sqlite`` are considered for retention, and the live
+    database is never deleted even if it sits in the same directory under a matching
+    name. Old snapshots are removed only after the new snapshot has been written
+    and verified. Snapshots stay on the local filesystem; nothing is copied off
+    the machine.
     """
+    from .inquiry_store import mkdir_private
+
     if isinstance(keep, bool) or not isinstance(keep, int) or keep < 1:
         raise InquiryStoreError(f"--keep must be an integer of at least 1, got {keep!r}.")
     src = Path(db_path)
@@ -387,11 +583,12 @@ def scheduled_backup(
             f"Refusing to back up {src}: integrity check failed ({check['integrity_check'][:3]}, "
             f"foreign_key_violations={len(check['foreign_key_violations'])}, missing_tables={check['missing_tables']})."
         )
-    target_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(target_dir, 0o700)
-    except OSError:
-        pass
+    mkdir_private(target_dir)
+    if os.name == "posix":
+        try:
+            os.chmod(target_dir, 0o700)
+        except OSError:
+            pass
     # Never let retention delete the live database, even if it sits in this directory
     # under a snapshot-like name.
     if src.resolve().parent == target_dir.resolve() and SCHEDULED_BACKUP_RE.match(src.name):
@@ -400,13 +597,17 @@ def scheduled_backup(
             "Choose a different backup directory."
         )
     lock_path = target_dir / ".inquiryos-backup.lock"
+    lock_existed = lock_path.exists()
     with lock_path.open("a+") as lock:
-        try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise InquiryStoreError(
-                f"Another backup run is using {target_dir}; nothing was written or removed."
-            ) from exc
+        if not lock_existed:
+            _chmod_private_file(lock_path)
+        if fcntl is not None:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise InquiryStoreError(
+                    f"Another backup run is using {target_dir}; nothing was written or removed."
+                ) from exc
         try:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             dest = target_dir / f"inquiryos-backup-{stamp}.sqlite"
@@ -415,10 +616,7 @@ def scheduled_backup(
                 dest = target_dir / f"inquiryos-backup-{stamp}-{n}.sqlite"
                 n += 1
             result = backup_database(src, dest)
-            try:
-                os.chmod(dest, 0o600)
-            except OSError:
-                pass
+            _chmod_private_file(dest)
             snapshots = _scheduled_backups(target_dir)
             to_remove = snapshots[:-keep] if len(snapshots) > keep else []
             removed: List[str] = []
@@ -429,8 +627,9 @@ def scheduled_backup(
                 removed.append(old.name)
             kept = [p.name for p in _scheduled_backups(target_dir)]
         finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
-    return {
+            if fcntl is not None:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    out: Dict[str, Any] = {
         "status": "backed_up",
         "database": str(src),
         "directory": str(target_dir),
@@ -439,6 +638,8 @@ def scheduled_backup(
         "bytes": result["bytes"],
         "counts": result["counts"],
         "verified": result["verified"],
+        "legacy_unhex_chain_triggers": result["legacy_unhex_chain_triggers"],
+        "needs_trigger_upgrade": result["needs_trigger_upgrade"],
         "created_at": result["created_at"],
         "keep": keep,
         "kept": kept,
@@ -446,3 +647,6 @@ def scheduled_backup(
         "storage": "local_directory_only",
         "off_machine_copy": False,
     }
+    if result["legacy_unhex_chain_triggers"]:
+        out["legacy_unhex_chain_triggers_note"] = result["legacy_unhex_chain_triggers_note"]
+    return out

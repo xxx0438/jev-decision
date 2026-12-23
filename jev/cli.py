@@ -188,6 +188,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_restore.add_argument("--force", action="store_true")
     _operator_args(p_restore)
     _db_arg(p_restore)
+    p_upgrade = inq_sub.add_parser(
+        "upgrade-triggers",
+        help="显式重建旧版包含 unhex() 的哈希链触发器（以写入方式打开并重新校验）",
+    )
+    _operator_args(p_upgrade)
+    _db_arg(p_upgrade)
     p_audit = inq_sub.add_parser("audit", help="导出人工审核历史（审计记录，按时间顺序）")
     p_audit.add_argument("--id", type=int, help="只导出某条询盘")
     p_audit.add_argument("--format", dest="audit_format", choices=["json", "jsonl"], default="json")
@@ -397,8 +403,8 @@ def _run_operators_command(args: argparse.Namespace) -> int:
 def _run_inquiries_command(args: argparse.Namespace) -> int:
     from . import inquiry_store as store
 
-    if args.inquiries_command in ("check", "backup", "backup-scheduled", "restore"):
-        # These read the file directly: never create or migrate the database as a side effect.
+    if args.inquiries_command in ("check", "backup", "backup-scheduled", "restore", "upgrade-triggers"):
+        # These read or maintain the file directly: check/backup/restore never auto-create.
         from . import inquiry_maintenance as maint
 
         db = args.db or store.DEFAULT_DB_PATH
@@ -406,7 +412,12 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
             result = maint.check_database(db)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["ok"] else 2
-        action = "restore" if args.inquiries_command == "restore" else "backup"
+        if args.inquiries_command == "restore":
+            action = "restore"
+        elif args.inquiries_command == "upgrade-triggers":
+            action = "upgrade_triggers"
+        else:
+            action = "backup"
         guard = _CliAccess(args, db, action)
         if not guard.allowed():
             return 3
@@ -415,6 +426,8 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
                 result = maint.backup_database(db, args.output, overwrite=args.overwrite)
             elif args.inquiries_command == "backup-scheduled":
                 result = maint.scheduled_backup(db, args.backup_dir, keep=args.keep)
+            elif args.inquiries_command == "upgrade-triggers":
+                result = maint.upgrade_triggers(db)
             else:
                 result = maint.restore_database(args.input, db, force=args.force)
         except Exception:

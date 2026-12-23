@@ -364,11 +364,15 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 
 ### 本地团队部署与多客户隔离的最小做法
 
-- 详见 [`docs/LOCAL_TEAM_DEPLOYMENT.md`](docs/LOCAL_TEAM_DEPLOYMENT.md)：每个客户一个独立数据库文件和操作员文件、操作员文件权限（建议 0600，程序不检查权限）、以及把备份复制到其他机器是部署方的责任。这是最小做法，不是多租户托管。
-- `inquiries check` 以只读方式打开数据库，不会重建触发器。由旧版本（例如 daf7dda）写出的数据库如果仍保留调用 `unhex()` 的哈希链触发器，check 会在 `legacy_unhex_chain_triggers` 中列出它们，但不会修改文件；需要用应用以写入方式打开一次数据库才会重建。check 的 `ok` 不代表旧触发器已经升级。
+- 详见 [`docs/LOCAL_TEAM_DEPLOYMENT.md`](docs/LOCAL_TEAM_DEPLOYMENT.md)：每个客户一个独立数据库文件和操作员文件、操作员文件及所在目录权限检查（若对同组或其他用户可写，程序将拒绝将其作为访问控制文件；这不能阻止文件属主或 root）、新建数据库默认 `0600` 与新建私有目录默认 `0700`（不擅自修改已有客户文件权限）、以及把备份复制到其他机器是部署方的责任。这是最小做法，不是多租户托管。
+- 并发恢复保护：应用连接（`inquiry_store.connect`）会在 `<db>.lock` 上持有共享锁（`flock LOCK_SH`），`inquiries restore` 需要独占锁（`LOCK_EX`）；若仍有其他应用连接未关闭，恢复会被拒绝且不会删除或替换原数据库。
+- 只读检查与备份：`inquiries check`、`backup`、`backup-scheduled` 对没有 `-shm` 的 WAL 数据库（以及只读文件/只读目录场景）会先把主文件和 `-wal` 复制到私有临时目录再检查或快照，不在源库旁边新建 `-wal`/`-shm`，也不使用 `immutable=1`（不会漏读 WAL 中已提交但未合并的记录）。因权限导致无法读取时返回明确的权限错误，而不是“不是可读 SQLite 数据库”。
+- 旧版 `unhex()` 链触发器：`inquiries check`、`backup`、`backup-scheduled` 和 `restore` 都会报告 `legacy_unhex_chain_triggers` 与 `needs_trigger_upgrade`。`check` 的 `ok` 保持为 `true`（以免阻止对旧库先备份再升级）；可用 `python3 -m jev inquiries upgrade-triggers --db <path>` 显式重建并校验（配置操作员时需要 `admin` 角色）。
+- 已知限制（未改动 MCP）：配置操作员文件后，HTTP 读取接口需要认证，但本机 stdio MCP 的 `jev_list_inquiries` / `jev_get_inquiry` 以及 CLI 的 `list` / `show` / `summary` / `check` 仍不要求操作员凭据（调用者本身与本机进程同属一个系统用户）。
 
 ### LLM 后端的重试与用量记录
 
 - `llm` 后端对超时、连接错误和 HTTP 408/429/500/502/503/504 进行有限重试，默认最多重试 2 次（`JEV_LLM_MAX_RETRIES`，上限 5），退避时间由 `JEV_LLM_RETRY_BACKOFF_SEC` 控制（默认 0.5 秒）。其他 4xx 和不符合 schema 的模型输出不重试。
-- 每次 `decide` 在后端对象的 `call_records` / `last_call_record` 中记录尝试次数、重试次数、每次尝试的状态、结果，以及服务方返回的 token 用量。成本只有在服务方响应里直接给出时才记录，否则为 `null`，不会估算价格。记录只保存在内存中，不写入决策信封，因此信封结构不变。
+- 每次 `decide` 在后端对象的 `call_records` / `last_call_record` 中记录时间、尝试次数、重试次数、每次尝试的状态、结果，以及服务方返回的 token 用量。成本只有在服务方响应里直接给出时才记录，否则为 `null`，不会估算价格。记录不写入决策信封，因此信封结构不变。
+- 可选本地日志：默认关闭；设置环境变量 `JEV_LLM_CALL_LOG=/path/to/llm-calls.jsonl`（或传入 `call_log_path`）后，按 `0600` 权限追加写入 JSONL 记录。任何记录和错误文本均不包含 API 密钥，且在存储或显示前会剥离 `base_url` 中的用户信息（userinfo）、查询参数（query-string keys）与片段。
 - 这些记录只在本地假服务上测试过。`llm` 后端仍未对任何真实模型服务运行过，不能据此认为它已通过真实模型验证。

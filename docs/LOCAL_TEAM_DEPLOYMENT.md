@@ -40,7 +40,8 @@ chmod 600 /srv/jev/customer-a/inquiryos.db
 
 - 操作员文件只保存令牌的 pbkdf2 哈希，但仍能用来枚举操作员和角色，也可能被替换成别人的哈希，从而绕过角色限制。把它当作敏感文件。
 - 建议权限：`chmod 600 operators.json`，所在目录 `chmod 700`，属主为运行该客户服务的系统用户。
-- 程序加载操作员文件时**不检查**文件权限，需要部署方自己设置并定期核对（`ls -l operators.json`）。
+- 程序加载（以及热重载）操作员文件时会检查文件及其所在目录的权限：如果操作员文件或所在目录对同组或其他用户可写（`g+w` 或 `o+w`），程序会**拒绝**将其作为访问控制文件并说明原因。注意：文件权限不能阻止文件属主本人或 `root`。
+- 程序新建数据库文件及其 `-wal`/`-shm`、锁文件 `<db>.lock` 默认使用 `0600`，新建的私有目录默认使用 `0700`；对已经存在的客户数据库文件，程序不会擅自修改其原有权限（定时备份目标目录按既有约定设为 `0700`）。
 - 操作记录 `<数据库>.access-audit.jsonl` 由程序以 0600 创建；本地备份目录由程序设为 0700，快照设为 0600（文件系统支持时）。
 - 数据库文件本身、WAL/SHM 文件（`-wal`、`-shm`）和审计记录都应只对该客户的运行用户可读。
 - 这些访问控制只在本机有效：能直接读写文件的本机用户或 root 可以绕过操作员检查。它不是托管级或生产级隔离。
@@ -56,9 +57,12 @@ chmod 600 /srv/jev/customer-a/inquiryos.db
 - 复制时保持文件权限（0600），传输和存放时加密；不要把不同客户的备份混在同一个可共享目录里。
 - 同一台机器上的本地快照不能防止磁盘损坏、误删或机器丢失。
 
-## 4. 旧数据库与只读检查
+## 4. 恢复锁、只读检查与旧数据库触发器升级
 
-`inquiries check` 以只读方式打开数据库，不会重建触发器。由旧版本（例如 daf7dda）写出的数据库可能仍保留调用 `unhex()` 的哈希链触发器；在 SQLite 3.41 之前的版本上，这会让外部连接追加记录失败。`inquiries check` 会在 `legacy_unhex_chain_triggers` 中列出这类触发器。用应用以写入方式打开一次数据库（例如执行一次审核写入，或调用 `inquiry_store.connect`）会重建触发器，追加式保护不变。
+- **恢复锁**：所有应用连接（`inquiry_store.connect`）在 `<db>.lock` 上持有共享锁；`inquiries restore` 需要获取独占锁。如果有其他服务进程或连接仍打开该数据库，恢复会被直接拒绝，不会删除或替换原数据库，请先停止服务再恢复。
+- **只读检查与只读介质备份**：`inquiries check`、`backup` 和 `backup-scheduled` 对无 `-shm` 的 WAL 库或只读目录场景，会先把主文件与 `-wal` 复制到私有临时目录再运行，不会在源目录留下 `-wal`/`-shm`，也不会使用 `immutable=1`（因此不会漏读 WAL 中已提交的记录）。
+- **旧版 `unhex()` 链触发器**：由旧版本（例如 `daf7dda`）写出的数据库可能仍保留调用 `unhex()` 的哈希链触发器，在 SQLite 3.41 之前会导致外部追加失败。`inquiries check`、`backup`、`backup-scheduled` 和 `restore` 都会输出 `legacy_unhex_chain_triggers` 和 `needs_trigger_upgrade`。`check` 的 `ok` 保持 `true` 以便先备份再升级；随后运行 `python3 -m jev inquiries upgrade-triggers --db <path>` 显式重建触发器并重新校验（配置操作员时需要 `admin` 角色），追加式保护与哈希链保持不变。
+- **已知限制**：配置操作员文件后，HTTP 读取接口需要认证，但本机 stdio MCP 读取（`jev_list_inquiries` / `jev_get_inquiry`）和 CLI 只读命令（`list` / `show` / `summary` / `check`）仍不要求操作员凭据。
 
 ## 5. 边界
 

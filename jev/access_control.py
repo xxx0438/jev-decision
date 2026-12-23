@@ -38,6 +38,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -60,6 +61,7 @@ ACTION_ROLES: Dict[str, tuple] = {
     "taxonomy_edit": ("admin",),
     "backup": ("admin",),
     "restore": ("admin",),
+    "upgrade_triggers": ("admin",),
     "audit_export": ("admin",),
     "operator_manage": ("admin",),
 }
@@ -135,11 +137,41 @@ class OperatorRegistry:
         self._ops: List[_StoredOperator] = []
         self._load()
 
+    def _check_permissions(self, st: os.stat_result) -> None:
+        if os.name != "posix":
+            return
+        mode = stat.S_IMODE(st.st_mode)
+        if mode & (stat.S_IWGRP | stat.S_IWOTH):
+            raise AccessControlError(
+                f"Refusing to treat {self.path} as an access-control file: file permissions "
+                f"{oct(mode)} are group- or world-writable, so other local users could modify "
+                f"operator roles or token hashes. Restrict it with 'chmod 600 {self.path}'. "
+                "(Note: filesystem permissions do not stop the file owner or root.)"
+            )
+        parents = [self.path.parent]
+        resolved_parent = self.path.resolve().parent
+        if resolved_parent != self.path.parent:
+            parents.append(resolved_parent)
+        for parent in parents:
+            try:
+                pst = parent.stat()
+            except OSError as exc:
+                raise AccessControlError(f"Cannot inspect operators directory {parent}: {exc}") from exc
+            pmode = stat.S_IMODE(pst.st_mode)
+            if pmode & (stat.S_IWGRP | stat.S_IWOTH):
+                raise AccessControlError(
+                    f"Refusing to treat {self.path} as an access-control file: parent directory "
+                    f"{parent} has permissions {oct(pmode)} (group- or world-writable), so other "
+                    f"local users could replace the file. Restrict the directory with 'chmod 700 {parent}'. "
+                    "(Note: filesystem permissions do not stop the directory owner or root.)"
+                )
+
     def _load(self) -> None:
         try:
             st = self.path.stat()
         except OSError as exc:
             raise AccessControlError(f"Operators file not found or unreadable: {self.path}") from exc
+        self._check_permissions(st)
         key = (st.st_mtime_ns, st.st_size)
         if key == self._mtime:
             return
@@ -336,7 +368,8 @@ def record_action(
     path = action_log_path(db_path)
     line = json.dumps(event, ensure_ascii=False) + "\n"
     with _log_lock:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        from .inquiry_store import mkdir_private
+        mkdir_private(path.parent)
         fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             os.write(fd, line.encode("utf-8"))
