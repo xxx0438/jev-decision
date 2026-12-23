@@ -366,16 +366,44 @@ _EN_NEGATION_BEFORE = re.compile(
 _ZH_NEGATION_BEFORE = ("不", "无", "没", "非", "勿", "无需", "不用", "不必", "暂不")
 
 
+# Bare "today" is often just a date reference ("thanks for your reply today",
+# "today's call"). In inquiry_triage it counts as urgency only in deadline phrases.
+_TODAY_DEADLINE_BEFORE = re.compile(
+    r"\b(?:by|before|until|till|need(?:ed|s)?|require[sd]?|deliver(?:ed|y)?|ship(?:ped|ping)?|"
+    r"dispatch(?:ed)?|send|finish(?:ed)?|complete[d]?|ready|due)\b(?:\s+[a-z0-9'-]+){0,4}\s+$",
+    re.IGNORECASE,
+)
+_TODAY_DEADLINE_AFTER = re.compile(
+    r"^\s*(?:itself\s+)?(?:if possible|please|delivery|shipment|dispatch)\b",
+    re.IGNORECASE,
+)
+
+
+def _today_is_deadline(text: str, start: int, end: int) -> bool:
+    if text[end:end + 2] in ("'s", "’s"):
+        return False
+    before = text[max(0, start - 60):start]
+    # Only look within the same clause.
+    before = re.split(r"[.;!?,\n]", before)[-1]
+    if _TODAY_DEADLINE_BEFORE.search(before):
+        return True
+    return bool(_TODAY_DEADLINE_AFTER.search(text[end:end + 24]))
+
+
 def _has_unnegated_urgent_signal(text: str) -> bool:
     """True if an urgency keyword appears without a negation directly before it."""
-    for start, _end in _find_keyword_spans(text, URGENT_KEYWORDS):
-        prefix = text[max(0, start - 32):start]
-        if _EN_NEGATION_BEFORE.search(prefix):
-            continue
-        stripped = prefix.rstrip()
-        if any(stripped.endswith(neg) for neg in _ZH_NEGATION_BEFORE):
-            continue
-        return True
+    for kw in URGENT_KEYWORDS:
+        for m in _keyword_pattern(kw).finditer(text):
+            start, end = m.start(), m.end()
+            if kw == "today" and not _today_is_deadline(text, start, end):
+                continue
+            prefix = text[max(0, start - 32):start]
+            if _EN_NEGATION_BEFORE.search(prefix):
+                continue
+            stripped = prefix.rstrip()
+            if any(stripped.endswith(neg) for neg in _ZH_NEGATION_BEFORE):
+                continue
+            return True
     return False
 
 

@@ -120,6 +120,9 @@ python3 -m jev batch \
 - **HTTP 请求体上限**：超过 10 MiB 的请求在读取前直接返回 413（`request_too_large`）。大批量请拆成多次请求，或改用命令行 `batch`。
 - 本地 HTTP 服务没有鉴权，只应监听本机地址（默认 `127.0.0.1`），不要直接暴露到公网。
 
+#### “today” 只在表示期限时算紧急（后续迭代）
+此前邮件里只要出现 `today` 就会判为紧急，例如 “Thanks for your reply today.” 也会被标成 `priority: urgent`。现在 `inquiry_triage` 只在 `today` 用作期限时才算紧急信号，例如 `by today`、`need/deliver/ship ... today`、`today if possible`；`today's` 以及只是提到日期的 `today` 不算。被否定的写法（如 `not needed today`）仍然不算紧急。
+
 #### CRM 备注中的询盘信号（后续迭代）
 此前 `inquiry_type` 只看邮件的主题、正文和发件人，CRM 备注（`crm.notes`）里写的询价、售后、技术问题不会被识别。只有 CRM 记录、且备注写着“Customer emailed RFQ for 500 pcs”的线索，会被判为 `other` 并进入 `nurture`。现在询盘类型的关键词同时从邮件和 `crm.notes` 中读取，垃圾信号的判断也一样。示例输出没有变化。
 
