@@ -289,3 +289,7 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - 规范见 [`docs/RFQ_LABELING_SPEC.md`](docs/RFQ_LABELING_SPEC.md)：必须删除或替换的信息、8 个标注字段及允许值、标注文件格式。模板见 `examples/labeling/`（空模板，不含询盘）。
 - `python3 -m jev labeling-check --input <标注文件> [--db data/inquiryos.db] [--strict]`：逐行检查标注文件。未标注、合成、演示、示例、来源不明、未确认脱敏、残留明显标识信息、缺少标注人或待裁定的行都不计入真实评测。命令不写入标注文件或数据库，`--db` 只读核对原始预测未改变。
 - 目前没有真实客户 RFQ 和真实标注集，`labeling-check` 的 `evaluation_status` 始终为 `未评测`。默认 confidence 0.84 仍是 10,000 次合成模拟的默认值，不是真实准确率。
+
+## License
+
+专有软件，保留所有权利。见 [LICENSE](LICENSE)。未经 MachineryAEO 书面许可，不得复制、分发或用于对外商业服务。
