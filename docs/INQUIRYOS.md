@@ -159,6 +159,15 @@ Jev prediction, whose fixed output schema is unchanged. Without a config, behavi
 taxonomy values are kept when the config is re-applied. Invalid configs fail with `TaxonomyConfigError`.
 Configured keyword assignments are not evaluated predictions.
 
+On the local web pages (`python3 -m jev serve --db data/inquiryos.db`):
+
+- `/inquiries/taxonomy` shows the stored configuration and lets you replace it by editing the JSON. An invalid
+  config is rejected with the error shown on the page, and the stored config is left unchanged.
+- Each inquiry detail page `/inquiries/<id>` shows the configured category and custom field values with their
+  source, and has a form to set them. Values set here are recorded as `human_review`.
+- The inquiry list shows one extra column per configured field. Without a stored config, the pages look as before.
+- None of these edits change the original Jev prediction or the review history.
+
 ## Import and review input checks
 
 - EML content without any RFC 5322 header line, or binary content, is rejected instead of being imported as a body.
@@ -186,4 +195,31 @@ python3 -m jev inquiries audit  --db data/inquiryos.db [--id 1] [--format json|j
 - The store opens databases with WAL and `synchronous=FULL`.
 - `audit` exports the append-only review history (reviewer, status, changed fields, note, UTC time, classification
   version and backend), oldest first.
-- Backups are local files only; scheduling and off-machine copies are the operator's responsibility.
+- Backups are local files only. Nothing in this repository copies backups off the machine.
+
+### Scheduled local backup with retention
+
+```bash
+python3 -m jev inquiries backup-scheduled --db data/inquiryos.db --dir backups --keep 7
+```
+
+Each run writes one new verified snapshot named `inquiryos-backup-<UTC timestamp>.sqlite` into `--dir`, then
+removes the oldest snapshots made by this command until only `--keep` remain (default 7, at least 1). It prints
+JSON with the snapshot path, SHA-256, row counts, the snapshots kept, and the snapshots removed.
+
+- The command runs once and exits. It does not install a schedule by itself; call it from cron or a systemd timer.
+  Example crontab entry (daily at 02:00, server local time):
+
+  ```cron
+  0 2 * * * cd /path/to/jev-decision && python3 -m jev inquiries backup-scheduled --db data/inquiryos.db --dir backups --keep 14 >> logs/backup.log 2>&1
+  ```
+
+- Retention only deletes files whose names match `inquiryos-backup-<timestamp>.sqlite`. Other files in the
+  directory, including manual `backup` files, are left alone.
+- Old snapshots are removed only after the new snapshot is written and verified. If the database is missing or
+  fails its integrity check, nothing is written and no old snapshot is removed.
+- If another run is already writing to the same directory, the new run stops with an error instead of racing it.
+- The backup directory is set to mode 700 and snapshots to 600 where the filesystem supports it. Snapshots
+  contain the inquiry data, so treat the directory as sensitive.
+- These snapshots are on the same machine. They protect against accidental changes or a damaged database file,
+  not against losing the machine or disk. Copying them elsewhere is the operator's responsibility.

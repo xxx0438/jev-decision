@@ -62,6 +62,7 @@ def _nav() -> str:
         "<div class='nav'>"
         "<a href='/inquiries'>Inquiries</a>"
         "<a href='/inquiries/import'>Import (Paste / EML / CSV)</a>"
+        "<a href='/inquiries/taxonomy'>Categories &amp; custom fields</a>"
         "</div>"
     )
 
@@ -191,10 +192,12 @@ def render_list(conn, params: Dict[str, List[str]]) -> bytes:
         f"<p class='muted'>Showing {len(result['items'])} of {result['total']} matching inquiries "
         f"(offset {result['offset']}).</p>"
     )
+    tax_fields = configured_taxonomy_fields(store.get_taxonomy_config(conn))
+    tax_headers = "".join(f"<th>{_e(name)}<div class='muted'>configured</div></th>" for name, _k, _a in tax_fields)
     parts.append(
         "<table><tr><th>ID</th><th>Subject / Company</th><th>Type</th><th>Customer</th>"
         "<th>Industry</th><th>Product</th><th>Stage</th><th>Intent</th><th>Urgency</th>"
-        "<th>Confidence</th><th>Review</th><th>Spam</th></tr>"
+        "<th>Confidence</th><th>Review</th><th>Spam</th>" + tax_headers + "</tr>"
     )
     for row in result["items"]:
         demo_tag = " <span class='demo'>DEMO</span>" if row["is_demo"] else ""
@@ -203,7 +206,7 @@ def render_list(conn, params: Dict[str, List[str]]) -> bytes:
         eff_note = ""
         if row.get("effective_inquiry_type") and row["effective_inquiry_type"] != row.get("inquiry_type"):
             eff_note = f"<div class='muted'>reviewed: {_e(row['effective_inquiry_type'])}</div>"
-        parts.append(
+        cell = (
             f"<tr><td><a href='/inquiries/{row['id']}'>{row['id']}</a></td>"
             f"<td><a href='/inquiries/{row['id']}'>{_e(row['subject'] or '(no subject)')}</a>{demo_tag}"
             f"<div class='muted'>{_e(row['company'] or row['sender'] or '')}</div></td>"
@@ -213,8 +216,14 @@ def render_list(conn, params: Dict[str, List[str]]) -> bytes:
             f"<td>{_e(row['urgency_score'])}</td>"
             f"<td class='muted'>{_e(conf_str)}</td>"
             f"<td>{_review_badge(rev_status)}</td>"
-            f"<td>{'yes' if row['is_spam'] else 'no'}</td></tr>"
+            f"<td>{'yes' if row['is_spam'] else 'no'}</td>"
         )
+        if tax_fields:
+            assigned = store.get_taxonomy_assignments(conn, row["id"])
+            for name, _k, _a in tax_fields:
+                v = (assigned.get(name) or {}).get("value")
+                cell += f"<td>{_e(v) if v not in (None, '') else ''}</td>"
+        parts.append(cell + "</tr>")
     parts.append("</table>")
     next_offset = result["offset"] + result["limit"]
     if next_offset < result["total"]:
@@ -230,6 +239,8 @@ def render_detail(
     *,
     saved: bool = False,
     error_message: Optional[str] = None,
+    taxonomy_saved: bool = False,
+    taxonomy_error: Optional[str] = None,
 ) -> Optional[bytes]:
     item = store.get_inquiry(conn, inquiry_id)
     if item is None:
@@ -284,6 +295,8 @@ def render_detail(
             f"<tr><td>{_e(field)}</td><td>{_e(ov)}</td><td>{_e(ev)}{diff_mark}</td></tr>"
         )
     parts.append("</table>")
+
+    parts.extend(_taxonomy_detail_section(conn, item, taxonomy_saved=taxonomy_saved, taxonomy_error=taxonomy_error))
 
     # Human review & correction form
     parts.append("<h2>Human review &amp; correction</h2>")
@@ -454,6 +467,138 @@ def render_import(
     )
 
     return _page("Import inquiries", "".join(parts))
+
+
+def configured_taxonomy_fields(config: Optional[Dict[str, Any]]) -> List[Tuple[str, str, Optional[Tuple[str, ...]]]]:
+    """Return [(field, kind, allowed_values_or_None_for_text)] for a stored taxonomy config."""
+    from .taxonomy import CATEGORY_DIMENSIONS, allowed_values, custom_field_map
+
+    if not config:
+        return []
+    out: List[Tuple[str, str, Optional[Tuple[str, ...]]]] = []
+    for dim in CATEGORY_DIMENSIONS:
+        if config.get("extra_categories", {}).get(dim):
+            out.append((dim, "category", tuple(allowed_values(config, dim))))
+    for name, spec in custom_field_map(config).items():
+        if spec["type"] == "enum":
+            out.append((name, "custom enum", tuple(spec["values"])))
+        else:
+            out.append((name, "custom text", None))
+    return out
+
+
+def _taxonomy_detail_section(
+    conn,
+    item: Dict[str, Any],
+    *,
+    taxonomy_saved: bool = False,
+    taxonomy_error: Optional[str] = None,
+) -> List[str]:
+    config = store.get_taxonomy_config(conn)
+    fields = configured_taxonomy_fields(config)
+    parts = ["<h2>Configurable categories &amp; custom fields</h2>"]
+    if taxonomy_saved:
+        parts.append(
+            "<div class='banner banner-ok'>Configured values saved. "
+            "Original Jev prediction was preserved unchanged.</div>"
+        )
+    elif taxonomy_error:
+        parts.append(f"<div class='banner banner-err'>Configured values could not be saved: {_e(taxonomy_error)}</div>")
+    if not fields:
+        parts.append(
+            "<p class='muted'>No taxonomy config is stored. Load one on the "
+            "<a href='/inquiries/taxonomy'>Categories &amp; custom fields</a> page.</p>"
+        )
+        return parts
+    assignments = item.get("taxonomy") or store.get_taxonomy_assignments(conn, item["id"])
+    parts.append(
+        "<p class='muted'>These values are stored separately from the original Jev prediction. "
+        "Saving them never changes the original prediction or the review history.</p>"
+    )
+    parts.append("<table><tr><th>Field</th><th>Kind</th><th>Value</th><th>Source</th><th>Updated (UTC)</th></tr>")
+    for name, kind, _allowed in fields:
+        info = assignments.get(name) or {}
+        value = info.get("value")
+        parts.append(
+            f"<tr><td>{_e(name)}</td><td>{_e(kind)}</td>"
+            f"<td>{_e(value) if value not in (None, '') else '<span class=muted>(unset)</span>'}</td>"
+            f"<td>{_e(info.get('source') or 'unset')}</td><td class='muted'>{_e(info.get('updated_at') or '')}</td></tr>"
+        )
+    parts.append("</table>")
+    parts.append(
+        f"<div class='card'><form method='post' action='/inquiries/{item['id']}/taxonomy'><div class='grid'>"
+    )
+    for name, kind, allowed in fields:
+        current = (assignments.get(name) or {}).get("value")
+        if allowed is None:
+            parts.append(
+                f"<label>{_e(name)} ({_e(kind)})<br>"
+                f"<input type='text' name='{_e(name)}' value='{_e(current or '')}' maxlength='2000'></label>"
+            )
+        else:
+            opts = ["<option value=''>(unset)</option>"]
+            for o in allowed:
+                sel = " selected" if o == current else ""
+                opts.append(f"<option value='{_e(o)}'{sel}>{_e(o)}</option>")
+            parts.append(
+                f"<label>{_e(name)} ({_e(kind)})<br><select name='{_e(name)}'>{''.join(opts)}</select></label>"
+            )
+    parts.append("</div><p style='margin-top:10px'><button type='submit'>Save configured values</button></p></form></div>")
+    return parts
+
+
+def render_taxonomy(
+    conn,
+    *,
+    saved: bool = False,
+    error_message: Optional[str] = None,
+    submitted: Optional[str] = None,
+) -> bytes:
+    config = store.get_taxonomy_config(conn)
+    parts = [
+        "<h1>Categories &amp; custom fields</h1>",
+        "<div class='muted'>Optional configuration that adds category values and custom fields. "
+        "Configured values are stored separately from the original Jev prediction, whose fixed output "
+        "schema is unchanged. Keyword assignments are not evaluated predictions.</div>",
+    ]
+    if saved:
+        parts.append(
+            "<div class='banner banner-ok'>Configuration saved and applied to stored inquiries. "
+            "Human-set values were kept. Original Jev predictions were not changed.</div>"
+        )
+    elif error_message:
+        parts.append(f"<div class='banner banner-err'>Configuration was not saved: {_e(error_message)}</div>")
+    fields = configured_taxonomy_fields(config)
+    if config is None:
+        parts.append("<p class='muted'>No taxonomy config is stored.</p>")
+    else:
+        parts.append("<h2>Stored configuration</h2>")
+        if fields:
+            parts.append("<table><tr><th>Field</th><th>Kind</th><th>Allowed values</th></tr>")
+            for name, kind, allowed in fields:
+                parts.append(
+                    f"<tr><td>{_e(name)}</td><td>{_e(kind)}</td>"
+                    f"<td>{_e(', '.join(allowed)) if allowed is not None else '<span class=muted>free text</span>'}</td></tr>"
+                )
+            parts.append("</table>")
+        else:
+            parts.append("<p class='muted'>The stored configuration adds no fields.</p>")
+        parts.append(f"<pre>{_e(json.dumps(config, ensure_ascii=False, indent=2))}</pre>")
+    shown = submitted if submitted is not None else (
+        json.dumps(config, ensure_ascii=False, indent=2) if config is not None
+        else json.dumps({"extra_categories": {}, "custom_fields": []}, indent=2)
+    )
+    parts.append(
+        "<div class='card'><h2>Edit configuration (JSON)</h2>"
+        "<p class='muted'>Saving replaces the stored configuration and re-assigns configured values "
+        "for all inquiries. Values set by a person are kept. Fields removed from the configuration "
+        "are no longer shown. Original Jev predictions are never changed.</p>"
+        "<form method='post' action='/inquiries/taxonomy'>"
+        f"<label>taxonomy config JSON<br><textarea name='config_json' style='min-height:220px'>{_e(shown)}</textarea></label>"
+        "<p style='margin-top:10px'><button type='submit'>Save configuration</button></p>"
+        "</form></div>"
+    )
+    return _page("Categories & custom fields", "".join(parts))
 
 
 def parse_query(query: str) -> Dict[str, List[str]]:

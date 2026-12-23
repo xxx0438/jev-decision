@@ -19,3 +19,7 @@ data/
 *.sqlite3
 logs/
 *.log
+
+# 本地备份快照
+backups/
+*.sqlite

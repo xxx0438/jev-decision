@@ -156,6 +156,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_backup.add_argument("--output", "-o", required=True)
     p_backup.add_argument("--overwrite", action="store_true")
     _db_arg(p_backup)
+    p_sched = inq_sub.add_parser(
+        "backup-scheduled",
+        help="写入一个已校验的本地快照到指定目录，并只保留最近 N 份（供 cron / systemd timer 调用）",
+    )
+    p_sched.add_argument("--dir", dest="backup_dir", required=True, help="本地备份目录")
+    p_sched.add_argument("--keep", type=int, default=7, help="保留的快照份数，至少 1（默认 7）")
+    _db_arg(p_sched)
     p_restore = inq_sub.add_parser("restore", help="从备份恢复询盘库；已存在的库需 --force，且会先另存")
     p_restore.add_argument("--input", "-i", required=True)
     p_restore.add_argument("--force", action="store_true")
@@ -219,7 +226,7 @@ def _yn(value: Optional[str]) -> Optional[bool]:
 def _run_inquiries_command(args: argparse.Namespace) -> int:
     from . import inquiry_store as store
 
-    if args.inquiries_command in ("check", "backup", "restore"):
+    if args.inquiries_command in ("check", "backup", "backup-scheduled", "restore"):
         # These read the file directly: never create or migrate the database as a side effect.
         from . import inquiry_maintenance as maint
 
@@ -230,6 +237,8 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
             return 0 if result["ok"] else 2
         if args.inquiries_command == "backup":
             result = maint.backup_database(db, args.output, overwrite=args.overwrite)
+        elif args.inquiries_command == "backup-scheduled":
+            result = maint.scheduled_backup(db, args.backup_dir, keep=args.keep)
         else:
             result = maint.restore_database(args.input, db, force=args.force)
         print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -279,3 +279,8 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - `python3 -m jev inquiries taxonomy --config <配置.json>`：可选地增加分类取值和自定义字段，原 Jev 预测及其固定输出结构不变；示例见 `examples/taxonomy_example.json`。
 - 不像邮件的 EML、空的粘贴/CSV/文件导入会明确报错；导入有无效行时退出码为 2；`approved`/`rejected` 审核不能同时修改分类字段。
 - `inquiry_classification` 默认 confidence 仍为 0.84，来自 10,000 次合成模拟，是模拟默认值，不是真实准确率，也不是模型概率。
+
+### 网页上的可配置分类、自定义字段与定时本地备份
+- 本地网页 `/inquiries/taxonomy` 可以查看和修改分类配置（JSON）；询盘详情页显示并可修改该询盘的可配置分类和自定义字段；列表页为每个已配置字段增加一列。这些修改只写入单独保存的配置值，不改变原始 Jev 预测和审核历史。
+- `python3 -m jev inquiries backup-scheduled --db data/inquiryos.db --dir backups --keep 7`：每次写入一个已校验的本地快照，并只保留最近 N 份由该命令生成的快照；可由 cron 或 systemd timer 定时调用。备份只保存在本机，不会复制到其他机器。
+- `inquiry_classification` 默认 confidence 仍为 0.84，来自 10,000 次合成模拟，是模拟默认值，不是真实准确率。

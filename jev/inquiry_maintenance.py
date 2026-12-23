@@ -7,9 +7,11 @@ connects to email, HubSpot, or any external service.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import tempfile
 from datetime import datetime, timezone
@@ -226,3 +228,106 @@ def export_audit(conn: sqlite3.Connection, inquiry_id: Optional[int] = None) -> 
             }
         )
     return events
+
+
+# Scheduled local backups with retention
+# ---------------------------------------------------------------------------
+
+SCHEDULED_BACKUP_RE = re.compile(
+    r"^inquiryos-backup-(\d{8}T\d{6}(?:\d{6})?Z)(?:-(\d+))?\.sqlite$"
+)
+
+
+def _scheduled_backups(directory: Path) -> List[Path]:
+    found = []
+    for p in directory.iterdir():
+        m = SCHEDULED_BACKUP_RE.match(p.name)
+        if m and p.is_file() and not p.is_symlink():
+            found.append((m.group(1), int(m.group(2) or 0), p.name, p))
+    found.sort(key=lambda t: (t[0], t[1], t[2]))
+    return [t[3] for t in found]
+
+
+def scheduled_backup(
+    db_path: str | Path, directory: str | Path, *, keep: int = 7
+) -> Dict[str, Any]:
+    """Write one verified local snapshot into ``directory`` and keep the newest ``keep`` snapshots.
+
+    Intended to be run by cron, a systemd timer, or any scheduler. Each run creates a new file
+    named ``inquiryos-backup-<UTC timestamp>.sqlite``. Retention only removes files that match
+    that naming pattern; other files in the directory are never touched. Old snapshots are
+    removed only after the new snapshot has been written and verified. Snapshots stay on the
+    local filesystem; nothing is copied off the machine.
+    """
+    if isinstance(keep, bool) or not isinstance(keep, int) or keep < 1:
+        raise InquiryStoreError(f"--keep must be an integer of at least 1, got {keep!r}.")
+    src = Path(db_path)
+    target_dir = Path(directory)
+    if target_dir.exists() and not target_dir.is_dir():
+        raise InquiryStoreError(f"Backup directory is a file, not a directory: {target_dir}")
+    # Fail before creating anything if the source is unusable.
+    check = check_database(src)
+    if not check["ok"]:
+        raise InquiryStoreError(
+            f"Refusing to back up {src}: integrity check failed ({check['integrity_check'][:3]}, "
+            f"foreign_key_violations={len(check['foreign_key_violations'])}, missing_tables={check['missing_tables']})."
+        )
+    target_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(target_dir, 0o700)
+    except OSError:
+        pass
+    # Never let retention delete the live database, even if it sits in this directory
+    # under a snapshot-like name.
+    if src.resolve().parent == target_dir.resolve() and SCHEDULED_BACKUP_RE.match(src.name):
+        raise InquiryStoreError(
+            f"The live database {src} is inside the backup directory and looks like a snapshot name. "
+            "Choose a different backup directory."
+        )
+    lock_path = target_dir / ".inquiryos-backup.lock"
+    with lock_path.open("a+") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise InquiryStoreError(
+                f"Another backup run is using {target_dir}; nothing was written or removed."
+            ) from exc
+        try:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            dest = target_dir / f"inquiryos-backup-{stamp}.sqlite"
+            n = 1
+            while dest.exists():
+                dest = target_dir / f"inquiryos-backup-{stamp}-{n}.sqlite"
+                n += 1
+            result = backup_database(src, dest)
+            try:
+                os.chmod(dest, 0o600)
+            except OSError:
+                pass
+            snapshots = _scheduled_backups(target_dir)
+            to_remove = snapshots[:-keep] if len(snapshots) > keep else []
+            removed: List[str] = []
+            for old in to_remove:
+                if old.resolve() in (dest.resolve(), src.resolve()):
+                    continue
+                old.unlink()
+                removed.append(old.name)
+            kept = [p.name for p in _scheduled_backups(target_dir)]
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    return {
+        "status": "backed_up",
+        "database": str(src),
+        "directory": str(target_dir),
+        "backup": result["backup"],
+        "sha256": result["sha256"],
+        "bytes": result["bytes"],
+        "counts": result["counts"],
+        "verified": result["verified"],
+        "created_at": result["created_at"],
+        "keep": keep,
+        "kept": kept,
+        "removed": removed,
+        "storage": "local_directory_only",
+        "off_machine_copy": False,
+    }

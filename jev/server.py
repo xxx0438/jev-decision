@@ -217,6 +217,11 @@ def create_server(
                     if path == "/inquiries/import":
                         self._send_html(HTTPStatus.OK, inquiry_web.render_import())
                         return True
+                    if path == "/inquiries/taxonomy":
+                        qparams = inquiry_web.parse_query(query)
+                        saved = bool(qparams.get("saved") and qparams["saved"][0] == "1")
+                        self._send_html(HTTPStatus.OK, inquiry_web.render_taxonomy(conn, saved=saved))
+                        return True
                     if path == "/api/inquiries":
                         try:
                             result = store.list_inquiries(
@@ -243,7 +248,12 @@ def create_server(
                         return True
                     qparams = inquiry_web.parse_query(query)
                     saved = bool(qparams.get("saved") and qparams["saved"][0] == "1")
-                    body = inquiry_web.render_detail(conn, inquiry_id, saved=saved) if inquiry_id > 0 else None
+                    tax_saved = bool(qparams.get("taxonomy_saved") and qparams["taxonomy_saved"][0] == "1")
+                    body = (
+                        inquiry_web.render_detail(conn, inquiry_id, saved=saved, taxonomy_saved=tax_saved)
+                        if inquiry_id > 0
+                        else None
+                    )
                     if body is None:
                         body = inquiry_web._page("Not found", f"<p>Inquiry {_e_html(raw_id)} not found.</p>")
                         status = HTTPStatus.NOT_FOUND
@@ -371,6 +381,83 @@ def create_server(
                             HTTPStatus.BAD_REQUEST,
                             inquiry_web.render_import(error_message=str(exc)),
                         )
+                    return True
+                finally:
+                    conn.close()
+
+            if path == "/inquiries/taxonomy":
+                ok, raw = self._read_raw_body()
+                if not ok:
+                    return True
+                conn = self._open_inquiry_db(path)
+                if conn is None:
+                    return True
+                submitted = None
+                try:
+                    from .taxonomy import TaxonomyConfigError, validate_taxonomy_config
+
+                    try:
+                        fields, _ = inquiry_web.parse_form_data(
+                            self.headers.get("Content-Type", ""), raw
+                        )
+                        submitted = fields.get("config_json", "")
+                        if not submitted.strip():
+                            raise ValueError("Paste a taxonomy config JSON object.")
+                        try:
+                            data = json.loads(submitted)
+                        except json.JSONDecodeError as exc:
+                            raise ValueError(f"Invalid JSON at line {exc.lineno}: {exc.msg}") from exc
+                        config = validate_taxonomy_config(data)
+                        store.apply_taxonomy(conn, config)
+                        self._send_redirect("/inquiries/taxonomy?saved=1")
+                    except (ValueError, TaxonomyConfigError) as exc:
+                        self._send_html(
+                            HTTPStatus.BAD_REQUEST,
+                            inquiry_web.render_taxonomy(conn, error_message=str(exc), submitted=submitted),
+                        )
+                    return True
+                finally:
+                    conn.close()
+
+            if path.startswith("/inquiries/") and path.endswith("/taxonomy"):
+                raw_id = path[len("/inquiries/") : -len("/taxonomy")].strip("/")
+                try:
+                    inquiry_id = int(raw_id)
+                except ValueError:
+                    inquiry_id = -1
+                ok, raw = self._read_raw_body()
+                if not ok:
+                    return True
+                conn = self._open_inquiry_db(path)
+                if conn is None:
+                    return True
+                try:
+                    if inquiry_id <= 0 or store.get_inquiry(conn, inquiry_id) is None:
+                        body = inquiry_web._page("Not found", f"<p>Inquiry {_e_html(raw_id)} not found.</p>")
+                        self._send_html(HTTPStatus.NOT_FOUND, body)
+                        return True
+                    try:
+                        fields, _ = inquiry_web.parse_form_data(
+                            self.headers.get("Content-Type", ""), raw
+                        )
+                        configured = {
+                            name for name, _k, _a in inquiry_web.configured_taxonomy_fields(
+                                store.get_taxonomy_config(conn)
+                            )
+                        }
+                        values = {k: v for k, v in fields.items() if k in configured}
+                        unknown = sorted(set(fields) - configured)
+                        if unknown:
+                            raise ValueError(f"Unknown form field(s): {', '.join(unknown)}.")
+                        if not configured:
+                            raise ValueError(
+                                "No taxonomy config is stored. Load one on the Categories & custom fields page."
+                            )
+                        store.set_taxonomy_values(conn, inquiry_id, values)
+                        self._send_redirect(f"/inquiries/{inquiry_id}?taxonomy_saved=1")
+                    except ValueError as exc:
+                        body = inquiry_web.render_detail(conn, inquiry_id, taxonomy_error=str(exc))
+                        self._send_html(HTTPStatus.BAD_REQUEST, body or b"")
                     return True
                 finally:
                     conn.close()
