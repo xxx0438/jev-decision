@@ -293,3 +293,12 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 ## License
 
 允许个人非商业使用，不允许商用。见 [LICENSE](LICENSE)。商业使用须事先取得 MachineryAEO 书面许可。
+
+### 命名操作员访问控制（本地团队部署）
+- 之前 `serve` 绑定到非本机地址时只能使用一个共享的 `JEV_SERVER_TOKEN`，无法区分是谁做了操作。现在可以配置一个本地操作员文件（`JEV_OPERATORS_FILE` 或 `--operators-file`），为每个操作员分配名称、角色和各自的令牌，不依赖任何托管服务。
+- 文件里只保存令牌的 pbkdf2 哈希，不保存明文令牌；文件中如果出现 `token`/`password` 等明文字段会被拒绝加载。生成哈希：`printf '%s\n' "$TOKEN" | python3 -m jev operators hash-token`（令牌从标准输入读取，不会被打印）。
+- 角色：`admin` 可执行全部操作；`reviewer` 可审核、检查标注、修改单条询盘的分类值、导入；`viewer` 只读。审核、标注检查、分类配置/分类值修改、备份/恢复、审计导出都会记录操作员；未知、已停用或角色不允许的操作员会被拒绝（CLI 退出码 3），拒绝记录也会写入 `<数据库>.access-audit.jsonl`。记录中不含令牌或哈希。
+- HTTP 请求使用 `Authorization: Bearer <操作员令牌>`，浏览器页面可使用 HTTP Basic（密码填操作员令牌）。配置操作员后，审核记录中的 reviewer 一律写为已认证的操作员名称，表单或请求里填写的名字不会被采用。停用操作员（把 `enabled` 改为 `false`）无需重启即可生效。
+- CLI 示例：`JEV_OPERATORS_FILE=operators.json JEV_OPERATOR_TOKEN=... python3 -m jev inquiries review 1 --status approved --operator alice`；`python3 -m jev operators list` 列出名称和角色；`python3 -m jev operators log --db data/inquiryos.db` 查看操作记录。
+- 未配置操作员文件时，本机单用户用法和共享令牌行为保持不变。
+- 这只是本地团队部署的最小访问控制，不是生产级多租户托管：能直接读写数据库文件和操作员文件的本机用户仍可绕过 CLI 检查，操作员文件需要用文件系统权限保护；stdio MCP 服务的导入也没有接入操作员认证。

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -99,6 +100,18 @@ def build_parser() -> argparse.ArgumentParser:
     def _db_arg(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("--db", default=None, help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）")
 
+    def _operator_args(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument(
+            "--operator",
+            default=None,
+            help="操作员名称（配置了 JEV_OPERATORS_FILE 时必填；令牌从 JEV_OPERATOR_TOKEN 读取）",
+        )
+        sp.add_argument(
+            "--operators-file",
+            default=None,
+            help="命名操作员配置文件（只保存令牌哈希），或设置 JEV_OPERATORS_FILE",
+        )
+
     p_imp = inq_sub.add_parser("import", help="从 JSON/JSONL/CSV/EML 导入询盘并运行 Jev 分类")
     p_imp.add_argument("--input", "-i", required=True)
     p_imp.add_argument("--demo", action="store_true", help="将导入记录标记为演示数据")
@@ -131,6 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rev.add_argument("--status", choices=["approved", "corrected", "rejected"], required=True)
     p_rev.add_argument("--reviewer", default=None)
     p_rev.add_argument("--note", default=None)
+    _operator_args(p_rev)
     for f in ("inquiry-type", "customer-type", "industry", "product-category", "buying-stage"):
         p_rev.add_argument(f"--{f}")
     p_rev.add_argument("--purchase-intent-score", type=int, choices=[1, 2, 3, 4, 5])
@@ -143,11 +157,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_tax = inq_sub.add_parser("taxonomy", help="加载可配置分类/自定义字段配置，或查看当前配置")
     p_tax.add_argument("--config", help="分类配置 JSON 文件（extra_categories / custom_fields）")
+    _operator_args(p_tax)
     _db_arg(p_tax)
 
     p_settax = inq_sub.add_parser("set-taxonomy", help="人工设置某条询盘的可配置分类或自定义字段值")
     p_settax.add_argument("id", type=int)
     p_settax.add_argument("--set", dest="assignments", action="append", required=True, metavar="FIELD=VALUE")
+    _operator_args(p_settax)
     _db_arg(p_settax)
 
     p_check = inq_sub.add_parser("check", help="检查询盘库完整性（integrity_check、外键、各表记录数）")
@@ -155,6 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_backup = inq_sub.add_parser("backup", help="用 SQLite 在线备份生成一致快照并校验")
     p_backup.add_argument("--output", "-o", required=True)
     p_backup.add_argument("--overwrite", action="store_true")
+    _operator_args(p_backup)
     _db_arg(p_backup)
     p_sched = inq_sub.add_parser(
         "backup-scheduled",
@@ -162,15 +179,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_sched.add_argument("--dir", dest="backup_dir", required=True, help="本地备份目录")
     p_sched.add_argument("--keep", type=int, default=7, help="保留的快照份数，至少 1（默认 7）")
+    _operator_args(p_sched)
     _db_arg(p_sched)
     p_restore = inq_sub.add_parser("restore", help="从备份恢复询盘库；已存在的库需 --force，且会先另存")
     p_restore.add_argument("--input", "-i", required=True)
     p_restore.add_argument("--force", action="store_true")
+    _operator_args(p_restore)
     _db_arg(p_restore)
     p_audit = inq_sub.add_parser("audit", help="导出人工审核历史（审计记录，按时间顺序）")
     p_audit.add_argument("--id", type=int, help="只导出某条询盘")
     p_audit.add_argument("--format", dest="audit_format", choices=["json", "jsonl"], default="json")
     p_audit.add_argument("--output", "-o")
+    _operator_args(p_audit)
     _db_arg(p_audit)
 
     # simulate (reproducible synthetic benchmark for default confidence)
@@ -194,6 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_lab.add_argument("--input", "-i", required=True, help="标注文件 JSON/JSONL/CSV")
     p_lab.add_argument("--backend", choices=["heuristic", "mock_example", "llm"], default="heuristic")
     p_lab.add_argument("--db", help="可选：只读核对询盘库在检查前后未改变")
+    _operator_args(p_lab)
     p_lab.add_argument("--output", "-o", help="可选：将检查结果写入文件")
     p_lab.add_argument(
         "--strict",
@@ -230,12 +251,127 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）",
     )
+    p_serve.add_argument(
+        "--operators-file",
+        default=None,
+        help="Named operators file (token hashes only), or set JEV_OPERATORS_FILE. Replaces the shared token.",
+    )
+
+    # operators (named operator access control for a local team deployment)
+    p_ops = sub.add_parser("operators", help="命名操作员访问控制：生成令牌哈希、列出操作员、查看操作记录")
+    ops_sub = p_ops.add_subparsers(dest="operators_command", required=True)
+    ops_sub.add_parser(
+        "hash-token",
+        help="从标准输入（或终端隐藏输入）读取令牌，输出 pbkdf2 哈希；不输出令牌本身",
+    )
+    p_ops_list = ops_sub.add_parser("list", help="列出操作员名称、角色和是否启用（不显示哈希）")
+    p_ops_list.add_argument("--operators-file", default=None)
+    p_ops_log = ops_sub.add_parser("log", help="查看受控操作的操作员记录（<db>.access-audit.jsonl）")
+    p_ops_log.add_argument("--db", default=None)
 
     return parser
 
 
 def _yn(value: Optional[str]) -> Optional[bool]:
     return None if value is None else value == "yes"
+
+
+class _CliAccess:
+    """Authorize one controlled CLI action when named operators are configured.
+
+    When no operators file is configured, every action is allowed and nothing is logged,
+    so single-user local use is unchanged.
+    """
+
+    def __init__(self, args: argparse.Namespace, db: str, action: str):
+        from .access_control import OPERATOR_TOKEN_ENV, AccessControlError, AccessDenied, authorize, load_registry
+
+        self.db = db
+        self.action = action
+        self.operator = None
+        self.enabled = False
+        self._denial = None
+        registry = load_registry(getattr(args, "operators_file", None))
+        if registry is None:
+            return
+        self.enabled = True
+        name = getattr(args, "operator", None)
+        try:
+            op = registry.authenticate_named(name, os.environ.get(OPERATOR_TOKEN_ENV))
+            authorize(op, action)
+            self.operator = op
+        except AccessDenied as exc:
+            self._denial = exc
+            self._claimed = name
+
+    def allowed(self) -> bool:
+        if self._denial is None:
+            return True
+        from .access_control import Operator, record_action
+
+        claimed = getattr(self, "_claimed", None)
+        record_action(
+            self.db,
+            action=self.action,
+            operator=None,
+            outcome="denied",
+            channel="cli",
+            reason=self._denial.reason,
+            detail={"claimed_operator": claimed} if claimed else None,
+        )
+        print(
+            json.dumps(
+                {"error": "access_denied", "action": self.action, "message": str(self._denial)},
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
+        return False
+
+    def record(self, outcome: str, target: Optional[str] = None) -> None:
+        if not self.enabled or self.operator is None:
+            return
+        from .access_control import record_action
+
+        record_action(
+            self.db, action=self.action, operator=self.operator, outcome=outcome, channel="cli", target=target
+        )
+
+
+def _run_operators_command(args: argparse.Namespace) -> int:
+    import getpass
+
+    from . import inquiry_store as store
+    from .access_control import OperatorRegistry, hash_token, read_action_log, resolve_operators_file
+
+    if args.operators_command == "hash-token":
+        if sys.stdin.isatty():
+            token = getpass.getpass("Operator token (hidden): ")
+        else:
+            token = sys.stdin.readline().rstrip("\r\n")
+        print(hash_token(token))
+        return 0
+    if args.operators_command == "list":
+        path = resolve_operators_file(args.operators_file)
+        if not path:
+            raise ValueError("No operators file configured. Pass --operators-file or set JEV_OPERATORS_FILE.")
+        ops = OperatorRegistry(path).operators()
+        print(
+            json.dumps(
+                {
+                    "operators": [{"name": o.name, "role": o.role, "enabled": o.enabled} for o in ops],
+                    "scope": "local team deployment access control; not production multi-tenant hosting",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+    if args.operators_command == "log":
+        events = read_action_log(args.db or store.DEFAULT_DB_PATH)
+        print(json.dumps({"count": len(events), "events": events}, ensure_ascii=False, indent=2))
+        return 0
+    return 1
 
 
 def _run_inquiries_command(args: argparse.Namespace) -> int:
@@ -250,12 +386,23 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
             result = maint.check_database(db)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0 if result["ok"] else 2
-        if args.inquiries_command == "backup":
-            result = maint.backup_database(db, args.output, overwrite=args.overwrite)
-        elif args.inquiries_command == "backup-scheduled":
-            result = maint.scheduled_backup(db, args.backup_dir, keep=args.keep)
-        else:
-            result = maint.restore_database(args.input, db, force=args.force)
+        action = "restore" if args.inquiries_command == "restore" else "backup"
+        guard = _CliAccess(args, db, action)
+        if not guard.allowed():
+            return 3
+        try:
+            if args.inquiries_command == "backup":
+                result = maint.backup_database(db, args.output, overwrite=args.overwrite)
+            elif args.inquiries_command == "backup-scheduled":
+                result = maint.scheduled_backup(db, args.backup_dir, keep=args.keep)
+            else:
+                result = maint.restore_database(args.input, db, force=args.force)
+        except Exception:
+            guard.record("failed")
+            raise
+        guard.record("ok")
+        if guard.operator is not None:
+            result["operator"] = guard.operator.name
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     conn = store.connect(args.db or store.DEFAULT_DB_PATH)
@@ -315,6 +462,9 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
             print(json.dumps(item, ensure_ascii=False, indent=2))
             return 0
         if args.inquiries_command == "review":
+            guard = _CliAccess(args, args.db or store.DEFAULT_DB_PATH, "review")
+            if not guard.allowed():
+                return 3
             corrections: Dict[str, Any] = {}
             for arg_name, field in (
                 ("inquiry_type", "inquiry_type"),
@@ -336,16 +486,25 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
                     args.id,
                     status=args.status,
                     corrections=corrections,
-                    reviewer=args.reviewer,
+                    reviewer=guard.operator.name if guard.operator is not None else args.reviewer,
                     note=args.note,
                 )
             except KeyError:
+                guard.record("failed", target=f"inquiry:{args.id}")
                 print(json.dumps({"error": "not_found", "id": args.id}), file=sys.stderr)
                 return 2
+            except ValueError:
+                guard.record("failed", target=f"inquiry:{args.id}")
+                raise
+            guard.record("ok", target=f"inquiry:{args.id}")
             print(json.dumps(review, ensure_ascii=False, indent=2))
             return 0
         if args.inquiries_command == "audit":
             from .inquiry_maintenance import export_audit
+
+            guard = _CliAccess(args, args.db or store.DEFAULT_DB_PATH, "audit_export")
+            if not guard.allowed():
+                return 3
 
             events = export_audit(conn, args.id)
             if args.audit_format == "jsonl":
@@ -358,25 +517,40 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
                     raise ValueError("Audit output must not overwrite the database file.")
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 out_path.write_text(rendered, encoding="utf-8")
-                print(json.dumps({"status": "ok", "events": len(events), "output": str(out_path)}, ensure_ascii=False))
+                status = {"status": "ok", "events": len(events), "output": str(out_path)}
+                if guard.operator is not None:
+                    status["operator"] = guard.operator.name
+                print(json.dumps(status, ensure_ascii=False))
             else:
                 sys.stdout.write(rendered)
+            guard.record("ok", target=str(args.output) if args.output else "stdout")
             return 0
         if args.inquiries_command == "summary":
             print(json.dumps(store.summary(conn), ensure_ascii=False, indent=2))
             return 0
         if args.inquiries_command == "taxonomy":
+            guard = None
             if args.config:
+                guard = _CliAccess(args, args.db or store.DEFAULT_DB_PATH, "taxonomy_edit")
+                if not guard.allowed():
+                    return 3
                 from .taxonomy import load_taxonomy_config
 
                 config = load_taxonomy_config(args.config)
                 applied = store.apply_taxonomy(conn, config)
-                print(json.dumps({"status": "loaded", "applied_to_inquiries": applied, "config": config}, ensure_ascii=False, indent=2))
+                guard.record("ok", target="taxonomy_config")
+                out = {"status": "loaded", "applied_to_inquiries": applied, "config": config}
+                if guard.operator is not None:
+                    out["operator"] = guard.operator.name
+                print(json.dumps(out, ensure_ascii=False, indent=2))
             else:
                 config = store.get_taxonomy_config(conn)
                 print(json.dumps({"configured": config is not None, "config": config}, ensure_ascii=False, indent=2))
             return 0
         if args.inquiries_command == "set-taxonomy":
+            guard = _CliAccess(args, args.db or store.DEFAULT_DB_PATH, "taxonomy_values")
+            if not guard.allowed():
+                return 3
             values: Dict[str, Any] = {}
             for item in args.assignments:
                 if "=" not in item:
@@ -388,7 +562,11 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
             except KeyError:
                 print(json.dumps({"error": "not_found", "id": args.id}), file=sys.stderr)
                 return 2
-            print(json.dumps({"id": args.id, "taxonomy": result}, ensure_ascii=False, indent=2))
+            guard.record("ok", target=f"inquiry:{args.id}")
+            out = {"id": args.id, "taxonomy": result}
+            if guard.operator is not None:
+                out["operator"] = guard.operator.name
+            print(json.dumps(out, ensure_ascii=False, indent=2))
             return 0
     finally:
         conn.close()
@@ -455,16 +633,28 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.command == "inquiries":
             return _run_inquiries_command(args)
 
+        if args.command == "operators":
+            return _run_operators_command(args)
+
         if args.command == "labeling-check":
             from .labeling import LabelingInputError, check_labeling_file
 
             for candidate in (args.output,):
                 if candidate and Path(candidate).resolve() == Path(args.input).resolve():
                     raise ValueError("--output must not overwrite the labeling file.")
+            from . import inquiry_store as store
+
+            guard = _CliAccess(args, args.db or store.DEFAULT_DB_PATH, "labeling")
+            if not guard.allowed():
+                return 3
             try:
                 result = check_labeling_file(args.input, backend=args.backend, db_path=args.db)
             except LabelingInputError as exc:
+                guard.record("failed", target=Path(args.input).name)
                 raise ValueError(str(exc)) from exc
+            guard.record("ok", target=Path(args.input).name)
+            if guard.operator is not None:
+                result["checked_by_operator"] = guard.operator.name
             rendered = json.dumps(result, ensure_ascii=False, indent=2)
             if args.output:
                 out_path = Path(args.output)
@@ -528,6 +718,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 fallback_to_heuristic=args.fallback,
                 auth_token=args.auth_token,
                 db_path=args.db,
+                operators_file=args.operators_file,
             )
             bound_host, bound_port = server.server_address[0], server.server_address[1]
             print(
@@ -537,6 +728,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         "url": f"http://{bound_host}:{bound_port}",
                         "backend": args.backend,
                         "auth_required": server.jev_auth_required,
+                        "operators_enabled": server.jev_operators_enabled,
                     },
                     ensure_ascii=False,
                 ),

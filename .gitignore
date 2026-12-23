@@ -23,3 +23,6 @@ logs/
 # 本地备份快照
 backups/
 *.sqlite
+
+# 操作员操作记录
+*.access-audit.jsonl

@@ -64,6 +64,7 @@ def create_server(
     fallback_to_heuristic: bool = False,
     auth_token: Optional[str] = None,
     db_path: Optional[str] = None,
+    operators_file: Optional[str] = None,
 ) -> ThreadingHTTPServer:
     """Create the local HTTP server.
 
@@ -73,12 +74,18 @@ def create_server(
     must send ``Authorization: Bearer <token>``. Local loopback use without a token
     keeps working unchanged.
     """
+    from .access_control import AccessControlError, load_registry
+
     token = resolve_auth_token(auth_token)
-    if not is_loopback_host(host) and token is None:
+    registry = load_registry(operators_file)
+    if not is_loopback_host(host) and token is None and registry is None:
         raise ServerBindError(
             f"Refusing to bind the Jev HTTP API to non-loopback host {host!r} without an auth token. "
-            f"Set {AUTH_TOKEN_ENV} (or pass --auth-token), or bind to 127.0.0.1 for local-only use."
+            f"Set {AUTH_TOKEN_ENV} (or pass --auth-token), configure named operators with "
+            "JEV_OPERATORS_FILE, or bind to 127.0.0.1 for local-only use."
         )
+    if registry is not None and not any(op.enabled for op in registry.operators()):
+        raise AccessControlError("Operators file has no enabled operator; refusing to start.")
     engine = JevEngine(backend=backend, fallback_to_heuristic=fallback_to_heuristic)
     inquiry_db_path = db_path
     expected_auth = f"Bearer {token}".encode("utf-8") if token else None
@@ -92,7 +99,93 @@ def create_server(
             self.end_headers()
             self.wfile.write(raw)
 
+        # Operator authenticated for the current request (None when operators are not configured).
+        _operator = None
+        _denied_action = None
+
+        def _db_for_log(self) -> str:
+            from . import inquiry_store as store
+
+            return inquiry_db_path or store.DEFAULT_DB_PATH
+
+        def _deny(self, exc) -> None:
+            from .access_control import record_action
+
+            try:
+                record_action(
+                    self._db_for_log(),
+                    action=self._denied_action or "authenticate",
+                    operator=None,
+                    outcome="denied",
+                    channel="http",
+                    target=urlsplit(self.path).path,
+                    reason=exc.reason,
+                    detail={"claimed_operator": exc.operator} if exc.operator else None,
+                )
+            except OSError:
+                pass
+            raw = json.dumps(
+                {"error": "unauthorized" if exc.status == 401 else "forbidden", "message": str(exc)}
+            ).encode("utf-8")
+            self.send_response(exc.status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            if exc.status == 401:
+                self.send_header("WWW-Authenticate", 'Basic realm="InquiryOS", Bearer')
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            self.close_connection = True
+
+        def _check_action(self, action: str) -> bool:
+            """Check the current operator's role. Sends 403 and returns False if refused."""
+            if self._operator is None:
+                return True
+            from .access_control import AccessDenied, authorize
+
+            try:
+                authorize(self._operator, action)
+            except AccessDenied as exc:
+                self._denied_action = action
+                self._deny(exc)
+                return False
+            return True
+
+        def _record(self, action: str, target: Optional[str] = None) -> None:
+            if self._operator is None:
+                return
+            from .access_control import record_action
+
+            record_action(
+                self._db_for_log(),
+                action=action,
+                operator=self._operator,
+                outcome="ok",
+                channel="http",
+                target=target,
+            )
+
         def _authorized(self) -> bool:
+            self._operator = None
+            self._denied_action = None
+            if registry is not None:
+                from .access_control import AccessControlError, AccessDenied, parse_authorization_header
+
+                try:
+                    self._operator = registry.authenticate_token(
+                        parse_authorization_header(self.headers.get("Authorization"))
+                    )
+                except AccessDenied as exc:
+                    self._deny(exc)
+                    return False
+                except AccessControlError as exc:
+                    # Operators file became unreadable or invalid: fail closed.
+                    self._send_json(
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "access_control_error", "message": str(exc)},
+                    )
+                    self.close_connection = True
+                    return False
+                return True
             if expected_auth is None:
                 return True
             provided = (self.headers.get("Authorization") or "").strip().encode("utf-8")
@@ -295,6 +388,8 @@ def create_server(
             from . import inquiry_web
 
             if path == "/inquiries/import":
+                if not self._check_action("import"):
+                    return True
                 ok, raw = self._read_raw_body()
                 if not ok:
                     return True
@@ -386,6 +481,8 @@ def create_server(
                     conn.close()
 
             if path == "/inquiries/taxonomy":
+                if not self._check_action("taxonomy_edit"):
+                    return True
                 ok, raw = self._read_raw_body()
                 if not ok:
                     return True
@@ -409,6 +506,7 @@ def create_server(
                             raise ValueError(f"Invalid JSON at line {exc.lineno}: {exc.msg}") from exc
                         config = validate_taxonomy_config(data)
                         store.apply_taxonomy(conn, config)
+                        self._record("taxonomy_edit", target="taxonomy_config")
                         self._send_redirect("/inquiries/taxonomy?saved=1")
                     except (ValueError, TaxonomyConfigError) as exc:
                         self._send_html(
@@ -420,6 +518,8 @@ def create_server(
                     conn.close()
 
             if path.startswith("/inquiries/") and path.endswith("/taxonomy"):
+                if not self._check_action("taxonomy_values"):
+                    return True
                 raw_id = path[len("/inquiries/") : -len("/taxonomy")].strip("/")
                 try:
                     inquiry_id = int(raw_id)
@@ -454,6 +554,7 @@ def create_server(
                                 "No taxonomy config is stored. Load one on the Categories & custom fields page."
                             )
                         store.set_taxonomy_values(conn, inquiry_id, values)
+                        self._record("taxonomy_values", target=f"inquiry:{inquiry_id}")
                         self._send_redirect(f"/inquiries/{inquiry_id}?taxonomy_saved=1")
                     except ValueError as exc:
                         body = inquiry_web.render_detail(conn, inquiry_id, taxonomy_error=str(exc))
@@ -463,6 +564,8 @@ def create_server(
                     conn.close()
 
             if path.startswith("/inquiries/") and path.endswith("/review"):
+                if not self._check_action("review"):
+                    return True
                 raw_id = path[len("/inquiries/") : -len("/review")].strip("/")
                 try:
                     inquiry_id = int(raw_id)
@@ -493,9 +596,12 @@ def create_server(
                             inquiry_id,
                             status=fields.get("status", "approved"),
                             corrections=corrections,
-                            reviewer=fields.get("reviewer"),
+                            reviewer=(
+                                self._operator.name if self._operator is not None else fields.get("reviewer")
+                            ),
                             note=fields.get("note"),
                         )
+                        self._record("review", target=f"inquiry:{inquiry_id}")
                         self._send_redirect(f"/inquiries/{inquiry_id}?saved=1")
                     except ValueError as exc:
                         body = inquiry_web.render_detail(conn, inquiry_id, error_message=str(exc))
@@ -511,6 +617,8 @@ def create_server(
             from . import inquiry_store as store
 
             if path == "/api/inquiries/import":
+                if not self._check_action("import"):
+                    return True
                 if not isinstance(data, dict):
                     self._send_json(
                         HTTPStatus.BAD_REQUEST,
@@ -576,6 +684,8 @@ def create_server(
                     conn.close()
 
             if path.startswith("/api/inquiries/") and path.endswith("/reviews"):
+                if not self._check_action("review"):
+                    return True
                 raw_id = path[len("/api/inquiries/") : -len("/reviews")].strip("/")
                 try:
                     inquiry_id = int(raw_id)
@@ -597,9 +707,12 @@ def create_server(
                             inquiry_id,
                             status=str(data.get("status") or ""),
                             corrections=data.get("corrections"),
-                            reviewer=data.get("reviewer"),
+                            reviewer=(
+                                self._operator.name if self._operator is not None else data.get("reviewer")
+                            ),
                             note=data.get("note"),
                         )
+                        self._record("review", target=f"inquiry:{inquiry_id}")
                         self._send_json(HTTPStatus.CREATED, review)
                     except KeyError:
                         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found", "id": raw_id})
@@ -694,5 +807,6 @@ def create_server(
             return
 
     server = ThreadingHTTPServer((host, port), JevRequestHandler)
-    server.jev_auth_required = expected_auth is not None  # type: ignore[attr-defined]
+    server.jev_auth_required = expected_auth is not None or registry is not None  # type: ignore[attr-defined]
+    server.jev_operators_enabled = registry is not None  # type: ignore[attr-defined]
     return server
