@@ -284,3 +284,8 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - 本地网页 `/inquiries/taxonomy` 可以查看和修改分类配置（JSON）；询盘详情页显示并可修改该询盘的可配置分类和自定义字段；列表页为每个已配置字段增加一列。这些修改只写入单独保存的配置值，不改变原始 Jev 预测和审核历史。
 - `python3 -m jev inquiries backup-scheduled --db data/inquiryos.db --dir backups --keep 7`：每次写入一个已校验的本地快照，并只保留最近 N 份由该命令生成的快照；可由 cron 或 systemd timer 定时调用。备份只保存在本机，不会复制到其他机器。
 - `inquiry_classification` 默认 confidence 仍为 0.84，来自 10,000 次合成模拟，是模拟默认值，不是真实准确率。
+
+### 真实 RFQ 脱敏与人工标注规范（Week 1）
+- 规范见 [`docs/RFQ_LABELING_SPEC.md`](docs/RFQ_LABELING_SPEC.md)：必须删除或替换的信息、8 个标注字段及允许值、标注文件格式。模板见 `examples/labeling/`（空模板，不含询盘）。
+- `python3 -m jev labeling-check --input <标注文件> [--db data/inquiryos.db] [--strict]`：逐行检查标注文件。未标注、合成、演示、示例、来源不明、未确认脱敏、残留明显标识信息、缺少标注人或待裁定的行都不计入真实评测。命令不写入标注文件或数据库，`--db` 只读核对原始预测未改变。
+- 目前没有真实客户 RFQ 和真实标注集，`labeling-check` 的 `evaluation_status` 始终为 `未评测`。默认 confidence 0.84 仍是 10,000 次合成模拟的默认值，不是真实准确率。

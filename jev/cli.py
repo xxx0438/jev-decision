@@ -186,6 +186,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--backend", choices=["heuristic", "mock_example", "llm"], default="heuristic")
     p_eval.add_argument("--output", "-o", help="可选：将评测结果写入文件")
 
+    # labeling-check (desensitized RFQ labeling file check)
+    p_lab = sub.add_parser(
+        "labeling-check",
+        help="检查脱敏 RFQ 标注文件；未标注、合成、演示或未确认脱敏的行不计入真实评测（状态保持 未评测）",
+    )
+    p_lab.add_argument("--input", "-i", required=True, help="标注文件 JSON/JSONL/CSV")
+    p_lab.add_argument("--backend", choices=["heuristic", "mock_example", "llm"], default="heuristic")
+    p_lab.add_argument("--db", help="可选：只读核对询盘库在检查前后未改变")
+    p_lab.add_argument("--output", "-o", help="可选：将检查结果写入文件")
+    p_lab.add_argument(
+        "--strict",
+        action="store_true",
+        help="存在无效行或残留标识信息时退出码为 2",
+    )
+
     # mcp (stdlib stdio MCP server)
     p_mcp = sub.add_parser("mcp", help="启动纯标准库 stdio MCP 服务，供外部 Agent/客户端调用 Jev 与 InquiryOS")
     p_mcp.add_argument("--db", default=None, help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）")
@@ -439,6 +454,29 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "inquiries":
             return _run_inquiries_command(args)
+
+        if args.command == "labeling-check":
+            from .labeling import LabelingInputError, check_labeling_file
+
+            for candidate in (args.output,):
+                if candidate and Path(candidate).resolve() == Path(args.input).resolve():
+                    raise ValueError("--output must not overwrite the labeling file.")
+            try:
+                result = check_labeling_file(args.input, backend=args.backend, db_path=args.db)
+            except LabelingInputError as exc:
+                raise ValueError(str(exc)) from exc
+            rendered = json.dumps(result, ensure_ascii=False, indent=2)
+            if args.output:
+                out_path = Path(args.output)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(rendered + "\n", encoding="utf-8")
+            print(rendered)
+            if args.strict and (
+                result["records_excluded_by_reason"]["invalid_labels_or_input"]
+                or result["records_excluded_by_reason"]["residual_identifiers"]
+            ):
+                return 2
+            return 0
 
         if args.command == "evaluate":
             from . import evaluation

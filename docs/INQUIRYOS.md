@@ -223,3 +223,10 @@ JSON with the snapshot path, SHA-256, row counts, the snapshots kept, and the sn
   contain the inquiry data, so treat the directory as sensitive.
 - These snapshots are on the same machine. They protect against accidental changes or a damaged database file,
   not against losing the machine or disk. Copying them elsewhere is the operator's responsibility.
+
+## Real RFQ desensitization and labeling
+
+See [`RFQ_LABELING_SPEC.md`](RFQ_LABELING_SPEC.md). `python3 -m jev labeling-check --input <file>` checks a labeling
+file and never counts unlabeled, synthetic, demo, example, undeclared-origin, or not-desensitized rows as real
+evaluation. It does not write to the labeling file or the database, and its evaluation status is always `未评测`.
+No real customer RFQs or real labels exist yet.

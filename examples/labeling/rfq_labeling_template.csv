@@ -1,0 +1,1 @@
+record_id,origin,desensitized,labeler,labeled_at,second_labeler,adjudication_status,subject,body,sender,company,label_inquiry_type,label_customer_type,label_industry,label_product_category,label_buying_stage,label_purchase_intent_score,label_urgency_score,label_is_spam
