@@ -16,7 +16,7 @@ InquiryOS uses Jev as the structured decision engine for industrial inquiry clas
   - `reviews`: append-only human review and correction history. Each review records `reviewer`, `status`
     (`approved`, `corrected`, `rejected`), `corrected_fields` (`{field: {from, to}}`), the resulting
     `effective_decision`, `note`, and UTC timestamp, referencing the inquiry and classification row.
-  - Configurable taxonomies, RFQ extraction/engineering review, and CRM sync are not built yet.
+  - Configurable taxonomies are supported through an optional config (see below). RFQ extraction/engineering review and CRM sync are not built yet.
 - **Interfaces**: CLI `python3 -m jev inquiries ...`, `python3 -m jev simulate`, and local stdlib web pages / JSON
   endpoints (`jev/inquiry_web.py`, `jev/server.py`) for browsing, importing (paste, EML, CSV), and human review.
   The FastAPI Stage 0 skeleton in `app/` is unchanged and still only has `/api/v1/health`.
@@ -120,3 +120,49 @@ No LLM key (`JEV_LLM_API_KEY`, `XAI_API_KEY`, `OPENAI_API_KEY`) or `TYPESAFE_API
 development environment, so no real model call has been made for these dimensions. The `llm` backend has not been
 exercised against a live provider in this pass. TypeSafe is not integrated; official TypeSafe documentation must be
 verified before any integration.
+
+## Offline evaluation against human labels
+
+```bash
+# labeled file: JSON array, {"items": [...]}, JSONL, or CSV
+python3 -m jev evaluate --input path/to/labeled_inquiries.jsonl
+
+# use the latest human review of each stored inquiry as the label
+python3 -m jev evaluate --db data/inquiryos.db
+```
+
+- Labels are only read, never inferred. Accepted label formats: `"labels": {"inquiry_type": "rfq", ...}`,
+  `"human_labels": {...}`, or flat `label_<field>` / `human_<field>` columns. An optional `"input"` object holds
+  the inquiry payload. Labelable fields: `inquiry_type`, `customer_type`, `industry`, `product_category`,
+  `buying_stage`, `purchase_intent_score`, `urgency_score`, `is_spam`.
+- If no usable labels exist, the result is `"evaluated": false`, `"evaluation_status": "未评测"`, `"accuracy": null`,
+  and no accuracy numbers.
+- With labels, the result reports per-field accuracy, mean dimension accuracy, exact-match rate, mismatches, and
+  invalid label rows (with their location). Scores measure agreement with the supplied labels only.
+- Store labels: latest review `approved` = the values in effect were confirmed; `corrected` = only the fields the
+  reviewer changed; `rejected` and unreviewed inquiries are not labels.
+- Records marked `example: true` or demo are counted in `demo_records_scored`; demo-only scores are not real-world accuracy.
+- The decision envelope still always says `evaluated: false` / `未评测`.
+
+## Configurable categories and custom fields
+
+```bash
+python3 -m jev inquiries taxonomy --config my_taxonomy.json --db data/inquiryos.db   # load and apply to all inquiries
+python3 -m jev inquiries taxonomy --db data/inquiryos.db                            # show stored config
+python3 -m jev inquiries set-taxonomy 1 --set region=asia --set internal_note=call --db data/inquiryos.db
+python3 -m jev inquiries show 1 --db data/inquiryos.db                              # includes "taxonomy"
+```
+
+The config may add extra values (with keywords) to `inquiry_type`, `customer_type`, `industry`, `product_category`,
+or `buying_stage`, and define custom enum or text fields. Configured values are stored separately from the original
+Jev prediction, whose fixed output schema is unchanged. Without a config, behavior is exactly as before. Human-set
+taxonomy values are kept when the config is re-applied. Invalid configs fail with `TaxonomyConfigError`.
+Configured keyword assignments are not evaluated predictions.
+
+## Import and review input checks
+
+- EML content without any RFC 5322 header line, or binary content, is rejected instead of being imported as a body.
+- Empty pasted inquiries, empty CSV, and CSV/JSON/JSONL files without records fail with a clear error.
+- `inquiries import` exits with code 2 when any row is invalid (the invalid rows are still listed in the output).
+- A review with status `approved` or `rejected` cannot change classification fields; use `corrected`.
+- `reviewer` and `note` must be strings.

@@ -273,3 +273,9 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
   ```
 - `serve --host` 绑定到非本机地址（如 `0.0.0.0`）时，必须设置 `JEV_SERVER_TOKEN` 或 `--auth-token`，否则拒绝启动；设置令牌后每个请求都要带 `Authorization: Bearer <token>`。只在 `127.0.0.1` 本地使用时行为不变。
 - `inquiry_triage` 修正：退信/自动回复（即使主题里带 RFQ）不再进入销售跟进；CRM 阶段为 closed lost / unsubscribed 的记录不再进入销售跟进；“do not need a quote”“不需要报价”不再判为 RFQ；不带数量的 `units` 不再判为 RFQ；售后损坏件只提到 lead time 时保持 support；“supports titanium” 这类动词用法不再当成 support。
+
+### 离线评测、可配置分类与导入/审核校验
+- `python3 -m jev evaluate --input <带人工标注文件>` 或 `python3 -m jev evaluate --db data/inquiryos.db`：只用人工提供的标注评分；没有可用标注时输出 `未评测`，`accuracy` 为 `null`，不推断标注。详见 [`docs/INQUIRYOS.md`](docs/INQUIRYOS.md)。
+- `python3 -m jev inquiries taxonomy --config <配置.json>`：可选地增加分类取值和自定义字段，原 Jev 预测及其固定输出结构不变；示例见 `examples/taxonomy_example.json`。
+- 不像邮件的 EML、空的粘贴/CSV/文件导入会明确报错；导入有无效行时退出码为 2；`approved`/`rejected` 审核不能同时修改分类字段。
+- `inquiry_classification` 默认 confidence 仍为 0.84，来自 10,000 次合成模拟，是模拟默认值，不是真实准确率，也不是模型概率。

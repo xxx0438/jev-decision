@@ -259,10 +259,23 @@ def _strip_html_tags(raw_html: str) -> str:
     return text.strip()
 
 
+_EML_HEADER_RE = _re.compile(
+    r"(?im)^(?:from|to|cc|sender|reply-to|subject|date|mime-version|content-type|"
+    r"return-path|received|message-id|delivered-to):"
+)
+
+
 def parse_eml_bytes(raw: bytes) -> Dict[str, Any]:
     """Parse raw RFC 5322 .eml bytes into an InquiryOS/Jev inquiry payload, preserving headers."""
     if not raw or not raw.strip():
         raise ValueError("EML content is empty.")
+    if b"\x00" in raw:
+        raise ValueError("EML content looks like binary data, not an email message.")
+    if not _EML_HEADER_RE.search(raw.decode("utf-8", errors="replace")):
+        raise ValueError(
+            "EML content does not look like an email: no RFC 5322 header line "
+            "(such as From:, Subject:, Date:, or Content-Type:) was found."
+        )
     msg = _stdlib_email.message_from_bytes(raw, policy=_email_policy.default)
 
     def _hdr(name: str) -> str:

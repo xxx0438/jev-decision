@@ -1,0 +1,32 @@
+{
+  "extra_categories": {
+    "industry": [
+      {
+        "value": "plastics",
+        "keywords": [
+          "injection molding",
+          "注塑"
+        ]
+      }
+    ]
+  },
+  "custom_fields": [
+    {
+      "name": "region",
+      "type": "enum",
+      "values": [
+        "europe",
+        "asia",
+        "unknown"
+      ],
+      "keywords": {
+        "europe": [
+          "germany"
+        ],
+        "asia": [
+          "vietnam"
+        ]
+      }
+    }
+  ]
+}

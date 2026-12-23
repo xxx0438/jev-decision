@@ -141,10 +141,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_sum = inq_sub.add_parser("summary", help="询盘库统计")
     _db_arg(p_sum)
 
+    p_tax = inq_sub.add_parser("taxonomy", help="加载可配置分类/自定义字段配置，或查看当前配置")
+    p_tax.add_argument("--config", help="分类配置 JSON 文件（extra_categories / custom_fields）")
+    _db_arg(p_tax)
+
+    p_settax = inq_sub.add_parser("set-taxonomy", help="人工设置某条询盘的可配置分类或自定义字段值")
+    p_settax.add_argument("id", type=int)
+    p_settax.add_argument("--set", dest="assignments", action="append", required=True, metavar="FIELD=VALUE")
+    _db_arg(p_settax)
+
     # simulate (reproducible synthetic benchmark for default confidence)
     p_sim = sub.add_parser("simulate", help="运行合成询盘分类模拟测试（用于复现默认 confidence 基线，非真实世界评测）")
     p_sim.add_argument("--count", type=int, default=10000)
     p_sim.add_argument("--seed", type=int, default=20261224)
+
+    # evaluate (offline scoring against human labels)
+    p_eval = sub.add_parser("evaluate", help="用人工标注离线评测 inquiry_classification；没有标注时报告 未评测")
+    src = p_eval.add_mutually_exclusive_group(required=True)
+    src.add_argument("--input", "-i", help="带人工标注的 JSON/JSONL/CSV 文件")
+    src.add_argument("--db", help="使用询盘库中每条询盘最新的人工审核作为标注")
+    p_eval.add_argument("--backend", choices=["heuristic", "mock_example", "llm"], default="heuristic")
+    p_eval.add_argument("--output", "-o", help="可选：将评测结果写入文件")
 
     # mcp (stdlib stdio MCP server)
     p_mcp = sub.add_parser("mcp", help="启动纯标准库 stdio MCP 服务，供外部 Agent/客户端调用 Jev 与 InquiryOS")
@@ -192,7 +209,8 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
             result = store.import_file(conn, args.input, is_demo=args.demo)
             result.pop("ids", None)
             print(json.dumps(result, ensure_ascii=False))
-            return 0
+            # Invalid rows are reported above; a non-zero exit makes sure they are not missed.
+            return 2 if result.get("invalid") else 0
         if args.inquiries_command == "load-demo":
             from .demo_data import DEMO_LABEL, demo_inquiries
 
@@ -274,6 +292,31 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
         if args.inquiries_command == "summary":
             print(json.dumps(store.summary(conn), ensure_ascii=False, indent=2))
             return 0
+        if args.inquiries_command == "taxonomy":
+            if args.config:
+                from .taxonomy import load_taxonomy_config
+
+                config = load_taxonomy_config(args.config)
+                applied = store.apply_taxonomy(conn, config)
+                print(json.dumps({"status": "loaded", "applied_to_inquiries": applied, "config": config}, ensure_ascii=False, indent=2))
+            else:
+                config = store.get_taxonomy_config(conn)
+                print(json.dumps({"configured": config is not None, "config": config}, ensure_ascii=False, indent=2))
+            return 0
+        if args.inquiries_command == "set-taxonomy":
+            values: Dict[str, Any] = {}
+            for item in args.assignments:
+                if "=" not in item:
+                    raise ValueError(f"--set expects FIELD=VALUE, got {item!r}")
+                k, v = item.split("=", 1)
+                values[k.strip()] = v
+            try:
+                result = store.set_taxonomy_values(conn, args.id, values)
+            except KeyError:
+                print(json.dumps({"error": "not_found", "id": args.id}), file=sys.stderr)
+                return 2
+            print(json.dumps({"id": args.id, "taxonomy": result}, ensure_ascii=False, indent=2))
+            return 0
     finally:
         conn.close()
     return 1
@@ -338,6 +381,31 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "inquiries":
             return _run_inquiries_command(args)
+
+        if args.command == "evaluate":
+            from . import evaluation
+
+            if args.input:
+                result = evaluation.evaluate_file(args.input, backend=args.backend)
+            else:
+                from . import inquiry_store as store
+
+                db = Path(args.db)
+                if not db.is_file():
+                    raise ValueError(f"Inquiry database not found: {db}")
+                conn = store.connect(db)
+                try:
+                    result = evaluation.evaluate_store(conn)
+                finally:
+                    conn.close()
+                result["source"]["path"] = str(db)
+            rendered = json.dumps(result, ensure_ascii=False, indent=2)
+            if args.output:
+                out_path = Path(args.output)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(rendered + "\n", encoding="utf-8")
+            print(rendered)
+            return 0
 
         if args.command == "simulate":
             from .simulation import run_simulation

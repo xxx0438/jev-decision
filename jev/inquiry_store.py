@@ -97,6 +97,19 @@ CREATE TABLE IF NOT EXISTS reviews (
 );
 CREATE INDEX IF NOT EXISTS idx_reviews_inquiry
     ON reviews (inquiry_id, id DESC);
+CREATE TABLE IF NOT EXISTS taxonomy_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    config_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS taxonomy_assignments (
+    inquiry_id INTEGER NOT NULL REFERENCES inquiries(id) ON DELETE CASCADE,
+    field TEXT NOT NULL,
+    value TEXT,
+    source TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (inquiry_id, field)
+);
 """
 
 FILTER_FIELDS = (
@@ -265,6 +278,9 @@ def import_records(
         ids.append(inquiry_id)
         imported += 1
     conn.commit()
+    config = get_taxonomy_config(conn)
+    if config is not None and ids:
+        apply_taxonomy(conn, config, ids)
     return {
         "imported": imported,
         "duplicates_skipped": duplicates,
@@ -283,6 +299,11 @@ def import_file(
 ) -> Dict[str, Any]:
     path = Path(input_path)
     records = load_batch_records_with_locations(path, scenario="inquiry_classification")
+    if not records:
+        raise ValueError(
+            f"{path}: no inquiry records found. Check that the file is not empty and, for CSV, "
+            "has a header row plus at least one data row."
+        )
     result = import_records(
         conn,
         [(r.payload, r.location) for r in records],
@@ -310,6 +331,8 @@ def import_paste(
     backend: str = "heuristic",
 ) -> Dict[str, Any]:
     """Import a single pasted inquiry."""
+    if not any(v.strip() for v in (subject, body, sender, company)):
+        raise ValueError("Pasted inquiry is empty. Provide at least a subject, body, sender, or company.")
     email_obj: Dict[str, Any] = {}
     if sender.strip():
         email_obj["sender"] = sender.strip()
@@ -373,7 +396,13 @@ def import_csv_text(
     backend: str = "heuristic",
 ) -> Dict[str, Any]:
     """Parse and import CSV inquiry text."""
+    if not text or not text.strip():
+        raise ValueError("CSV content is empty.")
     records = load_csv_text(text, source_name=source_name, scenario="inquiry_classification")
+    if not records:
+        raise ValueError(
+            f"{source_name}: no inquiry records found. A CSV needs a header row plus at least one data row."
+        )
     result = import_records(
         conn,
         [(r.payload, r.location) for r in records],
@@ -439,6 +468,14 @@ def add_review(
     note: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Append a human review or correction record without modifying original Jev predictions."""
+    if not isinstance(status, str):
+        raise ValueError("Review status must be a string.")
+    if isinstance(inquiry_id, bool) or not isinstance(inquiry_id, int):
+        raise ValueError("inquiry id must be an integer.")
+    if reviewer is not None and not isinstance(reviewer, str):
+        raise ValueError("Field 'reviewer' must be a string.")
+    if note is not None and not isinstance(note, str):
+        raise ValueError("Field 'note' must be a string.")
     if status not in REVIEW_STATUSES:
         raise ValueError(f"Invalid review status {status!r}. Allowed: {', '.join(REVIEW_STATUSES)}")
     if not conn.execute("SELECT 1 FROM inquiries WHERE id = ?", (inquiry_id,)).fetchone():
@@ -471,6 +508,11 @@ def add_review(
     clean_note = (note or "").strip() or None
     clean_reviewer = (reviewer or "").strip() or None
 
+    if status in ("approved", "rejected") and changed:
+        raise ValueError(
+            f"Status '{status}' cannot change classification fields ({', '.join(sorted(changed))}). "
+            "Use status 'corrected' to change fields, or resubmit without changing them."
+        )
     if status == "corrected" and not changed and not clean_note:
         raise ValueError("Status 'corrected' requires at least one changed field or a review note.")
 
@@ -657,6 +699,7 @@ def get_inquiry(conn: sqlite3.Connection, inquiry_id: int) -> Optional[Dict[str,
         for rv in rev_rows
     ]
     item["reviews"] = reviews
+    item["taxonomy"] = get_taxonomy_assignments(conn, inquiry_id)
     item["review_status"] = reviews[-1]["status"] if reviews else "unreviewed"
 
     latest_cls = next(
@@ -707,3 +750,134 @@ def summary(conn: sqlite3.Connection) -> Dict[str, Any]:
         "by_inquiry_type": by_type,
         "by_review_status": by_review,
     }
+
+
+# ---------------------------------------------------------------------------
+# Configurable taxonomy (extra category values and custom fields)
+# ---------------------------------------------------------------------------
+
+def get_taxonomy_config(conn: sqlite3.Connection) -> Optional[Dict[str, Any]]:
+    row = conn.execute("SELECT config_json FROM taxonomy_config WHERE id = 1").fetchone()
+    return json.loads(row["config_json"]) if row else None
+
+
+def _latest_classification_decision(conn: sqlite3.Connection, inquiry_id: int) -> Dict[str, Any]:
+    row = conn.execute(
+        "SELECT decision_json FROM classifications "
+        "WHERE inquiry_id = ? AND scenario = 'inquiry_classification' AND is_latest = 1",
+        (inquiry_id,),
+    ).fetchone()
+    return json.loads(row["decision_json"]) if row else {}
+
+
+def apply_taxonomy(
+    conn: sqlite3.Connection, config: Dict[str, Any], inquiry_ids: Optional[List[int]] = None
+) -> int:
+    """Store config and (re)assign configured values. Human-set taxonomy values are kept."""
+    from .taxonomy import assign_taxonomy, validate_taxonomy_config
+
+    config = validate_taxonomy_config(config)
+    conn.execute(
+        "INSERT INTO taxonomy_config (id, config_json, updated_at) VALUES (1, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at",
+        (json.dumps(config, ensure_ascii=False), _now()),
+    )
+    if inquiry_ids is None:
+        rows = conn.execute("SELECT id, payload_json FROM inquiries ORDER BY id").fetchall()
+    else:
+        rows = [
+            conn.execute("SELECT id, payload_json FROM inquiries WHERE id = ?", (i,)).fetchone()
+            for i in inquiry_ids
+        ]
+        rows = [r for r in rows if r is not None]
+    configured_fields = set(config.get("extra_categories", {})) | {
+        f["name"] for f in config.get("custom_fields", [])
+    }
+    count = 0
+    for row in rows:
+        inquiry_id = int(row["id"])
+        assigned = assign_taxonomy(
+            json.loads(row["payload_json"]), config, _latest_classification_decision(conn, inquiry_id)
+        )
+        existing = {
+            r["field"]: r["source"]
+            for r in conn.execute(
+                "SELECT field, source FROM taxonomy_assignments WHERE inquiry_id = ?", (inquiry_id,)
+            )
+        }
+        for field in existing:
+            if field not in configured_fields:
+                conn.execute(
+                    "DELETE FROM taxonomy_assignments WHERE inquiry_id = ? AND field = ?", (inquiry_id, field)
+                )
+        for field, info in assigned.items():
+            if existing.get(field) == "human_review":
+                continue
+            conn.execute(
+                "INSERT INTO taxonomy_assignments (inquiry_id, field, value, source, updated_at) VALUES (?,?,?,?,?) "
+                "ON CONFLICT(inquiry_id, field) DO UPDATE SET value = excluded.value, "
+                "source = excluded.source, updated_at = excluded.updated_at",
+                (inquiry_id, field, info["value"], info["source"], _now()),
+            )
+        count += 1
+    conn.commit()
+    return count
+
+
+def get_taxonomy_assignments(conn: sqlite3.Connection, inquiry_id: int) -> Dict[str, Dict[str, Any]]:
+    return {
+        r["field"]: {"value": r["value"], "source": r["source"], "updated_at": r["updated_at"]}
+        for r in conn.execute(
+            "SELECT field, value, source, updated_at FROM taxonomy_assignments WHERE inquiry_id = ? ORDER BY field",
+            (inquiry_id,),
+        )
+    }
+
+
+def set_taxonomy_values(
+    conn: sqlite3.Connection, inquiry_id: int, values: Dict[str, Any]
+) -> Dict[str, Dict[str, Any]]:
+    """Human sets configured category/custom field values for one inquiry."""
+    from .taxonomy import CATEGORY_DIMENSIONS, allowed_values, custom_field_map
+
+    if not isinstance(values, dict):
+        raise ValueError("Taxonomy values must be an object of field: value.")
+    config = get_taxonomy_config(conn)
+    if config is None:
+        raise ValueError("No taxonomy config is stored. Load one with 'inquiries taxonomy --config <file>'.")
+    if not conn.execute("SELECT 1 FROM inquiries WHERE id = ?", (inquiry_id,)).fetchone():
+        raise KeyError(f"inquiry {inquiry_id} not found")
+    custom = custom_field_map(config)
+    extra_dims = set(config.get("extra_categories", {}))
+    cleaned: Dict[str, Optional[str]] = {}
+    for field, value in values.items():
+        if field in extra_dims:
+            allowed = allowed_values(config, field)
+        elif field in custom:
+            spec = custom[field]
+            allowed = tuple(spec["values"]) if spec["type"] == "enum" else None
+        else:
+            known = sorted(extra_dims | set(custom))
+            raise ValueError(
+                f"Unknown taxonomy field {field!r}. Configured fields: {', '.join(known) or '(none)'}"
+            )
+        if value is None or (isinstance(value, str) and not value.strip()):
+            cleaned[field] = None
+            continue
+        if not isinstance(value, str):
+            raise ValueError(f"Taxonomy field '{field}' must be a string.")
+        value = value.strip()
+        if allowed is not None and value not in allowed:
+            raise ValueError(f"Invalid value {value!r} for taxonomy field '{field}'. Allowed: {', '.join(allowed)}")
+        if allowed is None and len(value) > 2000:
+            raise ValueError(f"Taxonomy field '{field}' text is longer than 2000 characters.")
+        cleaned[field] = value
+    for field, value in cleaned.items():
+        conn.execute(
+            "INSERT INTO taxonomy_assignments (inquiry_id, field, value, source, updated_at) VALUES (?,?,?,?,?) "
+            "ON CONFLICT(inquiry_id, field) DO UPDATE SET value = excluded.value, "
+            "source = excluded.source, updated_at = excluded.updated_at",
+            (inquiry_id, field, value, "human_review", _now()),
+        )
+    conn.commit()
+    return get_taxonomy_assignments(conn, inquiry_id)
