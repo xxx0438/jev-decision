@@ -420,9 +420,15 @@ def _score(
                 "confirmed": bool(source_confirmation and source_confirmation.get("confirmed")),
                 "confirmed_by": (source_confirmation or {}).get("confirmed_by"),
                 "confirmation_ref": (source_confirmation or {}).get("confirmation_ref"),
+                "confirming_operator": (source_confirmation or {}).get("confirming_operator"),
+                "independently_verified": False,
+                "claim_type": "caller_claim",
                 "note": (
-                    "A self-declared origin of real_desensitized is not proof. Real evaluation also requires a named "
-                    "person to confirm the source; Jev records that confirmation but cannot verify it."
+                    "The source confirmation is a claim made by the caller (--confirmed-by / --confirmation-ref). "
+                    "A self-declared origin of real_desensitized is not proof either. Jev records the claim, and the "
+                    "authenticated operator when operators are configured, but cannot verify that the data is real, "
+                    "authorized, or desensitized. A real evaluation status therefore depends on the honesty of that "
+                    "human confirmation."
                 ),
             },
         }

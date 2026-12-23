@@ -43,7 +43,7 @@ Copy `plugin/mcp.json` into your client's MCP configuration (for example `.curso
 | `jev_decide` | Run any Jev structured decision scenario and return the v1 JSON envelope |
 | `jev_classify_inquiry` | Classify an industrial inquiry across all InquiryOS dimensions |
 | `jev_list_inquiries` | Search and filter inquiries in the local InquiryOS SQLite store |
-| `jev_get_inquiry` | Get one inquiry with immutable original predictions and append-only human review history |
+| `jev_get_inquiry` | Get one inquiry with original predictions and human review history stored append-only (trigger-enforced, not cryptographic; can be bypassed by someone who can edit the database file) |
 | `jev_import_inquiry` | Safely import paste / EML / CSV inquiry text into the local SQLite store |
 | `jev_list_schemas` | Inspect Jev envelope and scenario schemas |
 

@@ -330,3 +330,10 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - 已知缺口：stdio MCP 服务的 `jev_import_inquiry` 仍未接入操作员认证；MCP 需要调用方传入操作员身份和令牌，这不是一行复用现有检查就能完成的，因此本次没有修改 MCP 代码。配置了操作员文件的团队部署中，不要把 MCP 服务开放给不应导入数据的调用方。
 - SQLite 触发器阻止直接 `UPDATE`/`DELETE` `reviews`，并阻止直接 `DELETE` `classifications`；`classifications` 只允许在追加新版本时把旧版本的 `is_latest` 从 1 改为 0。旧数据库在下次打开时会自动加上这些触发器。能直接修改数据库文件的人仍可删除触发器或替换文件，所以这不是密码学意义上的不可篡改；备份和文件权限仍需要保护。
 - `inquiry_classification` 默认 confidence 仍为 0.84，来自 10,000 次合成模拟，是模拟默认值，不是真实准确率，也不是模型概率。目前仍没有真实客户 RFQ 和真实标注集，评测状态保持 `未评测`，Jev 尚未达到商用标准。
+
+### REPLACE 绕过修复、触发器检查与来源确认说明
+- 之前 SQLite 默认关闭 recursive_triggers，直接对数据库执行 INSERT OR REPLACE / REPLACE INTO 可以用相同 id 改写已保存的分类或审核记录。现在应用打开的每个连接都设置 recursive_triggers = ON，并新增 BEFORE INSERT 触发器：新行如果与已有主键相同，或与 classifications 的唯一键 (inquiry_id, scenario, version) 相同，就中止写入。即使外部工具以默认设置（recursive_triggers 关闭）打开数据库，这类 REPLACE 也会被拒绝。正常追加、再次审核、追加新版本、备份和恢复不受影响。
+- inquiries check 现在检查 6 个追加式触发器是否存在、是否仍会中止写入；缺少或被换成不中止的触发器时，ok 为 false，退出码为 2，并列出 missing_append_only_triggers / weakened_append_only_triggers。检查不能证明触发器缺失期间记录没有被改过，也不是密码学意义上的防篡改证据。能直接修改数据库文件的人仍可删除触发器后改数据，所以这些保护不是不可绕过的。
+- MCP 工具 jev_get_inquiry 的描述和 plugin/README.md 不再无保留地写 immutable，改为说明追加式保护由触发器实现、不是密码学保护、能修改数据库文件的人可以绕过。MCP 功能没有变化，MCP 导入仍未接入操作员认证。
+- evaluate 的来源确认是调用者自己的声明。输出中的 source_confirmation 现在带 independently_verified: false 和 claim_type: caller_claim；配置了操作员并且带确认参数时，confirming_operator 记录已认证的操作员。Jev 不能证明数据来自真实 RFQ。演示、示例、合成数据仍然不会成为真实评测。
+- Jev 仍未达到商用标准。

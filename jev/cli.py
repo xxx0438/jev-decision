@@ -706,6 +706,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "confirmed": bool(args.confirm_real_source),
                 "confirmed_by": args.confirmed_by,
                 "confirmation_ref": args.confirmation_ref,
+                "confirming_operator": (
+                    guard.operator.name if (args.confirm_real_source and guard.operator is not None) else None
+                ),
             }
             if (args.confirmed_by or args.confirmation_ref) and not args.confirm_real_source:
                 guard.record("failed")

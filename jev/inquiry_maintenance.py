@@ -19,6 +19,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 REQUIRED_TABLES = ("inquiries", "classifications", "reviews")
+REQUIRED_APPEND_ONLY_TRIGGERS = (
+    "classifications_no_delete",
+    "classifications_append_only_update",
+    "classifications_no_replace_insert",
+    "reviews_no_update",
+    "reviews_no_delete",
+    "reviews_no_replace_insert",
+)
 
 
 class InquiryStoreError(ValueError):
@@ -40,6 +48,7 @@ def _open_existing(path: Path) -> sqlite3.Connection:
         raise InquiryStoreError(f"Database path is a directory, not a file: {path}")
     try:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn.execute("PRAGMA recursive_triggers = ON")
         conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
     except sqlite3.DatabaseError as exc:
         raise InquiryStoreError(f"{path} is not a readable SQLite database: {exc}") from exc
@@ -55,6 +64,10 @@ def check_database(db_path: str | Path) -> Dict[str, Any]:
         integrity = [r[0] for r in conn.execute("PRAGMA integrity_check").fetchall()]
         fk_violations = [list(r) for r in conn.execute("PRAGMA foreign_key_check").fetchall()]
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        triggers = {
+            r[0]: (r[1] or "")
+            for r in conn.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'")
+        }
         missing = [t for t in REQUIRED_TABLES if t not in tables]
         counts = {}
         for t in sorted(tables):
@@ -66,13 +79,31 @@ def check_database(db_path: str | Path) -> Dict[str, Any]:
         raise InquiryStoreError(f"{path}: integrity check failed to run: {exc}") from exc
     finally:
         conn.close()
-    ok = integrity == ["ok"] and not fk_violations and not missing
+    missing_triggers = [t for t in REQUIRED_APPEND_ONLY_TRIGGERS if t not in triggers]
+    # A trigger that exists but no longer aborts has been replaced by a no-op.
+    weakened_triggers = [
+        t for t in REQUIRED_APPEND_ONLY_TRIGGERS
+        if t in triggers and "RAISE(ABORT" not in triggers[t].upper().replace(" ", "")
+    ]
+    ok = (
+        integrity == ["ok"]
+        and not fk_violations
+        and not missing
+        and not missing_triggers
+        and not weakened_triggers
+    )
     return {
         "database": str(path),
         "ok": ok,
         "integrity_check": integrity,
         "foreign_key_violations": fk_violations,
         "missing_tables": missing,
+        "missing_append_only_triggers": missing_triggers,
+        "weakened_append_only_triggers": weakened_triggers,
+        "append_only_triggers_note": (
+            "Checks that the append-only triggers exist and still abort. It cannot prove that rows were never "
+            "changed while triggers were absent, and it is not cryptographic tamper evidence."
+        ),
         "journal_mode": journal,
         "counts": counts,
     }
@@ -80,8 +111,10 @@ def check_database(db_path: str | Path) -> Dict[str, Any]:
 
 def _snapshot_to(source: Path, dest: Path) -> None:
     src = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+    src.execute("PRAGMA recursive_triggers = ON")
     try:
         dst = sqlite3.connect(str(dest))
+        dst.execute("PRAGMA recursive_triggers = ON")
         try:
             src.backup(dst)
             dst.execute("PRAGMA journal_mode = DELETE")

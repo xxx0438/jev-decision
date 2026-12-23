@@ -115,8 +115,10 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "jev_get_inquiry",
         "description": (
-            "Fetch a single inquiry by numeric ID from the local SQLite store, including immutable "
-            "original Jev predictions, append-only human review history, and effective classification."
+            "Fetch a single inquiry by numeric ID from the local SQLite store, including original "
+            "Jev predictions and human review history stored append-only, and the effective classification. "
+            "Append-only protection is enforced by database triggers, is not cryptographic, and can be bypassed "
+            "by someone who can edit the database file."
         ),
         "inputSchema": {
             "type": "object",

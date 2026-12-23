@@ -229,6 +229,7 @@ def _db_fingerprint(db_path: Path) -> Optional[str]:
         return None
     h = hashlib.sha256()
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn.execute("PRAGMA recursive_triggers = ON")
     try:
         for table in ("inquiries", "classifications", "reviews"):
             try:

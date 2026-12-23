@@ -160,6 +160,26 @@ BEFORE DELETE ON reviews
 BEGIN
     SELECT RAISE(ABORT, 'reviews are append-only: DELETE is not allowed');
 END;
+
+-- REPLACE bypass: with recursive_triggers off (SQLite default), the implicit DELETE done by
+-- INSERT OR REPLACE / REPLACE INTO does not fire DELETE triggers. These BEFORE INSERT triggers
+-- abort when the new row would collide with an existing primary key, or with the
+-- (inquiry_id, scenario, version) unique key that SQLite would resolve by replacing the old row.
+-- The application connects with PRAGMA recursive_triggers = ON as a second layer.
+CREATE TRIGGER IF NOT EXISTS classifications_no_replace_insert
+BEFORE INSERT ON classifications
+WHEN (NEW.id IS NOT NULL AND EXISTS (SELECT 1 FROM classifications WHERE id = NEW.id))
+  OR EXISTS (SELECT 1 FROM classifications
+             WHERE inquiry_id = NEW.inquiry_id AND scenario = NEW.scenario AND version = NEW.version)
+BEGIN
+    SELECT RAISE(ABORT, 'classifications are append-only: INSERT OR REPLACE would rewrite an existing classification');
+END;
+CREATE TRIGGER IF NOT EXISTS reviews_no_replace_insert
+BEFORE INSERT ON reviews
+WHEN NEW.id IS NOT NULL AND EXISTS (SELECT 1 FROM reviews WHERE id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'reviews are append-only: INSERT OR REPLACE would rewrite an existing review');
+END;
 """
 
 FILTER_FIELDS = (
@@ -203,6 +223,8 @@ def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     try:
         conn = sqlite3.connect(str(path))
         conn.row_factory = sqlite3.Row
+        # Make implicit REPLACE deletes fire DELETE triggers too.
+        conn.execute("PRAGMA recursive_triggers = ON")
         conn.execute("PRAGMA foreign_keys = ON")
         if str(path) != ":memory:":
             conn.execute("PRAGMA journal_mode = WAL")
