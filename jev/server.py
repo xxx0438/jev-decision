@@ -167,6 +167,32 @@ def create_server(
                 )
                 return False, None
 
+        def _open_inquiry_db(self, path: str):
+            """Open the inquiry database, or send a clear 503 and return None."""
+            from . import inquiry_store as store
+            from .inquiry_maintenance import InquiryStoreError
+
+            try:
+                return self._inquiry_db()
+            except (InquiryStoreError, OSError) as exc:
+                message = str(exc)
+                if path.startswith("/api/"):
+                    self._send_json(
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        {"error": "database_unavailable", "message": message},
+                    )
+                else:
+                    import html as _html
+
+                    self._send_html(
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        (
+                            "<!doctype html><meta charset='utf-8'><title>Database unavailable</title>"
+                            "<h1>Inquiry database unavailable</h1><p>" + _html.escape(message) + "</p>"
+                        ).encode("utf-8"),
+                    )
+                return None
+
         def _inquiry_db(self):
             from . import inquiry_store as store
 
@@ -180,7 +206,9 @@ def create_server(
             if path in ("/", "/inquiries", "/api/inquiries") or path.startswith(
                 ("/inquiries/", "/api/inquiries/")
             ):
-                conn = self._inquiry_db()
+                conn = self._open_inquiry_db(path)
+                if conn is None:
+                    return True
                 try:
                     if path in ("/", "/inquiries"):
                         body = inquiry_web.render_list(conn, inquiry_web.parse_query(query))
@@ -260,7 +288,9 @@ def create_server(
                 ok, raw = self._read_raw_body()
                 if not ok:
                     return True
-                conn = self._inquiry_db()
+                conn = self._open_inquiry_db(path)
+                if conn is None:
+                    return True
                 try:
                     try:
                         fields, files = inquiry_web.parse_form_data(
@@ -354,7 +384,9 @@ def create_server(
                 ok, raw = self._read_raw_body()
                 if not ok:
                     return True
-                conn = self._inquiry_db()
+                conn = self._open_inquiry_db(path)
+                if conn is None:
+                    return True
                 try:
                     if inquiry_id <= 0 or store.get_inquiry(conn, inquiry_id) is None:
                         body = inquiry_web._page("Not found", f"<p>Inquiry {_e_html(raw_id)} not found.</p>")
@@ -402,7 +434,9 @@ def create_server(
                 is_demo = bool(data.get("is_demo", False))
                 demo_label = data.get("demo_label")
                 source_name = str(data.get("source_name") or f"api_{mode}")
-                conn = self._inquiry_db()
+                conn = self._open_inquiry_db(path)
+                if conn is None:
+                    return True
                 try:
                     try:
                         if mode == "paste":
@@ -466,7 +500,9 @@ def create_server(
                         {"error": "invalid_request", "message": "Expected JSON object."},
                     )
                     return True
-                conn = self._inquiry_db()
+                conn = self._open_inquiry_db(path)
+                if conn is None:
+                    return True
                 try:
                     try:
                         review = store.add_review(

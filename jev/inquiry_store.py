@@ -145,12 +145,31 @@ def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     path = Path(db_path)
     if str(path) != ":memory:":
         path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    if str(path) != ":memory:":
-        conn.execute("PRAGMA journal_mode = WAL")
-    conn.executescript(SCHEMA)
+    from .inquiry_maintenance import InquiryStoreError
+
+    if str(path) != ":memory:" and path.is_dir():
+        raise InquiryStoreError(f"Database path is a directory, not a file: {path}")
+    conn = None
+    try:
+        conn = sqlite3.connect(str(path))
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        if str(path) != ":memory:":
+            conn.execute("PRAGMA journal_mode = WAL")
+            # FULL sync keeps committed reviews/imports durable across OS crashes.
+            conn.execute("PRAGMA synchronous = FULL")
+        conn.executescript(SCHEMA)
+    except sqlite3.DatabaseError as exc:
+        if conn is not None:
+            conn.close()
+        raise InquiryStoreError(
+            f"Cannot open inquiry database {path}: {exc}. "
+            "Check that the path is a writable SQLite file; restore from a backup if it is damaged."
+        ) from exc
+    except OSError:
+        if conn is not None:
+            conn.close()
+        raise
     return conn
 
 

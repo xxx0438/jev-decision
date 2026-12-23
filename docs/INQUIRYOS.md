@@ -166,3 +166,24 @@ Configured keyword assignments are not evaluated predictions.
 - `inquiries import` exits with code 2 when any row is invalid (the invalid rows are still listed in the output).
 - A review with status `approved` or `rejected` cannot change classification fields; use `corrected`.
 - `reviewer` and `note` must be strings.
+
+## Local storage checks, backups, restore, and audit export
+
+```bash
+python3 -m jev inquiries check   --db data/inquiryos.db                 # integrity_check, foreign keys, table counts
+python3 -m jev inquiries backup  --db data/inquiryos.db -o backups/inquiryos-2026-12-24.sqlite
+python3 -m jev inquiries restore --db data/inquiryos.db -i backups/inquiryos-2026-12-24.sqlite [--force]
+python3 -m jev inquiries audit  --db data/inquiryos.db [--id 1] [--format json|jsonl] [-o audit.jsonl]
+```
+
+- Backups use the SQLite online backup API, so they are consistent snapshots even in WAL mode, and each backup is
+  verified before it is reported. An existing backup file is not replaced unless `--overwrite` is given.
+- Restore refuses an invalid or damaged backup. If the target database exists, `--force` is required, and the current
+  database is first saved as `<db>.pre-restore-<UTC timestamp>`. Stop `serve` before restoring.
+- `check`, `backup`, and `restore` never create the database as a side effect; a missing file is an error.
+- A database file that is not SQLite, or cannot be written, fails with a JSON `InquiryStoreError` and exit code 2
+  on the CLI (no traceback). The local web/API returns HTTP 503 `database_unavailable` instead of dropping the connection.
+- The store opens databases with WAL and `synchronous=FULL`.
+- `audit` exports the append-only review history (reviewer, status, changed fields, note, UTC time, classification
+  version and backend), oldest first.
+- Backups are local files only; scheduling and off-machine copies are the operator's responsibility.

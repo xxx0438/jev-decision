@@ -150,6 +150,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_settax.add_argument("--set", dest="assignments", action="append", required=True, metavar="FIELD=VALUE")
     _db_arg(p_settax)
 
+    p_check = inq_sub.add_parser("check", help="检查询盘库完整性（integrity_check、外键、各表记录数）")
+    _db_arg(p_check)
+    p_backup = inq_sub.add_parser("backup", help="用 SQLite 在线备份生成一致快照并校验")
+    p_backup.add_argument("--output", "-o", required=True)
+    p_backup.add_argument("--overwrite", action="store_true")
+    _db_arg(p_backup)
+    p_restore = inq_sub.add_parser("restore", help="从备份恢复询盘库；已存在的库需 --force，且会先另存")
+    p_restore.add_argument("--input", "-i", required=True)
+    p_restore.add_argument("--force", action="store_true")
+    _db_arg(p_restore)
+    p_audit = inq_sub.add_parser("audit", help="导出人工审核历史（审计记录，按时间顺序）")
+    p_audit.add_argument("--id", type=int, help="只导出某条询盘")
+    p_audit.add_argument("--format", dest="audit_format", choices=["json", "jsonl"], default="json")
+    p_audit.add_argument("--output", "-o")
+    _db_arg(p_audit)
+
     # simulate (reproducible synthetic benchmark for default confidence)
     p_sim = sub.add_parser("simulate", help="运行合成询盘分类模拟测试（用于复现默认 confidence 基线，非真实世界评测）")
     p_sim.add_argument("--count", type=int, default=10000)
@@ -203,6 +219,21 @@ def _yn(value: Optional[str]) -> Optional[bool]:
 def _run_inquiries_command(args: argparse.Namespace) -> int:
     from . import inquiry_store as store
 
+    if args.inquiries_command in ("check", "backup", "restore"):
+        # These read the file directly: never create or migrate the database as a side effect.
+        from . import inquiry_maintenance as maint
+
+        db = args.db or store.DEFAULT_DB_PATH
+        if args.inquiries_command == "check":
+            result = maint.check_database(db)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["ok"] else 2
+        if args.inquiries_command == "backup":
+            result = maint.backup_database(db, args.output, overwrite=args.overwrite)
+        else:
+            result = maint.restore_database(args.input, db, force=args.force)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
     conn = store.connect(args.db or store.DEFAULT_DB_PATH)
     try:
         if args.inquiries_command == "import":
@@ -288,6 +319,24 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
                 print(json.dumps({"error": "not_found", "id": args.id}), file=sys.stderr)
                 return 2
             print(json.dumps(review, ensure_ascii=False, indent=2))
+            return 0
+        if args.inquiries_command == "audit":
+            from .inquiry_maintenance import export_audit
+
+            events = export_audit(conn, args.id)
+            if args.audit_format == "jsonl":
+                rendered = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events)
+            else:
+                rendered = json.dumps({"count": len(events), "events": events}, ensure_ascii=False, indent=2) + "\n"
+            if args.output:
+                out_path = Path(args.output)
+                if out_path.resolve() == Path(args.db or store.DEFAULT_DB_PATH).resolve():
+                    raise ValueError("Audit output must not overwrite the database file.")
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(rendered, encoding="utf-8")
+                print(json.dumps({"status": "ok", "events": len(events), "output": str(out_path)}, ensure_ascii=False))
+            else:
+                sys.stdout.write(rendered)
             return 0
         if args.inquiries_command == "summary":
             print(json.dumps(store.summary(conn), ensure_ascii=False, indent=2))
