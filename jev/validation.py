@@ -39,6 +39,68 @@ def _has_non_empty_content(obj: Any) -> bool:
     return True
 
 
+# inquiry_triage input field types (see docs/SCHEMA.md)
+_INQUIRY_EMAIL_TEXT_FIELDS = ("subject", "body", "sender", "received_at")
+_INQUIRY_CRM_TEXT_FIELDS = (
+    "company",
+    "industry",
+    "country",
+    "stage",
+    "notes",
+    "last_contact",
+    "website",
+    "source",
+    "contact_name",
+    "match_status",
+)
+
+
+def _check_text_field(container: Dict[str, Any], key: str, label: str) -> None:
+    if key in container and container[key] is not None and not isinstance(container[key], str):
+        raise JevValidationError(
+            f"Field '{label}' must be a string, got {type(container[key]).__name__}."
+        )
+
+
+def _validate_inquiry_field_types(payload: Dict[str, Any]) -> None:
+    """Reject inquiry_triage fields whose types would be silently misread by the engine."""
+    email = payload.get("email")
+    if isinstance(email, dict):
+        for key in _INQUIRY_EMAIL_TEXT_FIELDS:
+            _check_text_field(email, key, f"email.{key}")
+        attachments = email.get("attachments")
+        if attachments is not None:
+            if isinstance(attachments, str):
+                pass  # a single filename is accepted
+            elif isinstance(attachments, list):
+                for idx, item in enumerate(attachments):
+                    if not isinstance(item, str):
+                        raise JevValidationError(
+                            f"Field 'email.attachments[{idx}]' must be a string, got {type(item).__name__}."
+                        )
+            else:
+                raise JevValidationError(
+                    "Field 'email.attachments' must be an array of filename strings "
+                    f"(or a single string), got {type(attachments).__name__}."
+                )
+    crm = payload.get("crm")
+    if isinstance(crm, dict):
+        for key in _INQUIRY_CRM_TEXT_FIELDS:
+            _check_text_field(crm, key, f"crm.{key}")
+    for key in _INQUIRY_EMAIL_TEXT_FIELDS:
+        _check_text_field(payload, key, key)
+    for key in _INQUIRY_CRM_TEXT_FIELDS:
+        _check_text_field(payload, key, key)
+    if "attachments" in payload and payload["attachments"] is not None and not isinstance(email, dict):
+        flat_attachments = payload["attachments"]
+        if not isinstance(flat_attachments, (str, list)) or (
+            isinstance(flat_attachments, list) and not all(isinstance(i, str) for i in flat_attachments)
+        ):
+            raise JevValidationError(
+                "Field 'attachments' must be an array of filename strings (or a single string)."
+            )
+
+
 def validate_input(scenario: str, payload: Any) -> Dict[str, Any]:
     """Validate minimal structural requirements for scenario input payloads."""
     validate_scenario(scenario)
@@ -77,6 +139,7 @@ def validate_input(scenario: str, payload: Any) -> Dict[str, Any]:
             raise JevValidationError(
                 "inquiry_triage requires at least one non-empty 'email' object, 'crm' object, or flat inquiry/CRM field."
             )
+        _validate_inquiry_field_types(payload)
 
     elif scenario == "search_rag":
         if not (

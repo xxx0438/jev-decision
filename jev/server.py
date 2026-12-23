@@ -13,6 +13,11 @@ from .models import get_schema_registry
 from .validation import JevValidationError
 
 
+# Maximum accepted JSON request body (10 MiB). Larger bodies are rejected with 413
+# before being read, so one oversized request cannot exhaust server memory.
+MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024
+
+
 def create_server(
     host: str = "127.0.0.1",
     port: int = 8765,
@@ -32,7 +37,34 @@ def create_server(
             self.wfile.write(raw)
 
         def _read_json_body(self) -> Tuple[bool, Any]:
-            length = int(self.headers.get("Content-Length", "0") or "0")
+            raw_length = self.headers.get("Content-Length", "0") or "0"
+            try:
+                length = int(raw_length)
+            except ValueError:
+                length = -1
+            if length < 0:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {
+                        "error": "invalid_content_length",
+                        "message": f"Content-Length must be a non-negative integer, got {raw_length!r}.",
+                    },
+                )
+                self.close_connection = True
+                return False, None
+            if length > MAX_REQUEST_BODY_BYTES:
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {
+                        "error": "request_too_large",
+                        "message": (
+                            f"Request body is {length} bytes; the limit is {MAX_REQUEST_BODY_BYTES} bytes. "
+                            "Split large batches into smaller requests."
+                        ),
+                    },
+                )
+                self.close_connection = True
+                return False, None
             raw = self.rfile.read(length) if length > 0 else b""
             try:
                 return True, json.loads(raw.decode("utf-8"))

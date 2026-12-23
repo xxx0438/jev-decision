@@ -100,6 +100,12 @@ python3 -m jev batch \
 - 被否定的紧急词不再算紧急，例如 `not urgent`、`isn't urgent`、`no strict deadline`、`不紧急`。同一段文字里若另有未被否定的紧急词，仍判为紧急。
 - 仅出现 `unsubscribe` 时不再直接判为垃圾邮件：真实买家邮件的页脚也常带退订链接。只有在邮件里没有任何询价、技术、售后或附件信号时，单独的 `unsubscribe` 才算垃圾信号；`unsubscribe` 与其他垃圾关键词同时出现时仍判为垃圾邮件。
 
+#### 输入类型校验与 HTTP 请求限制（第三次迭代）
+- **`inquiry_triage` 字段类型**：`email.subject`、`email.body`、`email.sender`、`email.received_at` 以及各 CRM 文本字段必须是字符串（或 `null`）；`email.attachments` 必须是文件名字符串数组，也接受单个字符串。类型不对时直接报错并指出字段名（如 `email.body`），不再被静默转成文本参与判断。CLI 返回退出码 2，HTTP 返回 400。
+- **HTTP `Content-Length`**：不是非负整数时返回 JSON 400（`invalid_content_length`），不再在服务端抛出异常、返回空响应。
+- **HTTP 请求体上限**：超过 10 MiB 的请求在读取前直接返回 413（`request_too_large`）。大批量请拆成多次请求，或改用命令行 `batch`。
+- 本地 HTTP 服务没有鉴权，只应监听本机地址（默认 `127.0.0.1`），不要直接暴露到公网。
+
 其他场景（如 `lead_qualification`）的匹配方式未改动。这些是针对已发现误判的规则修正，不代表准确率；评测状态仍为**未评测**。
 
 以上改进只涉及读取、报错与写出方式，不改变有效输入的决策结果；评测状态仍为**未评测**。
