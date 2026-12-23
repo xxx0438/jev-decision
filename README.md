@@ -292,4 +292,4 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 
 ## License
 
-专有软件，保留所有权利。见 [LICENSE](LICENSE)。未经 MachineryAEO 书面许可，不得复制、分发或用于对外商业服务。
+允许个人非商业使用，不允许商用。见 [LICENSE](LICENSE)。商业使用须事先取得 MachineryAEO 书面许可。
