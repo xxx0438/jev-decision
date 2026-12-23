@@ -141,6 +141,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "output": str(args.output),
                 "format": args.output_format,
             }
+            if count == 0:
+                summary["warnings"] = [
+                    "No records were found in the input file; the output file is empty. "
+                    "Check that the file has data rows and a supported format."
+                ]
             print(json.dumps(summary, ensure_ascii=False))
             return 0
 
@@ -182,7 +187,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                 server.shutdown()
             return 0
 
-    except (JevValidationError, LLMConfigurationError, LLMInvocationError, ValueError, json.JSONDecodeError) as exc:
+    except (
+        JevValidationError,
+        LLMConfigurationError,
+        LLMInvocationError,
+        ValueError,
+        json.JSONDecodeError,
+        OSError,
+    ) as exc:
         print(
             json.dumps({"error": type(exc).__name__, "message": str(exc)}, ensure_ascii=False),
             file=sys.stderr,

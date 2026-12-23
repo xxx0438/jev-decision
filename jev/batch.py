@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
+import os
+import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, NamedTuple, Tuple
+
+from .validation import JevValidationError
 
 from .engine import JevEngine
 
@@ -108,44 +113,173 @@ def _csv_row_to_payload(row: Dict[str, str], scenario: str) -> Dict[str, Any]:
     return payload
 
 
+class BatchRecord(NamedTuple):
+    """One loaded record plus a human-readable source location (e.g. 'CSV row 3')."""
+
+    payload: Dict[str, Any]
+    location: str
+
+
+def _read_text(input_path: Path) -> str:
+    """Read a batch file as UTF-8 (BOM tolerated) with clear errors for common problems."""
+    if not input_path.exists():
+        raise ValueError(f"Batch input file not found: {input_path}")
+    if input_path.is_dir():
+        raise ValueError(f"Batch input path is a directory, not a file: {input_path}")
+    try:
+        return input_path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError(
+            f"{input_path} is not valid UTF-8 (byte 0x{exc.object[exc.start]:02x} at position {exc.start}). "
+            "Re-save the export as 'CSV UTF-8' and try again."
+        ) from exc
+
+
+def _detect_csv_delimiter(text: str) -> str:
+    """Pick ',', ';' or tab from the header line (Excel in some locales exports ';')."""
+    header = next((line for line in text.splitlines() if line.strip()), "")
+    counts = {d: 0 for d in (",", ";", "\t")}
+    in_quotes = False
+    for ch in header:
+        if ch == '"':
+            in_quotes = not in_quotes
+        elif not in_quotes and ch in counts:
+            counts[ch] += 1
+    best = max(counts, key=lambda d: counts[d])
+    return best if counts[best] > 0 else ","
+
+
+def _load_json_records(text: str, input_path: Path) -> List[BatchRecord]:
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{input_path}: invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}") from exc
+    if isinstance(data, dict) and "items" in data:
+        if not isinstance(data["items"], list):
+            raise ValueError(f"{input_path}: 'items' must be an array of records.")
+        data = data["items"]
+        prefix = "items["
+    elif isinstance(data, list):
+        prefix = "item "
+    elif isinstance(data, dict):
+        return [BatchRecord(data, "single record")]
+    else:
+        raise ValueError(f"Unsupported JSON root type in {input_path}: expected an object or an array of objects.")
+    records: List[BatchRecord] = []
+    for idx, obj in enumerate(data):
+        loc = f"items[{idx}]" if prefix == "items[" else f"item {idx + 1}"
+        if not isinstance(obj, dict):
+            raise ValueError(f"{input_path}: {loc} is not a JSON object.")
+        records.append(BatchRecord(obj, loc))
+    return records
+
+
+def _load_jsonl_records(text: str, input_path: Path) -> List[BatchRecord]:
+    records: List[BatchRecord] = []
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            obj = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{input_path}: line {line_no}: invalid JSON: {exc.msg}") from exc
+        if not isinstance(obj, dict):
+            raise ValueError(f"{input_path}: line {line_no} is not a JSON object.")
+        records.append(BatchRecord(obj, f"line {line_no}"))
+    return records
+
+
+def _load_csv_records(text: str, input_path: Path, scenario: str) -> List[BatchRecord]:
+    delimiter = _detect_csv_delimiter(text)
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+    try:
+        header = next(reader, None)
+        if header is None:
+            return []
+        names = [h.strip() for h in header]
+        seen: Dict[str, int] = {}
+        duplicates = []
+        for name in names:
+            key = name.lower()
+            if not key:
+                continue
+            if key in seen:
+                duplicates.append(name)
+            seen[key] = seen.get(key, 0) + 1
+        if duplicates:
+            raise ValueError(
+                f"{input_path}: duplicate CSV column name(s): {', '.join(sorted(set(duplicates)))}. "
+                "Rename or remove them so no column is silently dropped."
+            )
+
+        records: List[BatchRecord] = []
+        record_no = 0
+        for values in reader:
+            line_no = reader.line_num
+            if not any(v.strip() for v in values):
+                continue
+            record_no += 1
+            row: Dict[str, str] = {}
+            extras: List[str] = []
+            for idx, val in enumerate(values):
+                if idx < len(names) and names[idx]:
+                    row[names[idx]] = val
+                elif val.strip():
+                    extras.append(val.strip())
+            payload = _csv_row_to_payload(row, scenario)
+            if extras and scenario == "inquiry_triage":
+                # Values beyond the header would otherwise be dropped silently.
+                crm = dict(payload.get("crm") or {})
+                joined = "extra_columns: " + "; ".join(extras)
+                crm["notes"] = f"{crm.get('notes', '')}; {joined}".strip("; ")
+                payload["crm"] = crm
+            loc = f"CSV row {record_no} (line {line_no})"
+            if not payload:
+                # Keep the row so it is reported as invalid instead of vanishing from the output.
+                payload = {}
+            records.append(BatchRecord(payload, loc))
+    except csv.Error as exc:
+        raise ValueError(f"{input_path}: CSV parse error near line {reader.line_num}: {exc}") from exc
+    return records
+
+
+def load_batch_records_with_locations(
+    input_path: Path, scenario: str = "inquiry_triage"
+) -> List[BatchRecord]:
+    """Load records from .json, .jsonl, or .csv, keeping each record's source location."""
+    input_path = Path(input_path)
+    suffix = input_path.suffix.lower()
+    if suffix not in (".json", ".jsonl", ".csv"):
+        if not input_path.exists():
+            raise ValueError(f"Batch input file not found: {input_path}")
+        raise ValueError(f"Unsupported batch file format '{suffix}'. Use .json, .jsonl, or .csv.")
+    text = _read_text(input_path)
+    if suffix == ".jsonl":
+        return _load_jsonl_records(text, input_path)
+    if suffix == ".json":
+        return _load_json_records(text, input_path)
+    return _load_csv_records(text, input_path, scenario)
+
+
 def load_batch_records(input_path: Path, scenario: str = "inquiry_triage") -> List[Dict[str, Any]]:
     """Load records from .json, .jsonl, or .csv."""
-    suffix = input_path.suffix.lower()
-    if suffix == ".jsonl":
-        records: List[Dict[str, Any]] = []
-        with input_path.open("r", encoding="utf-8-sig") as f:
-            for line_no, line in enumerate(f, start=1):
-                stripped = line.strip()
-                if not stripped:
-                    continue
-                obj = json.loads(stripped)
-                if not isinstance(obj, dict):
-                    raise ValueError(f"Line {line_no} in {input_path} is not a JSON object.")
-                records.append(obj)
-        return records
+    return [rec.payload for rec in load_batch_records_with_locations(input_path, scenario=scenario)]
 
-    if suffix == ".json":
-        with input_path.open("r", encoding="utf-8-sig") as f:
-            data = json.load(f)
-        if isinstance(data, list):
-            return data
-        if isinstance(data, dict) and isinstance(data.get("items"), list):
-            return data["items"]
-        if isinstance(data, dict):
-            return [data]
-        raise ValueError(f"Unsupported JSON root type in {input_path}.")
 
-    if suffix == ".csv":
-        records = []
-        with input_path.open("r", encoding="utf-8-sig", newline="") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                payload = _csv_row_to_payload(row, scenario)
-                if payload:
-                    records.append(payload)
-        return records
-
-    raise ValueError(f"Unsupported batch file format '{suffix}'. Use .json, .jsonl, or .csv.")
+def _atomic_write_text(output_path: Path, text: str) -> None:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{output_path.name}.", suffix=".tmp", dir=str(output_path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp_name, output_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def run_batch_file(
@@ -157,21 +291,43 @@ def run_batch_file(
     fallback_to_heuristic: bool = False,
     output_format: str = "jsonl",
 ) -> Tuple[int, List[Dict[str, Any]]]:
-    """Run batch decisions over a file and write one structured decision per row."""
-    records = load_batch_records(input_path, scenario=scenario)
-    engine = JevEngine(backend=backend, fallback_to_heuristic=fallback_to_heuristic)
-    results = engine.decide_batch(scenario, records)
+    """Run batch decisions over a file and write one structured decision per row.
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    if output_format == "jsonl":
-        with output_path.open("w", encoding="utf-8") as f:
-            for item in results:
-                f.write(json.dumps(item, ensure_ascii=False) + "\n")
-    elif output_format == "json":
-        with output_path.open("w", encoding="utf-8") as f:
-            json.dump(results, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-    else:
+    All records are validated and decided before anything is written, so a failure
+    never leaves a partial or stale-looking output file. Each invalid record is
+    reported with its source location.
+    """
+    input_path = Path(input_path)
+    output_path = Path(output_path)
+    if output_format not in ("jsonl", "json"):
         raise ValueError(f"Unsupported output_format '{output_format}'. Use 'jsonl' or 'json'.")
+    if output_path.exists() and output_path.is_dir():
+        raise ValueError(f"Batch output path is a directory, not a file: {output_path}")
+    if input_path.exists() and output_path.exists() and os.path.samefile(input_path, output_path):
+        raise ValueError(f"Output path is the same as the input file ({input_path}); refusing to overwrite the source.")
+    if input_path.resolve() == output_path.resolve():
+        raise ValueError(f"Output path is the same as the input file ({input_path}); refusing to overwrite the source.")
+
+    records = load_batch_records_with_locations(input_path, scenario=scenario)
+    engine = JevEngine(backend=backend, fallback_to_heuristic=fallback_to_heuristic)
+    results: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    for rec in records:
+        try:
+            results.append(engine.decide(scenario, rec.payload))
+        except JevValidationError as exc:
+            errors.append(f"{rec.location}: {exc}")
+    if errors:
+        shown = "; ".join(errors[:10])
+        more = f" (+{len(errors) - 10} more)" if len(errors) > 10 else ""
+        raise JevValidationError(
+            f"{len(errors)} of {len(records)} record(s) in {input_path} are invalid; no output written. {shown}{more}"
+        )
+
+    if output_format == "jsonl":
+        text = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in results)
+    else:
+        text = json.dumps(results, ensure_ascii=False, indent=2) + "\n"
+    _atomic_write_text(output_path, text)
 
     return len(results), results

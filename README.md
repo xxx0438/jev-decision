@@ -83,6 +83,19 @@ python3 -m jev batch \
   --output examples/outputs/hubspot_page1_triage_readonly_demo.jsonl
 ```
 
+#### 批量模式的边界情况与报错（本次迭代新增）
+- **错误会指出具体位置**：某一行 JSON 语法错误、某一条记录不是对象、或某条记录未通过校验时，报错信息会带上源文件位置（如 `line 2`、`item 2`、`items[1]`、`CSV row 2 (line 5)`）。批量中有任何一条记录无效时，会列出全部无效记录（最多 10 条），并且**不写出输出文件**；之前已有的输出文件保持不变。
+- **不会覆盖源文件**：`--output` 与 `--input` 指向同一个文件时直接拒绝执行。
+- **输出先写临时文件再替换**，中途失败不会留下写了一半的输出。
+- **常见文件问题给出清晰 JSON 报错（退出码 2，无 Traceback）**：输入文件不存在、输入或输出路径是目录、文件不是 UTF-8 编码（提示另存为 CSV UTF-8）。
+- **分隔符自动识别**：CSV 表头使用 `;` 或 Tab 分隔时（部分地区 Excel 导出的格式）也能正确读取；带引号的字段内的 `;` 不会被误判。
+- **重复列名会被拒绝**：CSV 表头有重复列名时直接报错，避免某一列被静默丢弃。
+- **多出来的列不会丢失**：CSV 某行的值多于表头列数时，多余的值会以 `extra_columns: ...` 追加到 `crm.notes`。
+- **空批量会提示**：输入文件没有任何记录时仍返回成功，但摘要里会多出 `warnings`，说明输出为空。
+- **HTTP `POST /batch`**：有无效条目时返回 400，并在 `invalid_items` 中列出每个无效条目的 0 起始 `index` 与原因。
+
+以上改进只涉及读取、报错与写出方式，不改变有效输入的决策结果；评测状态仍为**未评测**。
+
 ### 3. 通用场景决策（`decide`）
 ```bash
 python3 -m jev decide lead_qualification --input examples/inputs/lead_qualification_01_icp_high.json

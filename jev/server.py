@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 from .backends.llm import LLMConfigurationError, LLMInvocationError
 from .engine import JevEngine
@@ -90,7 +90,26 @@ def create_server(
                         )
                         return
                     scenario = str(data.get("scenario") or "inquiry_triage")
-                    results = engine.decide_batch(scenario, data["items"])
+                    results: List[Dict[str, Any]] = []
+                    invalid_items: List[Dict[str, Any]] = []
+                    for index, item in enumerate(data["items"]):
+                        try:
+                            results.append(engine.decide(scenario, item))
+                        except JevValidationError as exc:
+                            invalid_items.append({"index": index, "message": str(exc)})
+                    if invalid_items:
+                        self._send_json(
+                            HTTPStatus.BAD_REQUEST,
+                            {
+                                "error": "validation_error",
+                                "message": (
+                                    f"{len(invalid_items)} of {len(data['items'])} item(s) are invalid; "
+                                    "no results returned. 'index' is 0-based."
+                                ),
+                                "invalid_items": invalid_items[:20],
+                            },
+                        )
+                        return
                     self._send_json(
                         HTTPStatus.OK,
                         {"scenario": scenario, "count": len(results), "results": results},
