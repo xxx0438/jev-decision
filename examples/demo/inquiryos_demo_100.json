@@ -1,0 +1,1592 @@
+[
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "RFQ: 200 pcs aluminum housings #001",
+      "body": "Hello, please quote 200 pcs aluminum housings, material 6061, FOB Shanghai. Lead time?",
+      "sender": "buyer001@example.com",
+      "received_at": "2026-12-01T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example CNC Works 001",
+      "industry": "CNC machining",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "询价：数控车床 50 台 #002",
+      "body": "您好，我们是一家贸易公司，需要采购50台数控车床，请报价并告知交期。",
+      "sender": "caigou002@example.com",
+      "received_at": "2026-12-02T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例贸易有限公司 002",
+      "industry": "机械",
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Order status PO-2231 #003",
+      "body": "Hi, could you tell me the status of our order PO-2231? When will it ship?",
+      "sender": "purchasing003@example.com",
+      "received_at": "2026-12-03T09:00:00Z"
+    },
+    "crm": {
+      "company": "Sample Auto Parts GmbH 003",
+      "industry": "automotive",
+      "stage": "customer",
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "订单进度查询 #004",
+      "body": "请问我们的订单现在到哪里了？什么时候发货？",
+      "sender": "order004@example.com",
+      "received_at": "2026-12-04T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例汽配公司 004",
+      "industry": "汽车零部件",
+      "stage": "customer",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Delivery date for spare parts #005",
+      "body": "When will the spare parts be delivered to our warehouse? Please share the tracking number.",
+      "sender": "logistics005@example.com",
+      "received_at": "2026-12-05T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Packaging Ltd 005",
+      "industry": "packaging",
+      "stage": "customer",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Re: Quotation for hydraulic press #006",
+      "body": "Following up on the quotation you sent last week. Any update?",
+      "sender": "info006@example.com",
+      "received_at": "2026-12-06T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Press Co 006",
+      "industry": "industrial machinery",
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "CNC lathe models #007",
+      "body": "Do you sell CNC lathes? What models do you have? Please send your catalog.",
+      "sender": "sales007@example.com",
+      "received_at": "2026-12-07T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example Machine Dealer 007",
+      "industry": "machinery distributor",
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "产品咨询 #008",
+      "body": "您好，想了解一下贵司的加工中心有哪些型号？请发产品目录。",
+      "sender": "jingxiao008@example.com",
+      "received_at": "2026-12-08T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例经销商 008",
+      "industry": "机械",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Machine not working #009",
+      "body": "The CNC machine we bought is not working, error code E12. We need technical support under warranty.",
+      "sender": "maintenance009@example.com",
+      "received_at": "2026-12-09T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Electronics Factory 009",
+      "industry": "electronics",
+      "stage": "customer",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "售后故障 #010",
+      "body": "我们购买的设备出现故障，无法启动，请安排售后维修。",
+      "sender": "shouhou010@example.com",
+      "received_at": "2026-12-10T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例电子厂 010",
+      "industry": "电子",
+      "stage": "customer",
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Distributor partnership #011",
+      "body": "We are a distributor in Poland and would like to become your distributor for CNC machines.",
+      "sender": "partner011@example.com",
+      "received_at": "2026-12-11T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Tools Distribution 011",
+      "industry": "machinery",
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "代理合作 #012",
+      "body": "我们是一家贸易公司，希望成为贵司在东南亚的代理，洽谈代理合作。",
+      "sender": "hezuo012@example.com",
+      "received_at": "2026-12-12T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例东南亚贸易 012",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "SEO services #013",
+      "body": "We are a marketing agency offering SEO services and backlinks. We can boost your website.",
+      "sender": "growth013@example.com",
+      "received_at": "2026-12-13T09:00:00Z"
+    },
+    "crm": {
+      "company": "Sample Marketing Agency 013",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "You won #014",
+      "body": "Congratulations! You won a lottery. Click here to claim free money.",
+      "sender": "promo014@example.com",
+      "received_at": "2026-12-14T09:00:00Z"
+    },
+    "crm": {
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Comparing suppliers for presses #015",
+      "body": "We are comparing suppliers for hydraulic presses. Please send catalog and price.",
+      "sender": "sourcing015@example.com",
+      "received_at": "2026-12-15T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example Construction Supply 015",
+      "industry": "construction",
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Ready to order #016",
+      "body": "We accept your quotation. Please send the proforma invoice, we are ready to place the order.",
+      "sender": "procure016@example.com",
+      "received_at": "2026-12-16T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Energy Systems 016",
+      "industry": "energy",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "价格协商 #017",
+      "body": "报价收到，但价格太高，能否给一些折扣？我们的目标价是每台 8000 美元。",
+      "sender": "buyer017@example.com",
+      "received_at": "2026-12-17T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例机械制造 017",
+      "industry": "机械制造",
+      "stage": "negotiation",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Automatic reply: Out of office #018",
+      "body": "I am out of the office until January 5.",
+      "sender": "person018@example.com",
+      "received_at": "2026-12-18T09:00:00Z"
+    },
+    "crm": {
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Undeliverable: RFQ for CNC parts #019",
+      "body": "Delivery has failed to these recipients.",
+      "sender": "mailer-daemon019@example.com",
+      "received_at": "2026-12-19T09:00:00Z"
+    },
+    "crm": {
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Sheet metal brackets quote #020",
+      "body": "Please quote 500 units of stainless steel sheet metal brackets, with drawings attached.",
+      "sender": "rfq020@example.com",
+      "received_at": "2026-12-20T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Metal Fab 020",
+      "industry": "sheet metal",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "RFQ: 200 pcs aluminum housings #021",
+      "body": "Hello, please quote 200 pcs aluminum housings, material 6061, FOB Shanghai. Lead time?",
+      "sender": "buyer021@example.com",
+      "received_at": "2026-12-21T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example CNC Works 021",
+      "industry": "CNC machining",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "询价：数控车床 50 台 #022",
+      "body": "您好，我们是一家贸易公司，需要采购50台数控车床，请报价并告知交期。",
+      "sender": "caigou022@example.com",
+      "received_at": "2026-12-22T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例贸易有限公司 022",
+      "industry": "机械",
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Order status PO-2231 #023",
+      "body": "Hi, could you tell me the status of our order PO-2231? When will it ship?",
+      "sender": "purchasing023@example.com",
+      "received_at": "2026-12-23T09:00:00Z"
+    },
+    "crm": {
+      "company": "Sample Auto Parts GmbH 023",
+      "industry": "automotive",
+      "stage": "customer",
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "订单进度查询 #024",
+      "body": "请问我们的订单现在到哪里了？什么时候发货？",
+      "sender": "order024@example.com",
+      "received_at": "2026-12-01T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例汽配公司 024",
+      "industry": "汽车零部件",
+      "stage": "customer",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Delivery date for spare parts #025",
+      "body": "When will the spare parts be delivered to our warehouse? Please share the tracking number.",
+      "sender": "logistics025@example.com",
+      "received_at": "2026-12-02T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Packaging Ltd 025",
+      "industry": "packaging",
+      "stage": "customer",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Re: Quotation for hydraulic press #026",
+      "body": "Following up on the quotation you sent last week. Any update?",
+      "sender": "info026@example.com",
+      "received_at": "2026-12-03T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Press Co 026",
+      "industry": "industrial machinery",
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "CNC lathe models #027",
+      "body": "Do you sell CNC lathes? What models do you have? Please send your catalog.",
+      "sender": "sales027@example.com",
+      "received_at": "2026-12-04T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example Machine Dealer 027",
+      "industry": "machinery distributor",
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "产品咨询 #028",
+      "body": "您好，想了解一下贵司的加工中心有哪些型号？请发产品目录。",
+      "sender": "jingxiao028@example.com",
+      "received_at": "2026-12-05T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例经销商 028",
+      "industry": "机械",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Machine not working #029",
+      "body": "The CNC machine we bought is not working, error code E12. We need technical support under warranty.",
+      "sender": "maintenance029@example.com",
+      "received_at": "2026-12-06T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Electronics Factory 029",
+      "industry": "electronics",
+      "stage": "customer",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "售后故障 #030",
+      "body": "我们购买的设备出现故障，无法启动，请安排售后维修。",
+      "sender": "shouhou030@example.com",
+      "received_at": "2026-12-07T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例电子厂 030",
+      "industry": "电子",
+      "stage": "customer",
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Distributor partnership #031",
+      "body": "We are a distributor in Poland and would like to become your distributor for CNC machines.",
+      "sender": "partner031@example.com",
+      "received_at": "2026-12-08T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Tools Distribution 031",
+      "industry": "machinery",
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "代理合作 #032",
+      "body": "我们是一家贸易公司，希望成为贵司在东南亚的代理，洽谈代理合作。",
+      "sender": "hezuo032@example.com",
+      "received_at": "2026-12-09T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例东南亚贸易 032",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "SEO services #033",
+      "body": "We are a marketing agency offering SEO services and backlinks. We can boost your website.",
+      "sender": "growth033@example.com",
+      "received_at": "2026-12-10T09:00:00Z"
+    },
+    "crm": {
+      "company": "Sample Marketing Agency 033",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "You won #034",
+      "body": "Congratulations! You won a lottery. Click here to claim free money.",
+      "sender": "promo034@example.com",
+      "received_at": "2026-12-11T09:00:00Z"
+    },
+    "crm": {
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Comparing suppliers for presses #035",
+      "body": "We are comparing suppliers for hydraulic presses. Please send catalog and price.",
+      "sender": "sourcing035@example.com",
+      "received_at": "2026-12-12T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example Construction Supply 035",
+      "industry": "construction",
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Ready to order #036",
+      "body": "We accept your quotation. Please send the proforma invoice, we are ready to place the order.",
+      "sender": "procure036@example.com",
+      "received_at": "2026-12-13T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Energy Systems 036",
+      "industry": "energy",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "价格协商 #037",
+      "body": "报价收到，但价格太高，能否给一些折扣？我们的目标价是每台 8000 美元。",
+      "sender": "buyer037@example.com",
+      "received_at": "2026-12-14T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例机械制造 037",
+      "industry": "机械制造",
+      "stage": "negotiation",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Automatic reply: Out of office #038",
+      "body": "I am out of the office until January 5.",
+      "sender": "person038@example.com",
+      "received_at": "2026-12-15T09:00:00Z"
+    },
+    "crm": {
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Undeliverable: RFQ for CNC parts #039",
+      "body": "Delivery has failed to these recipients.",
+      "sender": "mailer-daemon039@example.com",
+      "received_at": "2026-12-16T09:00:00Z"
+    },
+    "crm": {
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Sheet metal brackets quote #040",
+      "body": "Please quote 500 units of stainless steel sheet metal brackets, with drawings attached.",
+      "sender": "rfq040@example.com",
+      "received_at": "2026-12-17T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Metal Fab 040",
+      "industry": "sheet metal",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "RFQ: 200 pcs aluminum housings #041",
+      "body": "Hello, please quote 200 pcs aluminum housings, material 6061, FOB Shanghai. Lead time?",
+      "sender": "buyer041@example.com",
+      "received_at": "2026-12-18T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example CNC Works 041",
+      "industry": "CNC machining",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "询价：数控车床 50 台 #042",
+      "body": "您好，我们是一家贸易公司，需要采购50台数控车床，请报价并告知交期。",
+      "sender": "caigou042@example.com",
+      "received_at": "2026-12-19T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例贸易有限公司 042",
+      "industry": "机械",
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Order status PO-2231 #043",
+      "body": "Hi, could you tell me the status of our order PO-2231? When will it ship?",
+      "sender": "purchasing043@example.com",
+      "received_at": "2026-12-20T09:00:00Z"
+    },
+    "crm": {
+      "company": "Sample Auto Parts GmbH 043",
+      "industry": "automotive",
+      "stage": "customer",
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "订单进度查询 #044",
+      "body": "请问我们的订单现在到哪里了？什么时候发货？",
+      "sender": "order044@example.com",
+      "received_at": "2026-12-21T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例汽配公司 044",
+      "industry": "汽车零部件",
+      "stage": "customer",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Delivery date for spare parts #045",
+      "body": "When will the spare parts be delivered to our warehouse? Please share the tracking number.",
+      "sender": "logistics045@example.com",
+      "received_at": "2026-12-22T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Packaging Ltd 045",
+      "industry": "packaging",
+      "stage": "customer",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Re: Quotation for hydraulic press #046",
+      "body": "Following up on the quotation you sent last week. Any update?",
+      "sender": "info046@example.com",
+      "received_at": "2026-12-23T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Press Co 046",
+      "industry": "industrial machinery",
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "CNC lathe models #047",
+      "body": "Do you sell CNC lathes? What models do you have? Please send your catalog.",
+      "sender": "sales047@example.com",
+      "received_at": "2026-12-01T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example Machine Dealer 047",
+      "industry": "machinery distributor",
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "产品咨询 #048",
+      "body": "您好，想了解一下贵司的加工中心有哪些型号？请发产品目录。",
+      "sender": "jingxiao048@example.com",
+      "received_at": "2026-12-02T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例经销商 048",
+      "industry": "机械",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Machine not working #049",
+      "body": "The CNC machine we bought is not working, error code E12. We need technical support under warranty.",
+      "sender": "maintenance049@example.com",
+      "received_at": "2026-12-03T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Electronics Factory 049",
+      "industry": "electronics",
+      "stage": "customer",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "售后故障 #050",
+      "body": "我们购买的设备出现故障，无法启动，请安排售后维修。",
+      "sender": "shouhou050@example.com",
+      "received_at": "2026-12-04T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例电子厂 050",
+      "industry": "电子",
+      "stage": "customer",
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Distributor partnership #051",
+      "body": "We are a distributor in Poland and would like to become your distributor for CNC machines.",
+      "sender": "partner051@example.com",
+      "received_at": "2026-12-05T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Tools Distribution 051",
+      "industry": "machinery",
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "代理合作 #052",
+      "body": "我们是一家贸易公司，希望成为贵司在东南亚的代理，洽谈代理合作。",
+      "sender": "hezuo052@example.com",
+      "received_at": "2026-12-06T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例东南亚贸易 052",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "SEO services #053",
+      "body": "We are a marketing agency offering SEO services and backlinks. We can boost your website.",
+      "sender": "growth053@example.com",
+      "received_at": "2026-12-07T09:00:00Z"
+    },
+    "crm": {
+      "company": "Sample Marketing Agency 053",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "You won #054",
+      "body": "Congratulations! You won a lottery. Click here to claim free money.",
+      "sender": "promo054@example.com",
+      "received_at": "2026-12-08T09:00:00Z"
+    },
+    "crm": {
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Comparing suppliers for presses #055",
+      "body": "We are comparing suppliers for hydraulic presses. Please send catalog and price.",
+      "sender": "sourcing055@example.com",
+      "received_at": "2026-12-09T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example Construction Supply 055",
+      "industry": "construction",
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Ready to order #056",
+      "body": "We accept your quotation. Please send the proforma invoice, we are ready to place the order.",
+      "sender": "procure056@example.com",
+      "received_at": "2026-12-10T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Energy Systems 056",
+      "industry": "energy",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "价格协商 #057",
+      "body": "报价收到，但价格太高，能否给一些折扣？我们的目标价是每台 8000 美元。",
+      "sender": "buyer057@example.com",
+      "received_at": "2026-12-11T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例机械制造 057",
+      "industry": "机械制造",
+      "stage": "negotiation",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Automatic reply: Out of office #058",
+      "body": "I am out of the office until January 5.",
+      "sender": "person058@example.com",
+      "received_at": "2026-12-12T09:00:00Z"
+    },
+    "crm": {
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Undeliverable: RFQ for CNC parts #059",
+      "body": "Delivery has failed to these recipients.",
+      "sender": "mailer-daemon059@example.com",
+      "received_at": "2026-12-13T09:00:00Z"
+    },
+    "crm": {
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Sheet metal brackets quote #060",
+      "body": "Please quote 500 units of stainless steel sheet metal brackets, with drawings attached.",
+      "sender": "rfq060@example.com",
+      "received_at": "2026-12-14T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Metal Fab 060",
+      "industry": "sheet metal",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "RFQ: 200 pcs aluminum housings #061",
+      "body": "Hello, please quote 200 pcs aluminum housings, material 6061, FOB Shanghai. Lead time?",
+      "sender": "buyer061@example.com",
+      "received_at": "2026-12-15T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example CNC Works 061",
+      "industry": "CNC machining",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "询价：数控车床 50 台 #062",
+      "body": "您好，我们是一家贸易公司，需要采购50台数控车床，请报价并告知交期。",
+      "sender": "caigou062@example.com",
+      "received_at": "2026-12-16T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例贸易有限公司 062",
+      "industry": "机械",
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Order status PO-2231 #063",
+      "body": "Hi, could you tell me the status of our order PO-2231? When will it ship?",
+      "sender": "purchasing063@example.com",
+      "received_at": "2026-12-17T09:00:00Z"
+    },
+    "crm": {
+      "company": "Sample Auto Parts GmbH 063",
+      "industry": "automotive",
+      "stage": "customer",
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "订单进度查询 #064",
+      "body": "请问我们的订单现在到哪里了？什么时候发货？",
+      "sender": "order064@example.com",
+      "received_at": "2026-12-18T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例汽配公司 064",
+      "industry": "汽车零部件",
+      "stage": "customer",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Delivery date for spare parts #065",
+      "body": "When will the spare parts be delivered to our warehouse? Please share the tracking number.",
+      "sender": "logistics065@example.com",
+      "received_at": "2026-12-19T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Packaging Ltd 065",
+      "industry": "packaging",
+      "stage": "customer",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Re: Quotation for hydraulic press #066",
+      "body": "Following up on the quotation you sent last week. Any update?",
+      "sender": "info066@example.com",
+      "received_at": "2026-12-20T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Press Co 066",
+      "industry": "industrial machinery",
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "CNC lathe models #067",
+      "body": "Do you sell CNC lathes? What models do you have? Please send your catalog.",
+      "sender": "sales067@example.com",
+      "received_at": "2026-12-21T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example Machine Dealer 067",
+      "industry": "machinery distributor",
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "产品咨询 #068",
+      "body": "您好，想了解一下贵司的加工中心有哪些型号？请发产品目录。",
+      "sender": "jingxiao068@example.com",
+      "received_at": "2026-12-22T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例经销商 068",
+      "industry": "机械",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Machine not working #069",
+      "body": "The CNC machine we bought is not working, error code E12. We need technical support under warranty.",
+      "sender": "maintenance069@example.com",
+      "received_at": "2026-12-23T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Electronics Factory 069",
+      "industry": "electronics",
+      "stage": "customer",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "售后故障 #070",
+      "body": "我们购买的设备出现故障，无法启动，请安排售后维修。",
+      "sender": "shouhou070@example.com",
+      "received_at": "2026-12-01T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例电子厂 070",
+      "industry": "电子",
+      "stage": "customer",
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Distributor partnership #071",
+      "body": "We are a distributor in Poland and would like to become your distributor for CNC machines.",
+      "sender": "partner071@example.com",
+      "received_at": "2026-12-02T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Tools Distribution 071",
+      "industry": "machinery",
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "代理合作 #072",
+      "body": "我们是一家贸易公司，希望成为贵司在东南亚的代理，洽谈代理合作。",
+      "sender": "hezuo072@example.com",
+      "received_at": "2026-12-03T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例东南亚贸易 072",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "SEO services #073",
+      "body": "We are a marketing agency offering SEO services and backlinks. We can boost your website.",
+      "sender": "growth073@example.com",
+      "received_at": "2026-12-04T09:00:00Z"
+    },
+    "crm": {
+      "company": "Sample Marketing Agency 073",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "You won #074",
+      "body": "Congratulations! You won a lottery. Click here to claim free money.",
+      "sender": "promo074@example.com",
+      "received_at": "2026-12-05T09:00:00Z"
+    },
+    "crm": {
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Comparing suppliers for presses #075",
+      "body": "We are comparing suppliers for hydraulic presses. Please send catalog and price.",
+      "sender": "sourcing075@example.com",
+      "received_at": "2026-12-06T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example Construction Supply 075",
+      "industry": "construction",
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Ready to order #076",
+      "body": "We accept your quotation. Please send the proforma invoice, we are ready to place the order.",
+      "sender": "procure076@example.com",
+      "received_at": "2026-12-07T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Energy Systems 076",
+      "industry": "energy",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "价格协商 #077",
+      "body": "报价收到，但价格太高，能否给一些折扣？我们的目标价是每台 8000 美元。",
+      "sender": "buyer077@example.com",
+      "received_at": "2026-12-08T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例机械制造 077",
+      "industry": "机械制造",
+      "stage": "negotiation",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Automatic reply: Out of office #078",
+      "body": "I am out of the office until January 5.",
+      "sender": "person078@example.com",
+      "received_at": "2026-12-09T09:00:00Z"
+    },
+    "crm": {
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Undeliverable: RFQ for CNC parts #079",
+      "body": "Delivery has failed to these recipients.",
+      "sender": "mailer-daemon079@example.com",
+      "received_at": "2026-12-10T09:00:00Z"
+    },
+    "crm": {
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Sheet metal brackets quote #080",
+      "body": "Please quote 500 units of stainless steel sheet metal brackets, with drawings attached.",
+      "sender": "rfq080@example.com",
+      "received_at": "2026-12-11T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Metal Fab 080",
+      "industry": "sheet metal",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "RFQ: 200 pcs aluminum housings #081",
+      "body": "Hello, please quote 200 pcs aluminum housings, material 6061, FOB Shanghai. Lead time?",
+      "sender": "buyer081@example.com",
+      "received_at": "2026-12-12T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example CNC Works 081",
+      "industry": "CNC machining",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "询价：数控车床 50 台 #082",
+      "body": "您好，我们是一家贸易公司，需要采购50台数控车床，请报价并告知交期。",
+      "sender": "caigou082@example.com",
+      "received_at": "2026-12-13T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例贸易有限公司 082",
+      "industry": "机械",
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Order status PO-2231 #083",
+      "body": "Hi, could you tell me the status of our order PO-2231? When will it ship?",
+      "sender": "purchasing083@example.com",
+      "received_at": "2026-12-14T09:00:00Z"
+    },
+    "crm": {
+      "company": "Sample Auto Parts GmbH 083",
+      "industry": "automotive",
+      "stage": "customer",
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "订单进度查询 #084",
+      "body": "请问我们的订单现在到哪里了？什么时候发货？",
+      "sender": "order084@example.com",
+      "received_at": "2026-12-15T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例汽配公司 084",
+      "industry": "汽车零部件",
+      "stage": "customer",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Delivery date for spare parts #085",
+      "body": "When will the spare parts be delivered to our warehouse? Please share the tracking number.",
+      "sender": "logistics085@example.com",
+      "received_at": "2026-12-16T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Packaging Ltd 085",
+      "industry": "packaging",
+      "stage": "customer",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Re: Quotation for hydraulic press #086",
+      "body": "Following up on the quotation you sent last week. Any update?",
+      "sender": "info086@example.com",
+      "received_at": "2026-12-17T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Press Co 086",
+      "industry": "industrial machinery",
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "CNC lathe models #087",
+      "body": "Do you sell CNC lathes? What models do you have? Please send your catalog.",
+      "sender": "sales087@example.com",
+      "received_at": "2026-12-18T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example Machine Dealer 087",
+      "industry": "machinery distributor",
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "产品咨询 #088",
+      "body": "您好，想了解一下贵司的加工中心有哪些型号？请发产品目录。",
+      "sender": "jingxiao088@example.com",
+      "received_at": "2026-12-19T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例经销商 088",
+      "industry": "机械",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Machine not working #089",
+      "body": "The CNC machine we bought is not working, error code E12. We need technical support under warranty.",
+      "sender": "maintenance089@example.com",
+      "received_at": "2026-12-20T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Electronics Factory 089",
+      "industry": "electronics",
+      "stage": "customer",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "售后故障 #090",
+      "body": "我们购买的设备出现故障，无法启动，请安排售后维修。",
+      "sender": "shouhou090@example.com",
+      "received_at": "2026-12-21T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例电子厂 090",
+      "industry": "电子",
+      "stage": "customer",
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Distributor partnership #091",
+      "body": "We are a distributor in Poland and would like to become your distributor for CNC machines.",
+      "sender": "partner091@example.com",
+      "received_at": "2026-12-22T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Tools Distribution 091",
+      "industry": "machinery",
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "代理合作 #092",
+      "body": "我们是一家贸易公司，希望成为贵司在东南亚的代理，洽谈代理合作。",
+      "sender": "hezuo092@example.com",
+      "received_at": "2026-12-23T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例东南亚贸易 092",
+      "country": "China"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "SEO services #093",
+      "body": "We are a marketing agency offering SEO services and backlinks. We can boost your website.",
+      "sender": "growth093@example.com",
+      "received_at": "2026-12-01T09:00:00Z"
+    },
+    "crm": {
+      "company": "Sample Marketing Agency 093",
+      "country": "Brazil"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "You won #094",
+      "body": "Congratulations! You won a lottery. Click here to claim free money.",
+      "sender": "promo094@example.com",
+      "received_at": "2026-12-02T09:00:00Z"
+    },
+    "crm": {
+      "country": "Vietnam"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Comparing suppliers for presses #095",
+      "body": "We are comparing suppliers for hydraulic presses. Please send catalog and price.",
+      "sender": "sourcing095@example.com",
+      "received_at": "2026-12-03T09:00:00Z"
+    },
+    "crm": {
+      "company": "Example Construction Supply 095",
+      "industry": "construction",
+      "country": "Mexico"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Ready to order #096",
+      "body": "We accept your quotation. Please send the proforma invoice, we are ready to place the order.",
+      "sender": "procure096@example.com",
+      "received_at": "2026-12-04T09:00:00Z"
+    },
+    "crm": {
+      "company": "Demo Energy Systems 096",
+      "industry": "energy",
+      "country": "Turkey"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "zh",
+    "email": {
+      "subject": "价格协商 #097",
+      "body": "报价收到，但价格太高，能否给一些折扣？我们的目标价是每台 8000 美元。",
+      "sender": "buyer097@example.com",
+      "received_at": "2026-12-05T09:00:00Z"
+    },
+    "crm": {
+      "company": "示例机械制造 097",
+      "industry": "机械制造",
+      "stage": "negotiation",
+      "country": "Germany"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Automatic reply: Out of office #098",
+      "body": "I am out of the office until January 5.",
+      "sender": "person098@example.com",
+      "received_at": "2026-12-06T09:00:00Z"
+    },
+    "crm": {
+      "country": "Poland"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Undeliverable: RFQ for CNC parts #099",
+      "body": "Delivery has failed to these recipients.",
+      "sender": "mailer-daemon099@example.com",
+      "received_at": "2026-12-07T09:00:00Z"
+    },
+    "crm": {
+      "country": "USA"
+    }
+  },
+  {
+    "example": true,
+    "note": "DEMO / 虚构演示数据：所有公司、联系人和邮箱均为虚构，不对应真实客户。",
+    "language": "en",
+    "email": {
+      "subject": "Sheet metal brackets quote #100",
+      "body": "Please quote 500 units of stainless steel sheet metal brackets, with drawings attached.",
+      "sender": "rfq100@example.com",
+      "received_at": "2026-12-08T09:00:00Z"
+    },
+    "crm": {
+      "company": "Fictional Metal Fab 100",
+      "industry": "sheet metal",
+      "country": "China"
+    }
+  }
+]

@@ -1,0 +1,10 @@
+{
+  "example": true,
+  "note": "Example: fictional order status question",
+  "email": {
+    "subject": "Order status PO-2231",
+    "body": "Hi, could you tell me the status of our order PO-2231? When will it ship?",
+    "sender": "purchasing@example.com"
+  },
+  "crm": {"company": "Sample Auto Parts GmbH", "industry": "automotive", "stage": "customer"}
+}

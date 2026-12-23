@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "inquiry_classification",
+  "decision_id": "jev-b801708c873b",
+  "decision": {
+    "inquiry_type": "order_status",
+    "customer_type": "unknown",
+    "industry": "automotive",
+    "product_category": "unknown",
+    "buying_stage": "existing_order",
+    "purchase_intent_score": 2,
+    "urgency_score": 3,
+    "is_spam": false,
+    "probabilities_available": false,
+    "triage_inquiry_type": "other",
+    "triage_next_branch": "request_more_info",
+    "triage_priority": "low"
+  },
+  "confidence": 0.5,
+  "reason_codes": [
+    "INQUIRYOS_RULE_CLASSIFICATION",
+    "PROBABILITIES_UNAVAILABLE",
+    "INQUIRYOS_DIMENSION_UNKNOWN"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

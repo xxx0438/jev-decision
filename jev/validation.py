@@ -109,7 +109,7 @@ def validate_input(scenario: str, payload: Any) -> Dict[str, Any]:
     if not payload or not _has_non_empty_content(payload):
         raise JevValidationError("Input payload cannot be empty.")
 
-    if scenario == "inquiry_triage":
+    if scenario in ("inquiry_triage", "inquiry_classification"):
         email = payload.get("email")
         crm = payload.get("crm")
         flat_email_keys = {"subject", "body", "sender", "received_at", "attachments"}
@@ -137,7 +137,7 @@ def validate_input(scenario: str, payload: Any) -> Dict[str, Any]:
             raise JevValidationError("Field 'crm' must be an object when provided.")
         if not (has_email or has_crm or has_flat):
             raise JevValidationError(
-                "inquiry_triage requires at least one non-empty 'email' object, 'crm' object, or flat inquiry/CRM field."
+                f"{scenario} requires at least one non-empty 'email' object, 'crm' object, or flat inquiry/CRM field."
             )
         _validate_inquiry_field_types(payload)
 

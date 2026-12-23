@@ -1,0 +1,9 @@
+{
+  "example": true,
+  "note": "示例：虚构中文 RFQ",
+  "email": {
+    "subject": "询价：数控车床",
+    "body": "您好，我们是一家贸易公司，需要采购50台数控车床，请报价并告知交期。",
+    "sender": "buyer@example.com"
+  }
+}

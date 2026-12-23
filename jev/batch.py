@@ -70,7 +70,7 @@ def _csv_row_to_payload(row: Dict[str, str], scenario: str) -> Dict[str, Any]:
         for k, v in row.items()
         if k is not None and (v or "").strip()
     }
-    if scenario != "inquiry_triage":
+    if scenario not in ("inquiry_triage", "inquiry_classification"):
         return cleaned
 
     email: Dict[str, Any] = {}
@@ -228,7 +228,7 @@ def _load_csv_records(text: str, input_path: Path, scenario: str) -> List[BatchR
                 elif val.strip():
                     extras.append(val.strip())
             payload = _csv_row_to_payload(row, scenario)
-            if extras and scenario == "inquiry_triage":
+            if extras and scenario in ("inquiry_triage", "inquiry_classification"):
                 # Values beyond the header would otherwise be dropped silently.
                 crm = dict(payload.get("crm") or {})
                 joined = "extra_columns: " + "; ".join(extras)

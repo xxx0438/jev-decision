@@ -92,6 +92,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_schemas = sub.add_parser("schemas", help="查看信封与各场景的返回字段约定和枚举值")
     p_schemas.add_argument("--scenario", choices=sorted(VALID_SCENARIOS), help="只看指定场景")
 
+    # inquiries (InquiryOS store)
+    p_inq = sub.add_parser("inquiries", help="InquiryOS 询盘库：导入、列表、搜索、筛选、详情（本地 SQLite）")
+    inq_sub = p_inq.add_subparsers(dest="inquiries_command", required=True)
+
+    def _db_arg(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--db", default=None, help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）")
+
+    p_imp = inq_sub.add_parser("import", help="从 JSON/JSONL/CSV 导入询盘并运行 Jev 分类")
+    p_imp.add_argument("--input", "-i", required=True)
+    p_imp.add_argument("--demo", action="store_true", help="将导入记录标记为演示数据")
+    _db_arg(p_imp)
+
+    p_demo = inq_sub.add_parser("load-demo", help="导入内置的 100 条虚构演示询盘（明确标注 DEMO）")
+    p_demo.add_argument("--count", type=int, default=100)
+    _db_arg(p_demo)
+
+    p_list = inq_sub.add_parser("list", help="列出/搜索/筛选询盘")
+    p_list.add_argument("--q", help="搜索主题、正文、公司、发件人或原始记录")
+    for f in ("inquiry-type", "customer-type", "industry", "product-category", "buying-stage"):
+        p_list.add_argument(f"--{f}")
+    p_list.add_argument("--spam", choices=["yes", "no"])
+    p_list.add_argument("--demo", choices=["yes", "no"])
+    p_list.add_argument("--min-intent", type=int, choices=[1, 2, 3, 4, 5])
+    p_list.add_argument("--min-urgency", type=int, choices=[1, 2, 3, 4, 5])
+    p_list.add_argument("--sort", choices=["id", "newest", "intent", "urgency"], default="id")
+    p_list.add_argument("--limit", type=int, default=50)
+    p_list.add_argument("--offset", type=int, default=0)
+    _db_arg(p_list)
+
+    p_show = inq_sub.add_parser("show", help="查看单条询盘及保存的原始 Jev 输出")
+    p_show.add_argument("id", type=int)
+    _db_arg(p_show)
+
+    p_sum = inq_sub.add_parser("summary", help="询盘库统计")
+    _db_arg(p_sum)
+
     # serve
     p_serve = sub.add_parser("serve", help="启动本地 HTTP API 服务（纯标准库）")
     p_serve.add_argument("--host", default="127.0.0.1")
@@ -102,8 +138,85 @@ def build_parser() -> argparse.ArgumentParser:
         default="heuristic",
     )
     p_serve.add_argument("--fallback", action="store_true")
+    p_serve.add_argument(
+        "--auth-token",
+        default=None,
+        help=(
+            "Bearer token required on every request (or set JEV_SERVER_TOKEN). "
+            "Required when --host is not a loopback address such as 127.0.0.1."
+        ),
+    )
 
     return parser
+
+
+def _yn(value: Optional[str]) -> Optional[bool]:
+    return None if value is None else value == "yes"
+
+
+def _run_inquiries_command(args: argparse.Namespace) -> int:
+    from . import inquiry_store as store
+
+    conn = store.connect(args.db or store.DEFAULT_DB_PATH)
+    try:
+        if args.inquiries_command == "import":
+            result = store.import_file(conn, args.input, is_demo=args.demo)
+            result.pop("ids", None)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        if args.inquiries_command == "load-demo":
+            from .demo_data import DEMO_LABEL, demo_inquiries
+
+            if args.count < 1:
+                raise ValueError("--count must be at least 1")
+            items = demo_inquiries(args.count)
+            result = store.import_records(
+                conn,
+                [(item, f"demo {i + 1}") for i, item in enumerate(items)],
+                source_type="demo",
+                source_name="builtin_demo",
+                is_demo=True,
+                demo_label=DEMO_LABEL,
+            )
+            result.pop("ids", None)
+            result["label"] = DEMO_LABEL
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        if args.inquiries_command == "list":
+            filters = {
+                "inquiry_type": args.inquiry_type,
+                "customer_type": args.customer_type,
+                "industry": args.industry,
+                "product_category": args.product_category,
+                "buying_stage": args.buying_stage,
+            }
+            result = store.list_inquiries(
+                conn,
+                q=args.q,
+                filters={k: v for k, v in filters.items() if v},
+                is_spam=_yn(args.spam),
+                is_demo=_yn(args.demo),
+                min_intent=args.min_intent,
+                min_urgency=args.min_urgency,
+                sort=args.sort,
+                limit=args.limit,
+                offset=args.offset,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        if args.inquiries_command == "show":
+            item = store.get_inquiry(conn, args.id)
+            if item is None:
+                print(json.dumps({"error": "not_found", "id": args.id}), file=sys.stderr)
+                return 2
+            print(json.dumps(item, ensure_ascii=False, indent=2))
+            return 0
+        if args.inquiries_command == "summary":
+            print(json.dumps(store.summary(conn), ensure_ascii=False, indent=2))
+            return 0
+    finally:
+        conn.close()
+    return 1
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -163,19 +276,26 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(out, ensure_ascii=False, indent=2))
             return 0
 
+        if args.command == "inquiries":
+            return _run_inquiries_command(args)
+
         if args.command == "serve":
             server = create_server(
                 host=args.host,
                 port=args.port,
                 backend=args.backend,
                 fallback_to_heuristic=args.fallback,
+                auth_token=args.auth_token,
+                db_path=args.db,
             )
+            bound_host, bound_port = server.server_address[0], server.server_address[1]
             print(
                 json.dumps(
                     {
                         "status": "listening",
-                        "url": f"http://{args.host}:{args.port}",
+                        "url": f"http://{bound_host}:{bound_port}",
                         "backend": args.backend,
+                        "auth_required": server.jev_auth_required,
                     },
                     ensure_ascii=False,
                 ),

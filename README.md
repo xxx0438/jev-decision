@@ -238,3 +238,13 @@ cd jev-decision
 .venv/bin/python -m pytest -q                 # 全部 pytest（含原有 Jev 测试 + Stage 0 测试）
 python3 -m unittest discover -s tests -v      # 原有 Jev 测试（系统 Python，无需依赖）
 ```
+
+
+## InquiryOS（Jev 内置）
+
+InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`](docs/INQUIRYOS.md)。
+
+- 新场景 `inquiry_classification`：输出询盘类型、客户类型、行业、产品大类、采购阶段、采购意向分 1–5、紧急度分 1–5、是否垃圾邮件，并保留原 `inquiry_triage` 结论。当前后端不提供概率，`probabilities_available` 固定为 `false`，不会编造置信度。
+- Phase 1 询盘库（SQLite）：`python3 -m jev inquiries load-demo --db data/inquiryos.db` 导入 100 条标注为 DEMO 的虚构询盘；`inquiries list` / `show` 支持搜索、筛选和详情；`python3 -m jev serve --db data/inquiryos.db` 后打开 `http://127.0.0.1:8765/inquiries` 浏览。
+- `serve --host` 绑定到非本机地址（如 `0.0.0.0`）时，必须设置 `JEV_SERVER_TOKEN` 或 `--auth-token`，否则拒绝启动；设置令牌后每个请求都要带 `Authorization: Bearer <token>`。只在 `127.0.0.1` 本地使用时行为不变。
+- `inquiry_triage` 修正：退信/自动回复（即使主题里带 RFQ）不再进入销售跟进；CRM 阶段为 closed lost / unsubscribed 的记录不再进入销售跟进；“do not need a quote”“不需要报价”不再判为 RFQ；不带数量的 `units` 不再判为 RFQ；售后损坏件只提到 lead time 时保持 support；“supports titanium” 这类动词用法不再当成 support。

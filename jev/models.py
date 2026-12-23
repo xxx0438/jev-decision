@@ -11,6 +11,7 @@ EVALUATION_STATUS_DEFAULT = "未评测"
 
 class Scenario(str, Enum):
     INQUIRY_TRIAGE = "inquiry_triage"
+    INQUIRY_CLASSIFICATION = "inquiry_classification"
     LEAD_QUALIFICATION = "lead_qualification"
     ROUTING = "routing"
     AGENT_DECISION = "agent_decision"
@@ -303,6 +304,11 @@ class ReasonCode(str, Enum):
     # Demo / fallback
     DEMO_EXAMPLE_PRESET = "DEMO_EXAMPLE_PRESET"
 
+    # InquiryOS classification
+    INQUIRYOS_RULE_CLASSIFICATION = "INQUIRYOS_RULE_CLASSIFICATION"
+    PROBABILITIES_UNAVAILABLE = "PROBABILITIES_UNAVAILABLE"
+    INQUIRYOS_DIMENSION_UNKNOWN = "INQUIRYOS_DIMENSION_UNKNOWN"
+
 
 def _enum_values(enum_cls: type[Enum]) -> List[str]:
     return [member.value for member in enum_cls]
@@ -391,6 +397,39 @@ SCENARIO_SCHEMAS: Dict[str, Dict[str, Any]] = {
             "blocking_state": {"type": "enum", "enum": _enum_values(BlockingState)},
             "next_sla_hours": {"type": "int", "min": 1, "max": 720},
         },
+    },
+}
+
+
+
+SCENARIO_SCHEMAS["inquiry_classification"] = {
+    "description": (
+        "InquiryOS 工业询盘多维分类：询盘类型、客户类型、行业、产品大类、采购阶段、"
+        "采购意向分 1-5、紧急度分 1-5、是否垃圾邮件；同时保留 inquiry_triage 原始结论"
+    ),
+    "fields": {
+        "inquiry_type": {"type": "enum", "enum": [
+            "rfq", "product_inquiry", "quote_follow_up", "order_status", "delivery_inquiry",
+            "technical_support", "partnership", "marketing", "spam", "other", "unknown"]},
+        "customer_type": {"type": "enum", "enum": [
+            "manufacturer", "distributor", "trading_company", "end_user", "procurement_agent",
+            "service_provider", "other", "unknown"]},
+        "industry": {"type": "enum", "enum": [
+            "machinery", "automotive", "electronics", "metal_fabrication", "construction",
+            "packaging", "energy", "other", "unknown"]},
+        "product_category": {"type": "enum", "enum": [
+            "cnc_machinery", "industrial_machinery", "spare_parts", "tools",
+            "industrial_automation", "electrical_equipment", "other", "unknown"]},
+        "buying_stage": {"type": "enum", "enum": [
+            "early_research", "comparing_suppliers", "requesting_quotation", "negotiation",
+            "ready_to_order", "existing_order", "after_sales", "unknown"]},
+        "purchase_intent_score": {"type": "int", "min": 1, "max": 5},
+        "urgency_score": {"type": "int", "min": 1, "max": 5},
+        "is_spam": {"type": "bool"},
+        "probabilities_available": {"type": "bool"},
+        "triage_inquiry_type": {"type": "enum", "enum": _enum_values(InquiryType)},
+        "triage_next_branch": {"type": "enum", "enum": _enum_values(InquiryNextBranch)},
+        "triage_priority": {"type": "enum", "enum": _enum_values(PriorityLevel)},
     },
 }
 

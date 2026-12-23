@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0.0",
+  "scenario": "inquiry_classification",
+  "decision_id": "jev-c3c22c5a1d17",
+  "decision": {
+    "inquiry_type": "rfq",
+    "customer_type": "trading_company",
+    "industry": "machinery",
+    "product_category": "cnc_machinery",
+    "buying_stage": "requesting_quotation",
+    "purchase_intent_score": 4,
+    "urgency_score": 3,
+    "is_spam": false,
+    "probabilities_available": false,
+    "triage_inquiry_type": "rfq_quote",
+    "triage_next_branch": "sales_follow_up",
+    "triage_priority": "high"
+  },
+  "confidence": 0.5,
+  "reason_codes": [
+    "INQUIRYOS_RULE_CLASSIFICATION",
+    "PROBABILITIES_UNAVAILABLE"
+  ],
+  "engine": {
+    "backend": "heuristic",
+    "mode": "offline_deterministic",
+    "model": null,
+    "fallback_from": null
+  },
+  "evaluated": false,
+  "evaluation_status": "未评测"
+}

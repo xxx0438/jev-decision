@@ -140,6 +140,12 @@ class LLMBackend(DecisionBackend):
         if invalid_reasons:
             raise LLMInvocationError(f"LLM returned unknown reason_codes: {invalid_reasons}")
 
+        if scenario == "inquiry_classification":
+            # This adapter receives no class probabilities from the provider, so never
+            # let a model claim that probabilities are available.
+            decision = dict(decision)
+            decision["probabilities_available"] = False
+
         return BackendResult(
             decision=decision,
             confidence=round(conf_float, 2),

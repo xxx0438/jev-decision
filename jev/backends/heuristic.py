@@ -278,6 +278,109 @@ URGENT_KEYWORDS = (
 DRAWING_EXTENSIONS = (".step", ".stp", ".igs", ".iges", ".dwg", ".dxf", ".pdf", ".xlsx", ".xls")
 
 
+# Quantity-like "units" ("500 units", "20 units") is an RFQ signal; a bare "units"
+# ("our units in Germany", "business units") is not.
+_QUANTITY_BEFORE_UNITS = re.compile(
+    r"(?:\d[\d,.]*|\b(?:one|two|three|four|five|six|ten|twenty|fifty|hundred|thousand|several|multiple|few)\b)"
+    r"\s+(?:[a-z-]+\s+){0,3}$"
+)
+
+# Bounce notices and auto-replies are not inquiries, even when their subject quotes the
+# original email (e.g. "Undeliverable: RFQ for CNC").
+AUTO_REPLY_OR_BOUNCE_SUBJECTS = (
+    "undeliverable",
+    "delivery status notification",
+    "mail delivery failed",
+    "mail delivery failure",
+    "delivery failure",
+    "returned mail",
+    "failure notice",
+    "automatic reply",
+    "auto reply",
+    "auto-reply",
+    "autoreply",
+    "out of office",
+    "out of the office",
+    "退信",
+    "无法投递",
+    "自动回复",
+    "自动答复",
+)
+AUTO_REPLY_OR_BOUNCE_SENDERS = ("mailer-daemon", "postmaster@")
+
+# CRM lifecycle stages where proactive sales follow-up is not appropriate.
+CRM_CLOSED_OR_OPTED_OUT_STAGES = (
+    "closed lost",
+    "closed-lost",
+    "closed_lost",
+    "closedlost",
+    "unsubscribed",
+    "opted out",
+    "opt-out",
+    "opted-out",
+    "do not contact",
+    "已流失",
+    "丢单",
+    "已退订",
+    "取消订阅",
+)
+
+
+def _units_is_quantity(text: str, start: int) -> bool:
+    return bool(_QUANTITY_BEFORE_UNITS.search(text[max(0, start - 40):start]))
+
+
+def _has_rfq_signal(text: str) -> bool:
+    """RFQ keyword match that ignores negated mentions and non-quantity 'units'."""
+    for kw in RFQ_KEYWORDS:
+        for m in _keyword_pattern(kw).finditer(text):
+            start = m.start()
+            if kw == "units" and not _units_is_quantity(text, start):
+                continue
+            prefix = text[max(0, start - 32):start]
+            if _EN_NEGATION_BEFORE.search(prefix):
+                continue
+            stripped = prefix.rstrip()
+            if any(stripped.endswith(neg) for neg in _ZH_NEGATION_BEFORE) or _ZH_NEGATION_NEAR.search(stripped):
+                continue
+            return True
+    return False
+
+
+def _has_strong_rfq_signal(text: str) -> bool:
+    strong = (
+        "rfq", "request for quote", "request for quotation", "quotation", "quote",
+        "pricing", "price list", "purchase order", "报价", "询价", "方案报价",
+    )
+    for kw in strong:
+        for m in _keyword_pattern(kw).finditer(text):
+            prefix = text[max(0, m.start() - 32):m.start()]
+            if _EN_NEGATION_BEFORE.search(prefix):
+                continue
+            stripped = prefix.rstrip()
+            if any(stripped.endswith(neg) for neg in _ZH_NEGATION_BEFORE) or _ZH_NEGATION_NEAR.search(stripped):
+                continue
+            return True
+    return False
+
+
+def _has_support_signal(text: str) -> bool:
+    """Support keyword match. 'support' as a verb ("does it support titanium") is not a support issue."""
+    for kw in SUPPORT_KEYWORDS:
+        for m in _keyword_pattern(kw).finditer(text):
+            if kw == "support":
+                before = text[max(0, m.start() - 24):m.start()]
+                if re.search(
+                    r"\b(?:it|they|this|that|which|machine|machines|does|do|can|will|would|to|also|not)\s+$",
+                    before,
+                ):
+                    continue
+                if m.group(0).lower() in ("supports", "supported", "supporting"):
+                    continue
+            return True
+    return False
+
+
 def _flatten_text(value: Any) -> str:
     if value is None:
         return ""
@@ -364,6 +467,8 @@ _EN_NEGATION_BEFORE = re.compile(
     re.IGNORECASE,
 )
 _ZH_NEGATION_BEFORE = ("不", "无", "没", "非", "勿", "无需", "不用", "不必", "暂不")
+# Chinese negation can be separated from the keyword by a verb, e.g. "不需要报价", "无需提供报价".
+_ZH_NEGATION_NEAR = re.compile(r"(?:不需要|不用|无需|不必|暂不|不想要|不要求)(?:提供|给|要|发|出)?\s*$")
 
 
 # Bare "today" is often just a date reference ("thanks for your reply today",
@@ -401,7 +506,7 @@ def _has_unnegated_urgent_signal(text: str) -> bool:
             if _EN_NEGATION_BEFORE.search(prefix):
                 continue
             stripped = prefix.rstrip()
-            if any(stripped.endswith(neg) for neg in _ZH_NEGATION_BEFORE):
+            if any(stripped.endswith(neg) for neg in _ZH_NEGATION_BEFORE) or _ZH_NEGATION_NEAR.search(stripped):
                 continue
             return True
     return False
@@ -480,6 +585,7 @@ class HeuristicBackend(DecisionBackend):
     def decide(self, scenario: str, payload: Dict[str, Any]) -> BackendResult:
         handlers = {
             "inquiry_triage": self._decide_inquiry_triage,
+            "inquiry_classification": self._decide_inquiry_classification,
             "lead_qualification": self._decide_lead_qualification,
             "routing": self._decide_routing,
             "agent_decision": self._decide_agent_decision,
@@ -530,9 +636,19 @@ class HeuristicBackend(DecisionBackend):
         signal_text = f"{email_text} {notes_text}".strip()
 
         is_vendor_pitch = _contains_any_words(signal_text, VENDOR_PITCH_KEYWORDS)
-        is_rfq = _contains_any_words(signal_text, RFQ_KEYWORDS) or has_attachment
-        is_support = _contains_any_words(signal_text, SUPPORT_KEYWORDS)
+        is_rfq = _has_rfq_signal(signal_text) or has_attachment
+        is_support = _has_support_signal(signal_text)
         is_technical = _contains_any_words(signal_text, TECHNICAL_KEYWORDS)
+
+        subject_lower = _flatten_text(email.get("subject", "")).lower().strip()
+        sender_lower = _flatten_text(email.get("sender", "")).lower()
+        is_auto_or_bounce = any(
+            subject_lower.startswith(k) or f": {k}" in subject_lower or subject_lower.startswith(f"re: {k}")
+            for k in AUTO_REPLY_OR_BOUNCE_SUBJECTS
+        ) or any(k in sender_lower for k in AUTO_REPLY_OR_BOUNCE_SENDERS)
+        # Chinese subjects often have no prefix separator.
+        if not is_auto_or_bounce:
+            is_auto_or_bounce = any(k in subject_lower for k in ("退信", "无法投递", "自动回复", "自动答复"))
         is_urgent = _has_unnegated_urgent_signal(combined_text)
 
         # "unsubscribe" alone is a weak signal: real buyer mail and newsletters carry it in footers.
@@ -548,18 +664,25 @@ class HeuristicBackend(DecisionBackend):
             k in f"{stage_str} {match_status} {crm_text}"
             for k in ("待补充公开邮箱", "待人工核对", "uncertain", "not found", "匹配不确定")
         )
+        crm_closed_or_opted_out = any(k in stage_str for k in CRM_CLOSED_OR_OPTED_OUT_STAGES)
         crm_active = any(
             k in stage_str
             for k in ("qualified", "proposal", "negotiation", "replied", "demo", "待联系", "意向")
         )
 
         # Classify inquiry_type
-        if is_spam:
+        if is_auto_or_bounce:
+            inquiry_type = "other"
+        elif is_spam:
             inquiry_type = "spam"
             reasons.append(ReasonCode.SPAM_SIGNAL_DETECTED.value)
         elif is_vendor_pitch and not is_rfq:
             inquiry_type = "partnership_or_vendor_pitch"
             reasons.append(ReasonCode.VENDOR_PITCH_OR_PARTNERSHIP.value)
+        elif is_support and not _has_strong_rfq_signal(signal_text):
+            # A damaged/warranty message that only mentions "lead time" is support, not an RFQ.
+            inquiry_type = "support"
+            reasons.append(ReasonCode.SUPPORT_ISSUE_DETECTED.value)
         elif is_rfq:
             inquiry_type = "rfq_quote"
             reasons.append(ReasonCode.RFQ_KEYWORDS_PRESENT.value)
@@ -607,7 +730,12 @@ class HeuristicBackend(DecisionBackend):
             urgency = "low"
 
         # Next branch, worth_follow_up, priority
-        if inquiry_type == "spam":
+        if is_auto_or_bounce:
+            worth_follow_up = False
+            next_branch = "human_review"
+            priority = "low"
+            confidence = 0.80
+        elif inquiry_type == "spam":
             worth_follow_up = False
             next_branch = "discard_spam"
             priority = "low"
@@ -658,6 +786,13 @@ class HeuristicBackend(DecisionBackend):
             priority = "low"
             confidence = 0.65
 
+        if crm_closed_or_opted_out and not is_auto_or_bounce and inquiry_type != "spam":
+            # The CRM says this deal is lost or the contact opted out: do not push sales follow-up.
+            worth_follow_up = False
+            if next_branch in ("sales_follow_up", "nurture", "request_more_info"):
+                next_branch = "human_review"
+            priority = "low"
+
         return BackendResult(
             decision={
                 "is_icp": is_icp,
@@ -670,6 +805,18 @@ class HeuristicBackend(DecisionBackend):
             },
             confidence=round(confidence, 2),
             reason_codes=list(dict.fromkeys(reasons)),
+        )
+
+    def _decide_inquiry_classification(self, payload: Dict[str, Any]) -> BackendResult:
+        from ..inquiry_classification import classification_reason_codes, classify_inquiry
+
+        decision = classify_inquiry(payload)
+        # The envelope requires a numeric confidence. Offline rules expose no probability,
+        # so this stays a fixed neutral placeholder and probabilities_available is False.
+        return BackendResult(
+            decision=decision,
+            confidence=0.5,
+            reason_codes=classification_reason_codes(decision),
         )
 
     def _decide_lead_qualification(self, payload: Dict[str, Any]) -> BackendResult:
