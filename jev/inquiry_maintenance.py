@@ -147,6 +147,14 @@ def check_database(db_path: str | Path) -> Dict[str, Any]:
         if t in triggers and "RAISE(ABORT" not in triggers[t].upper().replace(" ", "")
     ]
     chain = _verify_hash_chain(path)
+    # Databases written by older versions (for example daf7dda) can keep chain triggers that call
+    # unhex(), which SQLite before 3.41 does not have. This check is read-only and never rebuilds
+    # them; opening the database for writing with the application does.
+    legacy_unhex = sorted(
+        name for name, sql in triggers.items()
+        if name in ("classifications_chain_after_insert", "reviews_chain_after_insert")
+        and "unhex(" in sql.lower().replace(" ", "")
+    )
     ok = (
         integrity == ["ok"]
         and not fk_violations
@@ -168,6 +176,16 @@ def check_database(db_path: str | Path) -> Dict[str, Any]:
             "changed while triggers were absent, and it is not cryptographic tamper evidence."
         ),
         "hash_chain": chain,
+        "legacy_unhex_chain_triggers": legacy_unhex,
+        "legacy_unhex_chain_triggers_note": (
+            "inquiries check opens the database read-only and does not rebuild triggers. If this list is not "
+            "empty, the database still has chain triggers from an older version that call unhex(); on SQLite "
+            "before 3.41 an external append then fails with 'no such function: unhex'. Open the database once "
+            "for writing with the application (for example inquiry_store.connect, or any CLI write such as a "
+            "review) to rebuild them. The check result ok does not cover this upgrade."
+            if legacy_unhex else
+            "No chain trigger calls unhex(). inquiries check is read-only and does not modify triggers."
+        ),
         "journal_mode": journal,
         "counts": counts,
     }

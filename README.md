@@ -40,7 +40,8 @@ jev-decision/
 │   ├── SCHEMA.md              # 统一信封 + 各场景字段契约与枚举值
 │   ├── INQUIRYOS.md           # 询盘库、审核、评测、备份说明
 │   ├── RFQ_LABELING_SPEC.md   # 真实 RFQ 脱敏与人工标注规范
-│   └── DECISIONS.md           # 已确认的产品决定
+│   ├── DECISIONS.md           # 已确认的产品决定
+│   └── LOCAL_TEAM_DEPLOYMENT.md # 本地团队部署：每客户一个数据库、操作员文件权限、异地备份责任
 ├── jev/
 │   ├── __init__.py, __main__.py   # python3 -m jev 入口
 │   ├── cli.py                 # CLI：triage / batch / decide / schemas / inquiries / evaluate / labeling-check / simulate / operators / mcp / serve
@@ -360,3 +361,14 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - 字段改名：`evaluate` 输出中原来的 `real_world_accuracy` 已改名为 `labeled_accuracy_on_caller_claimed_source`，并同时输出 `labeled_accuracy_on_caller_claimed_source_note` 说明其含义。旧字段名即使在状态文字说明“调用方声明、未经独立核实”的情况下，单独摘出来仍像是实测的真实准确率，所以删除了旧字段名，没有保留兼容字段。该字段的取值规则不变：只有指标被计算时才有数值，否则为 `null`；带 demo/example/synthetic 标记的数据仍为 `未评测`，该字段为 `null`。这个数值是 Jev 预测与所给人工标注的平均维度一致率；来源确认和证据文件仍是调用方声明，Jev 无法独立核实数据是否真实，因此它不是实测的真实世界准确率。`labeling-check` 输出中的同名字段也改为 `labeled_accuracy_on_caller_claimed_source`，始终为 `null`。依赖旧字段名的调用方需要改读新字段名。
 - 旧版 SQLite：哈希链的纯 SQL SHA-256 以前用 `unhex()` 生成长度字节，而 `unhex()` 从 SQLite 3.41 才有，所以在 SQLite 3.40.1 上 `inquiries load-demo` 和应用自身写入、外部连接追加都会因 `no such function: unhex` 失败。现在改为从 256 字节的常量 blob 中按字节值取一个字节，不再调用 `unhex()`，摘要结果与原来完全相同。已在 SQLite 3.40.1、3.41.0 和 3.46.1 上实测：load-demo、应用写入和未注册 `jev_sha256` 的外部连接追加都成功，链摘要与 Python 重算一致，`inquiries check` 为 ok；INSERT OR REPLACE / REPLACE INTO、UPDATE、DELETE 仍被阻止。由旧版本写入的数据库在应用打开时会重建链触发器。链触发器仍使用 JSON 函数（SQLite 3.38 起默认内置），低于 3.40.1 的版本没有测试。
 - Jev 仍未达到商用标准。
+
+### 本地团队部署与多客户隔离的最小做法
+
+- 详见 [`docs/LOCAL_TEAM_DEPLOYMENT.md`](docs/LOCAL_TEAM_DEPLOYMENT.md)：每个客户一个独立数据库文件和操作员文件、操作员文件权限（建议 0600，程序不检查权限）、以及把备份复制到其他机器是部署方的责任。这是最小做法，不是多租户托管。
+- `inquiries check` 以只读方式打开数据库，不会重建触发器。由旧版本（例如 daf7dda）写出的数据库如果仍保留调用 `unhex()` 的哈希链触发器，check 会在 `legacy_unhex_chain_triggers` 中列出它们，但不会修改文件；需要用应用以写入方式打开一次数据库才会重建。check 的 `ok` 不代表旧触发器已经升级。
+
+### LLM 后端的重试与用量记录
+
+- `llm` 后端对超时、连接错误和 HTTP 408/429/500/502/503/504 进行有限重试，默认最多重试 2 次（`JEV_LLM_MAX_RETRIES`，上限 5），退避时间由 `JEV_LLM_RETRY_BACKOFF_SEC` 控制（默认 0.5 秒）。其他 4xx 和不符合 schema 的模型输出不重试。
+- 每次 `decide` 在后端对象的 `call_records` / `last_call_record` 中记录尝试次数、重试次数、每次尝试的状态、结果，以及服务方返回的 token 用量。成本只有在服务方响应里直接给出时才记录，否则为 `null`，不会估算价格。记录只保存在内存中，不写入决策信封，因此信封结构不变。
+- 这些记录只在本地假服务上测试过。`llm` 后端仍未对任何真实模型服务运行过，不能据此认为它已通过真实模型验证。

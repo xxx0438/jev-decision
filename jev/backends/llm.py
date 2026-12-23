@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional
@@ -20,6 +22,57 @@ class LLMConfigurationError(RuntimeError):
 
 class LLMInvocationError(RuntimeError):
     """Raised when an LLM API request fails or returns schema-invalid JSON."""
+
+
+RETRYABLE_HTTP_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+
+
+def _env_number(name: str, default: float, *, integer: bool = False, maximum: Optional[float] = None) -> Any:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw) if integer else float(raw)
+    except ValueError:
+        return default
+    if value < 0:
+        return default
+    if maximum is not None and value > maximum:
+        return maximum
+    return value
+
+
+def _nonneg_int(value: Any) -> Optional[int]:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _extract_usage(resp_data: Any) -> Dict[str, Optional[int]]:
+    """Token counts reported by the provider, or None for each count it did not report."""
+    usage = resp_data.get("usage") if isinstance(resp_data, dict) else None
+    if not isinstance(usage, dict):
+        usage = {}
+    return {
+        "prompt_tokens": _nonneg_int(usage.get("prompt_tokens")),
+        "completion_tokens": _nonneg_int(usage.get("completion_tokens")),
+        "total_tokens": _nonneg_int(usage.get("total_tokens")),
+    }
+
+
+def _extract_cost(resp_data: Any) -> tuple:
+    """Cost only if the provider itself reported one. Jev never estimates a price."""
+    if not isinstance(resp_data, dict):
+        return None, None
+    usage = resp_data.get("usage") if isinstance(resp_data.get("usage"), dict) else {}
+    for container in (usage, resp_data):
+        for key in ("cost", "total_cost"):
+            value = container.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                continue
+            currency = container.get("currency") or resp_data.get("currency")
+            return float(value), (currency if isinstance(currency, str) and currency.strip() else None)
+    return None, None
 
 
 def _resolve_api_key(explicit_key: Optional[str] = None) -> Optional[str]:
@@ -75,6 +128,8 @@ class LLMBackend(DecisionBackend):
         model: Optional[str] = None,
         timeout_sec: float = 20.0,
         fallback_to_heuristic: bool = False,
+        max_retries: Optional[int] = None,
+        retry_backoff_sec: Optional[float] = None,
     ) -> None:
         self.api_key = _resolve_api_key(api_key)
         self.base_url = _resolve_base_url(base_url)
@@ -82,6 +137,18 @@ class LLMBackend(DecisionBackend):
         self.timeout_sec = timeout_sec
         self.fallback_to_heuristic = fallback_to_heuristic
         self._fallback_backend = HeuristicBackend()
+        if max_retries is None:
+            max_retries = _env_number("JEV_LLM_MAX_RETRIES", 2, integer=True, maximum=5)
+        self.max_retries = max(0, min(int(max_retries), 5))
+        if retry_backoff_sec is None:
+            retry_backoff_sec = _env_number("JEV_LLM_RETRY_BACKOFF_SEC", 0.5, maximum=30.0)
+        self.retry_backoff_sec = max(0.0, float(retry_backoff_sec))
+        # One record per decide() call, in memory only. Never contains the API key.
+        self.call_records: List[Dict[str, Any]] = []
+
+    @property
+    def last_call_record(self) -> Optional[Dict[str, Any]]:
+        return self.call_records[-1] if self.call_records else None
 
     def is_configured(self) -> bool:
         return bool(self.api_key)
@@ -164,9 +231,59 @@ class LLMBackend(DecisionBackend):
             fallback_from=BackendName.LLM.value,
         )
 
+    def _new_record(self, scenario: str) -> Dict[str, Any]:
+        return {
+            "scenario": scenario,
+            "model": self.model,
+            "base_url": self.base_url,
+            "attempts": 0,
+            "retry_count": 0,
+            "max_retries": self.max_retries,
+            "attempt_log": [],
+            "outcome": None,
+            "fallback_used": False,
+            "usage": {"prompt_tokens": None, "completion_tokens": None, "total_tokens": None},
+            "usage_reported": False,
+            "cost": None,
+            "cost_currency": None,
+            "cost_note": (
+                "Cost is recorded only when the provider response itself reports one. "
+                "null means unknown; Jev does not estimate prices."
+            ),
+            "real_model_evaluated": False,
+        }
+
+    def _sleep_before_retry(self, retry_index: int) -> None:
+        if self.retry_backoff_sec > 0:
+            time.sleep(min(self.retry_backoff_sec * (2 ** retry_index), 30.0))
+
+    def _fail(
+        self,
+        record: Dict[str, Any],
+        scenario: str,
+        payload: Dict[str, Any],
+        message: str,
+        cause: Optional[BaseException] = None,
+    ) -> BackendResult:
+        record["outcome"] = "error"
+        if self.fallback_to_heuristic:
+            record["outcome"] = "fallback_heuristic"
+            record["fallback_used"] = True
+            return self._fallback_result(scenario, payload)
+        err = LLMInvocationError(message)
+        err.call_record = record  # type: ignore[attr-defined]
+        if cause is not None:
+            raise err from cause
+        raise err
+
     def decide(self, scenario: str, payload: Dict[str, Any]) -> BackendResult:
+        record = self._new_record(scenario)
+        self.call_records.append(record)
         if not self.api_key:
+            record["outcome"] = "not_called_no_api_key"
             if self.fallback_to_heuristic:
+                record["outcome"] = "fallback_heuristic_no_api_key"
+                record["fallback_used"] = True
                 return self._fallback_result(scenario, payload)
             raise LLMConfigurationError(
                 "No LLM API key found in environment (checked JEV_LLM_API_KEY, XAI_API_KEY, OPENAI_API_KEY). "
@@ -182,22 +299,60 @@ class LLMBackend(DecisionBackend):
             }
         ).encode("utf-8")
 
-        req = urllib.request.Request(
-            url=f"{self.base_url}/chat/completions",
-            data=body,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
-            },
-            method="POST",
-        )
+        retry_index = 0
+        while True:
+            req = urllib.request.Request(
+                url=f"{self.base_url}/chat/completions",
+                data=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self.api_key}",
+                },
+                method="POST",
+            )
+            record["attempts"] += 1
+            record["retry_count"] = record["attempts"] - 1
+            entry: Dict[str, Any] = {"attempt": record["attempts"], "http_status": None, "error": None, "retried": False}
+            record["attempt_log"].append(entry)
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
+                    entry["http_status"] = getattr(resp, "status", None)
+                    resp_data = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                entry["http_status"] = exc.code
+                entry["error"] = f"HTTP {exc.code}"
+                try:
+                    exc.close()
+                except Exception:
+                    pass
+                if exc.code in RETRYABLE_HTTP_STATUS and retry_index < self.max_retries:
+                    entry["retried"] = True
+                    self._sleep_before_retry(retry_index)
+                    retry_index += 1
+                    continue
+                return self._fail(record, scenario, payload, f"LLM invocation failed: HTTP {exc.code}", exc)
+            except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
+                entry["error"] = f"{type(exc).__name__}: {getattr(exc, 'reason', exc)}"
+                if retry_index < self.max_retries:
+                    entry["retried"] = True
+                    self._sleep_before_retry(retry_index)
+                    retry_index += 1
+                    continue
+                return self._fail(record, scenario, payload, f"LLM invocation failed: {exc}", exc)
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                entry["error"] = f"invalid JSON response: {exc}"
+                return self._fail(record, scenario, payload, f"LLM invocation failed: {exc}", exc)
 
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
-                resp_data = json.loads(resp.read().decode("utf-8"))
-            content = resp_data["choices"][0]["message"]["content"]
-            return self._parse_and_validate(scenario, content)
-        except (urllib.error.URLError, KeyError, IndexError, json.JSONDecodeError, LLMInvocationError) as exc:
-            if self.fallback_to_heuristic:
-                return self._fallback_result(scenario, payload)
-            raise LLMInvocationError(f"LLM invocation failed: {exc}") from exc
+            record["usage"] = _extract_usage(resp_data)
+            record["usage_reported"] = any(v is not None for v in record["usage"].values())
+            record["cost"], record["cost_currency"] = _extract_cost(resp_data)
+            try:
+                content = resp_data["choices"][0]["message"]["content"]
+                result = self._parse_and_validate(scenario, content)
+            except (KeyError, IndexError, TypeError, LLMInvocationError) as exc:
+                # A response that does not match the schema is not retried: retrying would not
+                # make an invalid answer valid and would spend more tokens.
+                entry["error"] = f"invalid model output: {exc}"
+                return self._fail(record, scenario, payload, f"LLM invocation failed: {exc}", exc)
+            record["outcome"] = "success"
+            return result
