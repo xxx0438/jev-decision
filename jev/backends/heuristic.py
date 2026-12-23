@@ -329,6 +329,84 @@ def _detect_icp(text_lower: str) -> Tuple[str, str, bool]:
     return "unknown", "unknown", has_export
 
 
+def _is_ascii_keyword(keyword: str) -> bool:
+    return all(ord(ch) < 128 for ch in keyword)
+
+
+def _keyword_pattern(keyword: str) -> "re.Pattern[str]":
+    """English keywords match whole words (plus a short inflection such as plural 's').
+
+    Plain substring matching made 'specific' look like the RFQ term 'cif', and
+    'respect' / 'inspection' look like the technical term 'spec'. Chinese keywords
+    have no word boundaries, so they keep substring matching.
+    """
+    if not _is_ascii_keyword(keyword):
+        return re.compile(re.escape(keyword))
+    return re.compile(
+        r"(?<![a-z0-9])" + re.escape(keyword) + r"(?:s|es|d|ed|ing|ly)?(?![a-z0-9])"
+    )
+
+
+def _find_keyword_spans(text: str, keywords: Tuple[str, ...]) -> List[Tuple[int, int]]:
+    spans: List[Tuple[int, int]] = []
+    for kw in keywords:
+        spans.extend((m.start(), m.end()) for m in _keyword_pattern(kw).finditer(text))
+    return spans
+
+
+def _contains_any_words(text: str, keywords: Tuple[str, ...]) -> bool:
+    return any(_keyword_pattern(kw).search(text) for kw in keywords)
+
+
+# Negation right before an urgency keyword, e.g. "not urgent", "no strict deadline", "不紧急".
+_EN_NEGATION_BEFORE = re.compile(
+    r"(?:\b(?:not|no|never|without|hardly|nothing)\b|n't)(?:\s+[a-z]+){0,2}\s*$",
+    re.IGNORECASE,
+)
+_ZH_NEGATION_BEFORE = ("不", "无", "没", "非", "勿", "无需", "不用", "不必", "暂不")
+
+
+def _has_unnegated_urgent_signal(text: str) -> bool:
+    """True if an urgency keyword appears without a negation directly before it."""
+    for start, _end in _find_keyword_spans(text, URGENT_KEYWORDS):
+        prefix = text[max(0, start - 32):start]
+        if _EN_NEGATION_BEFORE.search(prefix):
+            continue
+        stripped = prefix.rstrip()
+        if any(stripped.endswith(neg) for neg in _ZH_NEGATION_BEFORE):
+            continue
+        return True
+    return False
+
+
+def _detect_icp_words(text_lower: str) -> Tuple[str, str, bool]:
+    """Word-boundary variant of _detect_icp used by inquiry_triage only."""
+    if _contains_any_words(text_lower, NON_ICP_KEYWORDS):
+        for segment, kws in ICP_SEGMENT_KEYWORDS.items():
+            if _contains_any_words(text_lower, kws):
+                return "yes", segment, _contains_any_words(text_lower, EXPORT_SUPPLIER_KEYWORDS)
+        return "no", "non_icp", False
+
+    best_segment = "unknown"
+    best_hits = 0
+    for segment, kws in ICP_SEGMENT_KEYWORDS.items():
+        hits = sum(1 for kw in kws if _keyword_pattern(kw).search(text_lower))
+        if hits > best_hits:
+            best_hits = hits
+            best_segment = segment
+
+    has_export = _contains_any_words(text_lower, EXPORT_SUPPLIER_KEYWORDS)
+    if best_hits > 0:
+        return "yes", best_segment, has_export
+
+    if _contains_any_words(text_lower, ("manufacturing", "machinery", "equipment")) or any(
+        w in text_lower for w in ("工厂", "制造", "机械")
+    ):
+        return "yes", "industrial_machinery", has_export
+
+    return "unknown", "unknown", has_export
+
+
 def _normalize_inquiry_payload(payload: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Support nested email/crm objects and/or flat fields."""
     email: Dict[str, Any] = dict(payload.get("email") or {})
@@ -403,7 +481,7 @@ class HeuristicBackend(DecisionBackend):
         combined_text = f"{email_text} {crm_text}".strip()
 
         reasons: List[str] = []
-        is_icp, _segment, has_export = _detect_icp(combined_text)
+        is_icp, _segment, has_export = _detect_icp_words(combined_text)
 
         if is_icp == "yes":
             reasons.append(ReasonCode.ICP_INDUSTRY_MATCH.value)
@@ -418,12 +496,18 @@ class HeuristicBackend(DecisionBackend):
         if has_attachment:
             reasons.append(ReasonCode.TECH_SPECS_OR_DRAWING_ATTACHED.value)
 
-        is_spam = _contains_any(email_text, SPAM_KEYWORDS)
-        is_vendor_pitch = _contains_any(email_text, VENDOR_PITCH_KEYWORDS)
-        is_rfq = _contains_any(email_text, RFQ_KEYWORDS) or has_attachment
-        is_support = _contains_any(email_text, SUPPORT_KEYWORDS)
-        is_technical = _contains_any(email_text, TECHNICAL_KEYWORDS)
-        is_urgent = _contains_any(combined_text, URGENT_KEYWORDS)
+        is_vendor_pitch = _contains_any_words(email_text, VENDOR_PITCH_KEYWORDS)
+        is_rfq = _contains_any_words(email_text, RFQ_KEYWORDS) or has_attachment
+        is_support = _contains_any_words(email_text, SUPPORT_KEYWORDS)
+        is_technical = _contains_any_words(email_text, TECHNICAL_KEYWORDS)
+        is_urgent = _has_unnegated_urgent_signal(combined_text)
+
+        # "unsubscribe" alone is a weak signal: real buyer mail and newsletters carry it in footers.
+        # Treat it as spam only when no genuine inquiry signal is present.
+        spam_hits = {kw for kw in SPAM_KEYWORDS if _keyword_pattern(kw).search(email_text)}
+        strong_spam_hits = spam_hits - {"unsubscribe"}
+        has_inquiry_signal = is_rfq or is_support or is_technical or has_attachment
+        is_spam = bool(strong_spam_hits) or ("unsubscribe" in spam_hits and not has_inquiry_signal)
 
         stage_str = str(crm.get("stage", "")).lower()
         match_status = str(crm.get("match_status", "")).lower()
