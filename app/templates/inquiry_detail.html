@@ -34,7 +34,7 @@
     <div class="card">
       <div class="flex items-center justify-between mb-2">
         <h2 class="text-base font-semibold">AI 原始预测（只读对比区）</h2>
-        <form method="post" action="/inquiries/{{ inquiry.id }}/reclassify-form"><button class="px-2.5 py-1 text-xs border rounded hover:bg-slate-100">重新运行 AI 分类</button></form>
+        <form method="post" action="/inquiries/{{ inquiry.id }}/reclassify-form" hx-post="/inquiries/{{ inquiry.id }}/reclassify-form" hx-swap="none"><button class="px-2.5 py-1 text-xs border rounded hover:bg-slate-100">重新运行 AI 分类</button></form>
       </div>
       {% if latest_cls %}
       <div class="text-xs text-slate-500 mb-2">引擎：{{ latest_cls.engine_name }} · 版本：{{ latest_cls.model_version }} · v{{ latest_cls.version }} · 模拟置信度（{{ latest_cls.evaluation_status }}，非真实准确率）</div>
@@ -48,6 +48,22 @@
         <div>AI 原始分：<strong>{{ latest_cls.ai_lead_score }}</strong> ({{ latest_cls.ai_priority }})</div>
         <div>综合置信度：<strong>{{ latest_cls.overall_confidence }}</strong></div>
       </div>
+      {% if latest_cls.field_confidences %}
+      <div class="mb-3" data-field-confidences>
+        <div class="text-xs text-slate-500 mb-1">逐字段置信度（模拟值，非真实准确率）</div>
+        {% for fname, fconf in latest_cls.field_confidences.items() %}
+        <div class="flex items-center gap-2 text-xs mb-1">
+          <span class="w-32 text-slate-600">{{ fname }}</span>
+          {% if fconf is number %}
+          <div class="flex-1 bg-slate-100 rounded h-2 overflow-hidden"><div class="bg-blue-500 h-2" style="width: {{ (fconf * 100) | round(1) if fconf <= 1 else 100 }}%"></div></div>
+          <span class="w-12 text-right">{{ fconf }}</span>
+          {% else %}
+          <span>{{ fconf }}</span>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
       <details class="text-xs"><summary class="text-blue-600 cursor-pointer">查看评分明细 (score_breakdown)</summary><pre class="raw-box mt-2">{{ latest_cls.score_breakdown | tojson(indent=2) }}</pre></details>
       {% else %}<div class="text-sm text-slate-400">尚未分类</div>{% endif %}
     </div>
@@ -62,6 +78,7 @@
           <label class="block"><span class="text-xs text-slate-500">采购阶段</span><select name="buying_stage" class="w-full border rounded px-2 py-1">{% for bs in buying_stages %}<option value="{{ bs }}" {% if effective.effective_values.buying_stage == bs %}selected{% endif %}>{{ bs }}</option>{% endfor %}</select></label>
           <label class="block"><span class="text-xs text-slate-500">紧急程度</span><select name="urgency" class="w-full border rounded px-2 py-1">{% for u in urgencies %}<option value="{{ u }}" {% if effective.effective_values.urgency == u %}selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
           <label class="block"><span class="text-xs text-slate-500">是否 ICP</span><select name="is_icp" class="w-full border rounded px-2 py-1">{% for icp in is_icp_options %}<option value="{{ icp }}" {% if effective.effective_values.is_icp == icp %}selected{% endif %}>{{ icp }}</option>{% endfor %}</select></label>
+          <label class="block"><span class="text-xs text-slate-500">是否值得跟进 (worth_follow_up)</span><select name="worth_follow_up" class="w-full border rounded px-2 py-1"><option value="" {% if effective.effective_values.worth_follow_up is none %}selected{% endif %}>未设置</option><option value="true" {% if effective.effective_values.worth_follow_up is sameas true %}selected{% endif %}>是 (true)</option><option value="false" {% if effective.effective_values.worth_follow_up is sameas false %}selected{% endif %}>否 (false)</option></select></label>
           <label class="block"><span class="text-xs text-slate-500">公司名覆盖</span><input name="company_name" value="{{ inquiry.parsed_company_name or '' }}" class="w-full border rounded px-2 py-1" /></label>
         </div>
         <div class="grid grid-cols-2 gap-3">
@@ -78,7 +95,7 @@
     <div class="card space-y-3 text-xs">
       <h2 class="text-base font-semibold">审计时间线</h2>
       <div><strong>复核历史 ({{ reviews | length }})</strong>
-        <ul class="mt-1 space-y-1">{% for r in reviews %}<li class="border-b pb-1">{{ r.created_at | utc8 }} · {{ r.reviewer_name }} · <strong>{{ r.action }}</strong> · 重算分: {{ r.recalculated_lead_score }} {% if r.overridden_fields %}· 修改: {{ r.overridden_fields | tojson }}{% endif %}</li>{% else %}<li class="text-slate-400">暂无复核历史</li>{% endfor %}</ul>
+        <ul class="mt-1 space-y-1">{% for r in reviews %}<li class="border-b pb-1">{{ r.created_at | utc8 }} · {{ r.reviewer_name }} · <strong>{{ r.action }}</strong> · 重算分: {{ r.recalculated_lead_score }} {% if r.overridden_fields %}· 修改: {% for k, v in r.overridden_fields.items() %}<span class="mr-1">{{ k }}: {{ (r.previous_values.get(k) if r.previous_values and r.previous_values.get(k) is not none else "-") | string }} → {{ v | string }}</span>{% if not loop.last %}；{% endif %}{% endfor %}{% endif %}{% if r.comment %} · 备注: {{ r.comment }}{% endif %}</li>{% else %}<li class="text-slate-400">暂无复核历史</li>{% endfor %}</ul>
       </div>
       <div><strong>AI 预测历史 ({{ classifications | length }})</strong>
         <ul class="mt-1 space-y-1">{% for c in classifications %}<li class="border-b pb-1">v{{ c.version }} ({{ c.engine_name }} / {{ c.model_version }}) · 意图={{ c.inquiry_intent }} · 行业={{ c.industry }} · 分数={{ c.ai_lead_score }}</li>{% endfor %}</ul>

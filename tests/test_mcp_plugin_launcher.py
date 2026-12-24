@@ -59,6 +59,14 @@ class TestPluginLauncher(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ)
             env.pop("PYTHONPATH", None)
+            # 若 jev-decision 已安装（例如 pip install -e .），任何目录都能 import jev，
+            # 这正是本测试要排除的前提，因此跳过而不是失败。
+            probe = subprocess.run(
+                [sys.executable, "-c", "import jev"],
+                cwd=tmp, capture_output=True, text=True, env=env, timeout=60,
+            )
+            if probe.returncode == 0:
+                self.skipTest("jev is importable outside the repo (package installed); premise does not hold")
             proc = subprocess.run(
                 [sys.executable, "-m", "jev", "mcp", "--help"],
                 cwd=tmp, capture_output=True, text=True, env=env, timeout=60,

@@ -8,6 +8,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.services.decision.base import DecisionEngineConfigError, DecisionEngineError
+
 
 class AppError(Exception):
     """可预期业务异常，统一渲染为标准 JSON 错误体。"""
@@ -60,6 +62,21 @@ def register_exception_handlers(app: FastAPI) -> None:
                 "VALIDATION_ERROR",
                 "请求参数校验失败。",
                 {"errors": exc.errors()},
+                request_id,
+            ),
+        )
+
+    @app.exception_handler(DecisionEngineError)
+    async def handle_decision_engine_error(request: Request, exc: DecisionEngineError) -> JSONResponse:
+        # 例如 typesafe_jev 配置了密钥但缺少 pydantic-ai-slim[typesafe]：返回明确错误而不是 500。
+        request_id = getattr(request.state, "request_id", None)
+        is_config = isinstance(exc, DecisionEngineConfigError)
+        return JSONResponse(
+            status_code=503 if is_config else 502,
+            content=error_payload(
+                "DECISION_ENGINE_NOT_AVAILABLE" if is_config else "DECISION_ENGINE_ERROR",
+                f"决策引擎不可用：{exc}",
+                {},
                 request_id,
             ),
         )

@@ -66,7 +66,7 @@ jev-decision/
 │       ├── heuristic.py       # 默认离线确定性规则后端（无需密钥）
 │       ├── mock_example.py    # 离线示例演示后端（明确标注 demo_example）
 │       └── llm.py             # OpenAI 兼容 / xAI LLM 适配器（仅在配置密钥时调用）
-├── app/                       # 另一个 FastAPI Inquiry Intelligence Stage 0 骨架（只有健康检查）
+├── app/                       # Inquiry Intelligence 平台（FastAPI + SQLite + Jinja2/HTMX 页面，Stage 0–7）
 ├── plugin/                    # 已有的插件清单（未发布到任何市场）
 ├── reports/                   # 早期样例与问题记录
 ├── examples/
@@ -96,7 +96,7 @@ python3 -m pip install .
 jev triage --input examples/inputs/inquiry_triage_01_rfq_icp.json
 ```
 
-下文的 `python3 -m jev ...` 都可以换成 `jev ...`。仓库里的 `app/` 是 Inquiry Intelligence 平台骨架，它需要额外依赖，见文末。
+下文的 `python3 -m jev ...` 都可以换成 `jev ...`。仓库里的 `app/` 是 Inquiry Intelligence 平台（已实现 Stage 0–7：数据库、导入解析、分类评分、人工复核、HubSpot Mock/Dry-Run 同步、分析与 7 个页面），它需要额外依赖，见文末。
 
 ### 1. 询盘/CRM 单条分拣（`triage`）
 ```bash
@@ -203,7 +203,7 @@ python3 -m unittest discover -s tests -v
 
 ---
 
-## Inquiry Intelligence（Stage 0：项目骨架、配置、日志脱敏、健康检查）
+## Inquiry Intelligence（Stage 0 起点：项目骨架、配置、日志脱敏、健康检查；后续 Stage 1–7 已在 `app/` 中实现）
 
 根据 Connie 的决定，Inquiry Intelligence 平台直接在本目录扩展。已确认的决定见 [`docs/DECISIONS.md`](docs/DECISIONS.md)。现有 Jev v0.1 的代码和命令行用法不受影响。
 

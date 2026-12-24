@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email import policy
+from email.header import decode_header
 from email.utils import parseaddr, parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any
@@ -58,7 +59,9 @@ FREE_EMAIL_DOMAINS: frozenset[str] = frozenset({
 __EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(
     r"(?:(?:Tel|Telephone|Phone|Mob|Mobile|Cell|WhatsApp|电话|手机|座机)[:：\s]*)?"
-    r"(\+?\d{1,3}[\s\-.]?(?:\(\d{1,4}\)[\s\-.]?)?\d{2,4}[\s\-.]?\d{3,4}[\s\-.]?\d{3,4})"
+    # 允许北美式空格/括号写法，如 "+1 555 0199"、"+1 (555) 123-4567"、"(555) 123 4567"；
+    # 位数校验（7–16 位）与日期排除在 extract_phone 中完成。
+    r"((?:\+?\d{1,3}[\s\-.]?)?(?:\(\d{1,4}\)[\s\-.]?)?\d{2,4}(?:[\s\-.]?\d{2,4}){1,3})"
 )
 _COMPANY_LINE_RE = re.compile(
     r"(?:^|\n)\s*(?:Company|Organization|Firm|公司(?:名称)?|单位)[:：]\s*([^\n]{2,120})",
@@ -188,6 +191,8 @@ def extract_phone(text: str) -> str | None:
         if 7 <= len(digits) <= 16:
             if re.fullmatch(r"20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}", candidate):
                 continue
+            if re.fullmatch(r"\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}", candidate):
+                continue
             return candidate
     return None
 
@@ -225,6 +230,26 @@ def extract_company_name(
                 return candidate[:255], "domain_candidate"
 
     return None, "none"
+
+
+def decode_rfc2047_header(value: str) -> str:
+    """解码 RFC 2047 编码词（=?charset?B/Q?...?=）；无法解码时原样返回。"""
+    if not value or "=?" not in value:
+        return value
+    try:
+        parts = decode_header(value)
+        out: list[str] = []
+        for data, charset in parts:
+            if isinstance(data, bytes):
+                try:
+                    out.append(data.decode(charset or "ascii", errors="replace"))
+                except LookupError:
+                    out.append(data.decode("utf-8", errors="replace"))
+            else:
+                out.append(data)
+        return "".join(out).strip() or value
+    except Exception:
+        return value
 
 
 def _extract_email_and_name(from_value: str | None, body_text: str) -> tuple[str | None, str | None]:
@@ -298,8 +323,13 @@ def parse_manual_text(
     body_lines: list[str] = []
     in_headers = True
 
+    last_header: str | None = None
     for line in raw.splitlines():
         if in_headers:
+            if headers and last_header and line[:1] in (" ", "\t") and line.strip():
+                # RFC 5322 折行头部：续行并入上一个头部
+                headers[last_header] = (headers[last_header] + " " + line.strip()).strip()
+                continue
             if not line.strip():
                 if headers:
                     in_headers = False
@@ -309,11 +339,17 @@ def parse_manual_text(
             if m:
                 key = m.group(1).lower()
                 headers[key] = m.group(2).strip()
+                last_header = key
                 continue
             in_headers = False
             body_lines.append(line)
         else:
             body_lines.append(line)
+
+    if headers:
+        # 粘贴的原始邮件源码可能含 RFC 2047 编码头部（如 =?utf-8?B?...?=），解码后再使用；
+        # raw_content 仍保留原文。
+        headers = {k: decode_rfc2047_header(v) for k, v in headers.items()}
 
     body_raw = "\n".join(body_lines).strip() if headers else raw.strip()
     body_text = _clean_body_text(body_raw)
@@ -329,11 +365,14 @@ def parse_manual_text(
         raise EmailParseError("邮件正文（body_text）不能为空。")
 
     final_name = sender_name.strip() if sender_name and sender_name.strip() else parsed_name
+    if final_name:
+        final_name = decode_rfc2047_header(final_name)
     final_subject = (
         subject.strip()
         if subject and subject.strip()
         else (headers.get("subject") or "(No Subject)").strip()
     )
+    final_subject = decode_rfc2047_header(final_subject)
     domain = extract_domain(final_email)
     free = is_free_email_domain(domain)
 

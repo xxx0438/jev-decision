@@ -165,6 +165,8 @@ def submit_review(
             Classification.is_latest.is_(True),
         )
     ).scalar_one_or_none()
+    if action == "approve" and latest_cls is None:
+        raise AppError(409, "INQUIRY_NOT_CLASSIFIED", f"询盘 #{inquiry_id} 尚未分类，请先运行 AI 分类再批准。")
     prior_reviews = session.execute(
         select(ReviewHistory).where(ReviewHistory.inquiry_id == inq.id).order_by(ReviewHistory.created_at, ReviewHistory.id)
     ).scalars().all()
@@ -223,6 +225,9 @@ def submit_review(
     elif action == "reject":
         inq.review_status = "rejected"
     elif action == "reopen":
+        inq.review_status = "pending_review"
+    elif action == "override_only" and actual_overrides and inq.review_status == "approved":
+        # 已批准的内容被人工修正改变后，旧审批失效，需重新批准才能同步（M1）。
         inq.review_status = "pending_review"
 
     rev = ReviewHistory(

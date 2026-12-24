@@ -189,5 +189,9 @@ def classify_inquiry(
         inquiry.current_priority = ai_score.priority
 
     inquiry.processing_status = "classified"
+    # 审批只对复核人当时看到的内容有效：已批准的询盘一旦产生新的 AI 分类版本，
+    # 必须重新人工复核后才能再次同步（M1）。
+    if inquiry.review_status == "approved":
+        inquiry.review_status = "pending_review"
     session.flush()
     return new_cls

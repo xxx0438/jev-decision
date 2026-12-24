@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlencode
 from typing import Any
 
 from fastapi import APIRouter, Depends, Form, Query, Request
@@ -76,6 +77,12 @@ def _load_categories(db: Session, *, include_inactive: bool = False) -> tuple[li
     industries = [r for r in rows if r.category_type == "industry"]
     products = [r for r in rows if r.category_type == "product_category"]
     return industries, products
+
+
+def _pagination_qs(**filters: str | None) -> str:
+    """把当前筛选条件编码为查询串前缀（以 & 结尾），供分页链接保留筛选。"""
+    pairs = [(k, v) for k, v in filters.items() if v]
+    return (urlencode(pairs) + "&") if pairs else ""
 
 
 def _query_inquiries(
@@ -201,6 +208,10 @@ def page_inquiries(
             "industries": industries,
             "products": products,
             "intents": [e.value for e in InquiryIntent],
+            "pagination_qs": _pagination_qs(
+                q=q, review_status=review_status, sync_status=sync_status, priority=priority,
+                industry=industry, product_category=product_category, inquiry_intent=inquiry_intent,
+            ),
             "filters": {
                 "q": q or "",
                 "review_status": review_status or "",
@@ -239,7 +250,18 @@ def partial_inquiries_table(
         inquiry_intent=inquiry_intent,
         page=page,
     )
-    return templates.TemplateResponse(request, "partials/inquiries_table.html", {"request": request, "table": data})
+    return templates.TemplateResponse(
+        request,
+        "partials/inquiries_table.html",
+        {
+            "request": request,
+            "table": data,
+            "pagination_qs": _pagination_qs(
+                q=q, review_status=review_status, sync_status=sync_status, priority=priority,
+                industry=industry, product_category=product_category, inquiry_intent=inquiry_intent,
+            ),
+        },
+    )
 
 
 @router.get("/inquiries/{inquiry_id}", response_class=HTMLResponse)
@@ -337,6 +359,7 @@ def form_submit_review(
 @router.post("/inquiries/{inquiry_id}/reclassify-form", response_class=HTMLResponse)
 def form_reclassify(
     inquiry_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ):
@@ -344,7 +367,11 @@ def form_reclassify(
     if inq is not None:
         classify_inquiry(db, inq, settings=settings)
         db.commit()
-    return RedirectResponse(url=f"/inquiries/{inquiry_id}", status_code=303)
+    resp = RedirectResponse(url=f"/inquiries/{inquiry_id}", status_code=303)
+    if request.headers.get("hx-request"):
+        # HTMX 提交：让浏览器整页跳转到详情，显示新版本分类
+        return HTMLResponse("", status_code=200, headers={"HX-Redirect": f"/inquiries/{inquiry_id}"})
+    return resp
 
 
 @router.get("/review-queue", response_class=HTMLResponse)
