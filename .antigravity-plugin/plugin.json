@@ -1,0 +1,30 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "jev-inquiryos",
+  "displayName": "Jev / InquiryOS",
+  "version": "1.0.0",
+  "description": "Local stdio MCP server for Jev structured decisions and InquiryOS industrial inquiry classification, browsing, and local import. Personal noncommercial use.",
+  "logo": "assets/logo.jpg",
+  "suggestedPrompts": [
+    "List the Jev tools and show me the inquiries stored in the local InquiryOS database",
+    "Classify this industrial inquiry with Jev and explain each classification dimension",
+    "Run a Jev structured decision for the inquiry_triage scenario on this message"
+  ],
+  "author": {
+    "name": "MachineryAEO",
+    "email": "hello@machineryaeo.com",
+    "url": "https://machineryaeo.com/"
+  },
+  "homepage": "https://machineryaeo.com/",
+  "repository": "https://github.com/xxx0438/jev-decision",
+  "license": "LicenseRef-Personal-Use-Noncommercial",
+  "keywords": [
+    "jev",
+    "inquiryos",
+    "mcp",
+    "inquiry",
+    "rfq",
+    "manufacturing",
+    "b2b"
+  ]
+}

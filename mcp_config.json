@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "jev-inquiryos": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/plugin/run_mcp.py",
+        "--db",
+        "${PLUGIN_DATA}/inquiryos.db"
+      ]
+    }
+  }
+}
