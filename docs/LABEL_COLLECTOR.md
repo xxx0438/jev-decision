@@ -27,8 +27,8 @@ python3 -m jev label-collector
 | `JEV_COLLECTOR_HOST` | `127.0.0.1` | 监听地址。放在平台路由或反向代理后面时设为 `0.0.0.0`。 |
 | `JEV_COLLECTOR_PORT` / `PORT` | `8765` | 监听端口。`JEV_COLLECTOR_PORT` 优先于平台提供的 `PORT`。 |
 | `JEV_COLLECTOR_MAX_BYTES` | `20971520`（20 MiB） | 请求体上限，超过返回 413，且不读取请求体。 |
-| `JEV_COLLECTOR_ADMIN_TOKEN` | 未设置 | 至少 16 个字符，不能是 `replace-with` 占位符。设置后才能用管理令牌列出和下载已存标签包；未设置时管理接口一律返回 404。 |
-| `JEV_COLLECTOR_INGEST_TOKEN` | 未设置 | 共享写入令牌，至少 16 个字符。**启动时必须设置**，否则拒绝启动（退出码 2）。以 `replace-with` 开头的占位符也会被拒绝。 |
+| `JEV_COLLECTOR_ADMIN_TOKEN` | 未设置 | 至少 16 个字符，不能是占位符（去掉首尾空白和引号后，以 `replace-with`、`replace_with`、`replace with` 或 `changeme` 开头）。设置后才能用管理令牌列出和下载已存标签包；未设置时管理接口一律返回 404。 |
+| `JEV_COLLECTOR_INGEST_TOKEN` | 未设置 | 共享写入令牌，至少 16 个字符。**启动时必须设置**，否则拒绝启动（退出码 2）。占位符也会被拒绝：去掉首尾空白和引号后，以 `replace-with`、`replace_with`、`replace with` 或 `changeme` 开头（不分大小写）的值。带引号的占位符同样被拒绝。 |
 | `JEV_COLLECTOR_ALLOW_OPEN_INGEST` | 未设置 | 只用于本机回环测试：设为 `true` 且没有写入令牌时允许不带令牌写入。监听地址不是回环地址时拒绝启动。服务器上不要设置。 |
 | `JEV_COLLECTOR_READ_TIMEOUT_SEC` | `30` | 单个连接的读取超时。 |
 | `JEV_COLLECTOR_DEPLOYED` | 未设置 | 只有在运维确认部署并验证后才设为 `true`，健康检查才会报告 `deployed_cloud_service: true`。 |

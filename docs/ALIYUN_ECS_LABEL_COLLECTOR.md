@@ -50,7 +50,7 @@
    sudo chmod 0600 /etc/jev-label-collector.env
    ```
    两个令牌必须不同，且都至少 16 个字符。不要设置 `JEV_COLLECTOR_ALLOW_OPEN_INGEST`。
-   两个令牌都不能保留模板里的 `replace-with` 占位符。只要有一个仍以 `replace-with` 开头，收集服务就拒绝启动（退出码 2）。
+   两个令牌都不能保留模板里的 `replace-with` 占位符。只要有一个在去掉首尾空白和引号后仍以 `replace-with`、`replace_with`、`replace with` 或 `changeme` 开头，收集服务就拒绝启动（退出码 2）。`install.sh` 只检查两个令牌的赋值行，不检查注释；两个令牌都已替换后，`install.sh --start` 才会启动服务。
    必须先完成这一步，再执行第 6 步的启动命令。
 6. **启动**：`sudo systemctl enable --now jev-label-collector`，然后 `curl -fsS http://127.0.0.1:8765/health`。
 7. **HTTPS**：安装 Caddy 或 nginx，使用对应示例配置，把 `labels.example.org` 换成收集服务域名。安全组开放 80、443。

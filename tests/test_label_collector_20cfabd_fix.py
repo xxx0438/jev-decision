@@ -140,7 +140,7 @@ class InstallScriptTests(unittest.TestCase):
         root, run = self._run()
         self.assertEqual(run.returncode, 0, run.stderr)
         out = run.stdout + run.stderr
-        self.assertIn("still contains replace-with placeholder", out)
+        self.assertIn("still a placeholder", out)
         edit_pos = out.index("edit")
         self.assertLess(edit_pos, out.index("systemctl enable --now"))
         self.assertNotIn("Installed. Review", out)

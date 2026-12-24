@@ -97,7 +97,7 @@ def _token(env: Mapping[str, str], name: str) -> Optional[str]:
         return None
     if is_placeholder_token(value):
         raise CollectorConfigError(
-            f"{name} is still an example placeholder (starts with 'replace-with'). "
+            f"{name} is still an example placeholder (starts with 'replace-with', 'replace_with' or 'changeme'). "
             "Replace it with a random token before starting."
         )
     if len(value) < MIN_TOKEN_LENGTH:
@@ -105,9 +105,22 @@ def _token(env: Mapping[str, str], name: str) -> Optional[str]:
     return value
 
 
+# Placeholder prefixes refused at startup (compared case-insensitively after removing
+# surrounding whitespace and quote characters). replace-with is what the env examples ship.
+PLACEHOLDER_TOKEN_PREFIXES = ("replace-with", "replace_with", "replace with", "changeme", "change-me", "change_me")
+_QUOTE_CHARS = "\"'\u201c\u201d\u2018\u2019"
+
+
 def is_placeholder_token(value: str) -> bool:
-    """True for the placeholder values shipped in env examples, e.g. replace-with-a-random-token-..."""
-    return value.strip().lower().startswith("replace-with")
+    """True for the placeholder values shipped in env examples, e.g. replace-with-a-random-token-...,
+    and for common placeholder spellings such as replace_with-... or changeme-....
+
+    Surrounding whitespace and quote characters are ignored, so a value that literally begins
+    with a quote (for example when quotes are passed as part of the value) is checked the same
+    way systemd would see it after it strips matching surrounding quotes from EnvironmentFile.
+    """
+    text = value.strip().strip(_QUOTE_CHARS).strip().lower()
+    return text.startswith(PLACEHOLDER_TOKEN_PREFIXES)
 
 
 class CollectorConfig:

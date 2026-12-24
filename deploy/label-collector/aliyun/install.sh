@@ -18,9 +18,15 @@ rm -rf "$APP_DIR/jev"
 ( cd "$SRC" && tar -cf - --exclude='__pycache__' --exclude='*.pyc' jev ) | ( cd "$APP_DIR" && tar -xf - )
 chown -R root:root "$APP_DIR"
 # Persistent disk should be mounted at $DATA_DIR before first start (see the runbook).
-install -d -o jevcollector -g jevcollector -m 0700 "$DATA_DIR"
-if [ -d "$DATA_DIR" ] && [ ! -L "$DATA_DIR" ]; then
-  chmod 0700 "$DATA_DIR"
+# Do not follow a symlinked data directory: install -d and chmod would change the target.
+if [ -L "$DATA_DIR" ]; then
+  echo "Warning: $DATA_DIR is a symbolic link. Its permissions were not changed." >&2
+  echo "Make sure the directory it points to exists and is owned by jevcollector with mode 0700." >&2
+else
+  install -d -o jevcollector -g jevcollector -m 0700 "$DATA_DIR"
+  if [ -d "$DATA_DIR" ]; then
+    chmod 0700 "$DATA_DIR"
+  fi
 fi
 if [ ! -f "$ENV_FILE" ]; then
   install -m 0600 "$SRC/deploy/label-collector/aliyun/jev-label-collector.env.example" "$ENV_FILE"
@@ -30,15 +36,37 @@ chmod 0600 "$ENV_FILE"
 install -m 0644 "$SRC/deploy/label-collector/jev-label-collector.service" /etc/systemd/system/jev-label-collector.service
 systemctl daemon-reload
 
+# Only the token assignment lines are checked, not comments (the example file has a comment
+# that mentions replace-with). Surrounding quotes are removed the way systemd EnvironmentFile
+# does. The prefixes match jev/label_collector.py is_placeholder_token.
 PLACEHOLDERS=no
-if grep -q 'replace-with' "$ENV_FILE"; then
+if awk '
+  {
+    line = $0
+    sub(/^[ \t]+/, "", line)
+    if (line ~ /^#/ || line ~ /^;/ || line == "") next
+    sub(/^export[ \t]+/, "", line)
+    if (line !~ /^JEV_COLLECTOR_(INGEST|ADMIN)_TOKEN[ \t]*=/) next
+    sub(/^JEV_COLLECTOR_(INGEST|ADMIN)_TOKEN[ \t]*=[ \t]*/, "", line)
+    sub(/[ \t]+$/, "", line)
+    n = length(line)
+    if (n >= 2) {
+      first = substr(line, 1, 1); last = substr(line, n, 1)
+      if ((first == "\"" && last == "\"") || (first == "\047" && last == "\047")) line = substr(line, 2, n - 2)
+    }
+    sub(/^[ \t"\047]+/, "", line)
+    v = tolower(line)
+    if (v ~ /^replace-with/ || v ~ /^replace_with/ || v ~ /^replace with/ || v ~ /^changeme/ || v ~ /^change-me/ || v ~ /^change_me/) found = 1
+  }
+  END { exit found ? 0 : 1 }
+' "$ENV_FILE"; then
   PLACEHOLDERS=yes
 fi
 
 if [ "${1:-}" = "--start" ]; then
   if [ "$PLACEHOLDERS" = yes ]; then
     echo "Refusing to start: $ENV_FILE still contains placeholder tokens." >&2
-    echo "Edit $ENV_FILE and replace both replace-with placeholders with random tokens, then run: systemctl enable --now jev-label-collector" >&2
+    echo "Edit $ENV_FILE and replace both placeholder tokens with random tokens, then run: systemctl enable --now jev-label-collector" >&2
     exit 2
   fi
   systemctl enable --now jev-label-collector
@@ -46,9 +74,9 @@ if [ "${1:-}" = "--start" ]; then
 else
   echo "Installed. Nothing was started."
   if [ "$PLACEHOLDERS" = yes ]; then
-    echo "NEXT: $ENV_FILE still contains replace-with placeholder tokens."
+    echo "NEXT: a token in $ENV_FILE is still a placeholder (for example replace-with)."
   fi
   echo "Before starting, edit $ENV_FILE and replace both tokens with different random values (at least 16 characters)."
   echo "Only after that, run: systemctl enable --now jev-label-collector"
-  echo "The collector refuses to start while a token is a replace-with placeholder."
+  echo "The collector refuses to start while a token is a placeholder (replace-with, replace_with or changeme)."
 fi
