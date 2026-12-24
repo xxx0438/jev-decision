@@ -60,7 +60,7 @@
             <label><span>行业</span><select name="industry">{% for ind in industries %}<option value="{{ ind.code }}" {% if item.effective_decision.industry == ind.code %}selected{% endif %}>{{ ind.label }} ({{ ind.code }})</option>{% endfor %}</select></label>
             <label><span>产品</span><select name="product_category">{% for pr in products %}<option value="{{ pr.code }}" {% if item.effective_decision.product_category == pr.code %}selected{% endif %}>{{ pr.label }} ({{ pr.code }})</option>{% endfor %}</select></label>
           </div>
-          {% if item.has_human_override %}<div class="text-xs mt-1" style="color: var(--muted-foreground)">这条已有人工修正，左侧仍是 Jev 原始预测。</div>{% endif %}
+          {% if item.human_differs_from_prediction %}<div class="text-xs mt-1" style="color: var(--muted-foreground)">这条已有人工修正，左侧仍是 Jev 原始预测。</div>{% endif %}
         </div>
       </div>
       <div class="label-actions">

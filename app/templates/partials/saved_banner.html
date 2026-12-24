@@ -1,6 +1,6 @@
 {% if saved_banner %}
 <div id="saved-banner" class="label-banner {% if saved_banner.kind == 'error' %}label-banner-error{% endif %}" role="status">
-  <div class="label-banner-text">{{ saved_banner.message }}{% if saved_banner.kind == 'saved' %} 可以继续处理下一条待复核。{% endif %}</div>
+  <div class="label-banner-text">{{ saved_banner.message }}</div>
   {% if saved_banner.kind == 'saved' %}
   <div class="label-banner-actions">
     <form method="post" action="/review-queue/undo">

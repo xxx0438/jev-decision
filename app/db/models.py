@@ -285,6 +285,31 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
 
+class ReviewUndo(Base):
+    """人工标注界面「撤销」的结构化记录。
+
+    一行表示 review_history 中的 undo_review_id（撤销时追加的 reopen 记录）作废了
+    同一询盘的 target_review_id（被撤销的那一次标注）。撤销与普通「重新打开」的区别
+    只看这张表，不解析备注文本；普通 reopen 不会写入这张表。
+    """
+
+    __tablename__ = "review_undos"
+
+    undo_review_id: Mapped[int] = mapped_column(
+        ForeignKey("review_history.id", ondelete="CASCADE"), primary_key=True
+    )
+    inquiry_id: Mapped[int] = mapped_column(ForeignKey("inquiries.id", ondelete="CASCADE"), nullable=False)
+    target_review_id: Mapped[int] = mapped_column(
+        ForeignKey("review_history.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("target_review_id", name="uq_review_undos_target"),
+        Index("ix_review_undos_inquiry_id", "inquiry_id"),
+    )
+
+
 # ---------------------------------------------------------------------------
 # 追加保护触发器（SQLite）
 # ---------------------------------------------------------------------------

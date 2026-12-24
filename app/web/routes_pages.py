@@ -81,6 +81,10 @@ def _load_categories(db: Session, *, include_inactive: bool = False) -> tuple[li
 
 REVIEW_ACTION_ZH = {"approve": "批准", "reject": "拒绝", "override_only": "仅保存修正"}
 PRIORITY_ZH = {"urgent": "紧急", "high": "高", "medium": "中", "low": "低"}
+REVIEW_STATUS_ZH = {"pending_review": "待复核", "approved": "已批准", "rejected": "已拒绝"}
+SYNC_STATUS_ZH = {"not_synced": "未同步", "synced": "已同步", "failed": "同步失败", "pending": "待同步"}
+templates.env.globals["review_status_zh"] = REVIEW_STATUS_ZH
+templates.env.globals["sync_status_zh"] = SYNC_STATUS_ZH
 
 
 def _latest_review_id(db: Session, inquiry_id: int) -> int | None:
@@ -143,6 +147,15 @@ def _saved_banner(
         return None
     action_zh = REVIEW_ACTION_ZH.get(rev.action, rev.action)
     changed = list((rev.overridden_fields or {}).keys())
+    head = f"已保存 #{inq.id} 的人工标注：{action_zh}" + (f"，修正了 {len(changed)} 个字段" if changed else "") + "。"
+    if rev.action == "override_only":
+        # 「仅保存修正」不会结束复核：按保存后的实际状态说明，不提示继续下一条。
+        if inq.review_status == "pending_review":
+            tail = f"#{inq.id} 仍是待复核，需要批准或拒绝后才算处理完。"
+        else:
+            tail = f"#{inq.id} 当前状态：{REVIEW_STATUS_ZH.get(inq.review_status, inq.review_status)}。"
+    else:
+        tail = "可以继续处理下一条待复核。"
     return {
         "kind": "saved",
         "inquiry_id": inq.id,
@@ -150,7 +163,7 @@ def _saved_banner(
         "subject": inq.subject,
         "action": rev.action,
         "changed": changed,
-        "message": f"已保存 #{inq.id} 的人工标注：{action_zh}" + (f"，修正了 {len(changed)} 个字段" if changed else "") + "。",
+        "message": head + tail,
     }
 
 
@@ -459,6 +472,12 @@ def form_submit_review(
     )
     rev_id = rev.id
     db.commit()
+    if after_save == "next" and action == "override_only" and _inq.review_status == "pending_review":
+        # 仅保存修正后这条仍待复核：留在本条详情页，方便接着批准或拒绝。
+        return RedirectResponse(
+            url=f"/inquiries/{inquiry_id}?" + urlencode({"saved_inquiry": inquiry_id, "saved_review": rev_id, "label_next": "true"}),
+            status_code=303,
+        )
     if after_save == "next":
         saved = {"saved_inquiry": inquiry_id, "saved_review": rev_id}
         candidates = [i for i in _pending_ids(db) if i != inquiry_id]
@@ -531,6 +550,13 @@ def page_review_queue(
     )
     for item in queue["items"]:
         item["prediction"] = _prediction_for(db, int(item["id"]))
+        pred = item["prediction"]
+        eff_values = item.get("effective_decision") or {}
+        # 撤销会用覆盖把值写回预测值，has_human_override 仍为 true；
+        # 只有生效值确实与 Jev 预测不同时才提示「已有人工修正」。
+        item["human_differs_from_prediction"] = bool(pred) and any(
+            eff_values.get(k) != pred.get(k) for k in ("inquiry_intent", "industry", "product_category")
+        )
     industries, products = _load_categories(db, include_inactive=False)
     ctx.update(
         {

@@ -457,23 +457,42 @@ def _app_prediction(c: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _drop_undone_app_reviews(reviews: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """撤销记录（reopen，备注为「撤销复核 #N…」）只作废第 N 条复核，其余复核仍然有效。"""
-    prefix = "撤销复核 #"
-    undone: set = set()
-    skip: set = set()
-    for rv in reviews:
-        comment = str(rv.get("comment") or "")
-        if rv.get("action") == "reopen" and comment.startswith(prefix):
-            digits = ""
-            for ch in comment[len(prefix):]:
-                if not ch.isdigit():
-                    break
-                digits += ch
-            if digits:
-                undone.add(int(digits))
-                skip.add(rv["id"])
-    return [rv for rv in reviews if rv["id"] not in undone and rv["id"] not in skip]
+_UNDOABLE_APP_ACTIONS = {"approve", "override_only", "reject"}
+
+
+def _drop_undone_app_reviews(conn: sqlite3.Connection, reviews: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """撤销只作废它针对的那一条复核，其余复核仍然有效。
+
+    撤销由结构化表 review_undos 标记，不解析备注；普通 reopen（包括备注以「撤销复核 #」
+    开头的）仍表示之前的复核结论全部作废。只承认撤销功能能写出的形状：撤销记录是 reopen，
+    被撤销的是同一询盘中紧挨在它前面的一条 approve / override_only / reject。
+    """
+    if not reviews or not _table_exists(conn, "review_undos"):
+        return reviews
+    ids = [rv["id"] for rv in reviews]
+    placeholders = ",".join("?" for _ in ids)
+    recorded = {
+        int(u): int(t)
+        for u, t in conn.execute(
+            f"SELECT undo_review_id, target_review_id FROM review_undos WHERE undo_review_id IN ({placeholders})",
+            ids,
+        )
+    }
+    by_id = {rv["id"]: rv for rv in reviews}
+    removed: set = set()
+    for i, rv in enumerate(reviews):
+        target_id = recorded.get(rv["id"])
+        if target_id is None or i == 0 or rv.get("action") != "reopen":
+            continue
+        prev = reviews[i - 1]
+        target = by_id.get(target_id)
+        if target is None or prev["id"] != target_id:
+            continue
+        if target.get("inquiry_id") != rv.get("inquiry_id") or target.get("action") not in _UNDOABLE_APP_ACTIONS:
+            continue
+        removed.add(rv["id"])
+        removed.add(target_id)
+    return [rv for rv in reviews if rv["id"] not in removed]
 
 
 def build_app_label_records(conn: sqlite3.Connection) -> Tuple[List[Dict[str, Any]], Redactor]:
@@ -505,7 +524,7 @@ def build_app_label_records(conn: sqlite3.Connection) -> Tuple[List[Dict[str, An
     index = 0
     for inq in inquiries:
         reviews = [rv for rv in reviews_all if rv["inquiry_id"] == inq["id"]]
-        reviews = _drop_undone_app_reviews(reviews)
+        reviews = _drop_undone_app_reviews(conn, reviews)
         start = 0
         for i, rv in enumerate(reviews):
             if rv["action"] == "reopen":

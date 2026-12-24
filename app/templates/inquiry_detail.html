@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Inquiry #{{ inquiry.id }} — Inquiry Intelligence{% endblock %}
+{% block title %}询盘 #{{ inquiry.id }} — InquiryOS{% endblock %}
 {% block content %}
 {% set banner_return_to = 'detail' %}
 {% include "partials/saved_banner.html" %}
@@ -16,8 +16,8 @@
   <div><a href="/inquiries" class="text-xs" style="color: var(--muted-foreground)">← 返回全部询盘</a><h1 class="text-xl font-bold mt-1">#{{ inquiry.id }} · {{ inquiry.subject }}</h1></div>
   <div class="flex items-center gap-2">
     <span class="badge badge-{{ inquiry.current_priority or 'low' }}">当前分: {{ inquiry.current_lead_score if inquiry.current_lead_score is not none else "-" }} ({{ inquiry.current_priority or "-" }})</span>
-    <span class="badge badge-{{ inquiry.review_status }}">{{ inquiry.review_status }}</span>
-    <span class="badge badge-{{ inquiry.sync_status }}">{{ inquiry.sync_status }}</span>
+    <span class="badge badge-{{ inquiry.review_status }}">{{ review_status_zh.get(inquiry.review_status, inquiry.review_status) }}</span>
+    <span class="badge badge-{{ inquiry.sync_status }}">{{ sync_status_zh.get(inquiry.sync_status, inquiry.sync_status) }}</span>
   </div>
 </div>
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">

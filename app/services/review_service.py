@@ -12,7 +12,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.api.errors import AppError
-from app.db.models import Classification, Contact, Inquiry, ReviewHistory, TaxonomyCategory
+from app.db.models import Classification, Contact, Inquiry, ReviewHistory, ReviewUndo, TaxonomyCategory
 from app.schemas.classification import BuyingStage, CustomerType, InquiryIntent, IsIcp, Urgency
 from app.services.email_parser import is_free_email_domain
 from app.services.inquiry_pipeline import build_effective_decision
@@ -247,12 +247,49 @@ def submit_review(
 
 
 UNDO_COMMENT_PREFIX = "撤销复核 #"
+UNDOABLE_ACTIONS = {"approve", "reject", "override_only"}
 
 
-def _status_before_last(prior_reviews: list[ReviewHistory]) -> str:
-    """按时间顺序重放之前的复核动作，推算最后一次复核之前的复核状态。"""
+def undo_targets(session: Session, reviews: list[ReviewHistory]) -> dict[int, int]:
+    """返回 {撤销记录 id: 被撤销的复核 id}，只依据结构化表 review_undos，不解析备注。
+
+    只承认 undo_review 能写出的形状：撤销记录是 reopen，与被撤销的复核属于同一询盘，
+    被撤销的是紧挨在它前面的一条 approve / reject / override_only。其他形状一律忽略，
+    对应的 reopen 按普通「重新打开」处理。
+    """
+    if not reviews:
+        return {}
+    ids = [rv.id for rv in reviews]
+    rows = session.execute(
+        select(ReviewUndo.undo_review_id, ReviewUndo.target_review_id).where(ReviewUndo.undo_review_id.in_(ids))
+    ).all()
+    recorded = {int(u): int(t) for u, t in rows}
+    by_id = {rv.id: rv for rv in reviews}
+    position = {rv.id: i for i, rv in enumerate(reviews)}
+    valid: dict[int, int] = {}
+    for undo_id, target_id in recorded.items():
+        undo = by_id.get(undo_id)
+        target = by_id.get(target_id)
+        if undo is None or target is None or undo.action != "reopen":
+            continue
+        if undo.inquiry_id != target.inquiry_id or target.action not in UNDOABLE_ACTIONS:
+            continue
+        if position[undo_id] == 0 or reviews[position[undo_id] - 1].id != target_id:
+            continue
+        valid[undo_id] = target_id
+    return valid
+
+
+def drop_undone_reviews(reviews: list[ReviewHistory], targets: dict[int, int]) -> list[ReviewHistory]:
+    """去掉被撤销的复核和撤销记录本身，其余记录保持原顺序。"""
+    removed = set(targets) | set(targets.values())
+    return [rv for rv in reviews if rv.id not in removed]
+
+
+def _replay_status(reviews: list[ReviewHistory]) -> str:
+    """按时间顺序重放复核动作，推算复核状态。"""
     status = "pending_review"
-    for rv in prior_reviews:
+    for rv in reviews:
         if rv.action == "approve":
             status = "approved"
         elif rv.action == "reject":
@@ -274,22 +311,26 @@ def undo_review(
     """撤销刚保存的一次人工复核（追加一条 reopen 记录，不删除历史、不改原始预测）。
 
     只允许撤销该询盘最近一次复核，且该次复核本身不能是撤销/重新打开。
+    撤销与目标的对应关系写入 review_undos；备注只供人阅读，不参与判断。
     """
     inq = session.get(Inquiry, inquiry_id)
     if inq is None:
         raise AppError(404, "INQUIRY_NOT_FOUND", f"未找到询盘 #{inquiry_id}。")
-    reviews = session.execute(
+    reviews = list(session.execute(
         select(ReviewHistory)
         .where(ReviewHistory.inquiry_id == inq.id)
         .order_by(ReviewHistory.created_at, ReviewHistory.id)
-    ).scalars().all()
+    ).scalars().all())
     if not reviews or reviews[-1].id != review_id:
         raise AppError(409, "UNDO_NOT_LATEST", "只能撤销这条询盘最近一次保存的标注。")
     target = reviews[-1]
-    if target.action not in {"approve", "reject", "override_only"}:
+    if target.action not in UNDOABLE_ACTIONS:
         raise AppError(409, "UNDO_NOT_ALLOWED", "这次操作已经是撤销或重新打开，不能再撤销。")
 
-    previous_status = _status_before_last(list(reviews[:-1]))
+    # 之前的状态：先去掉之前已被撤销的复核和对应的撤销记录，再重放剩下的动作。
+    # 否则之前的撤销记录（也是一条 reopen）会被当成普通重新打开，状态被算成待复核。
+    earlier = reviews[:-1]
+    previous_status = _replay_status(drop_undone_reviews(earlier, undo_targets(session, earlier)))
     prev_values = dict(target.previous_values or {})
     # 公司名：previous_values 里记的是覆盖前的值
     restore: dict[str, Any] = {}
@@ -311,6 +352,7 @@ def undo_review(
         overrides=restore,
         comment=f"{UNDO_COMMENT_PREFIX}{target.id}（{target.action}）",
     )
+    session.add(ReviewUndo(undo_review_id=rev.id, inquiry_id=inq.id, target_review_id=target.id))
     inq.review_status = previous_status
     session.flush()
     return rev, inq
