@@ -26,3 +26,7 @@ backups/
 
 # 操作员操作记录
 *.access-audit.jsonl
+
+# 本机连接凭据（加密文件与密钥）
+*.connections.enc
+*.connections.key

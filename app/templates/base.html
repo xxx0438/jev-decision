@@ -3,42 +3,49 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{% block title %}Inquiry Intelligence{% endblock %}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <title>{% block title %}InquiryOS · MachineryAEO{% endblock %}</title>
+  <script src="/static/vendor/tailwindcss-play-3.4.17.js"></script>
+  <script src="/static/vendor/htmx-2.0.4.min.js"></script>
   <link rel="stylesheet" href="/static/app.css" />
 </head>
-<body class="bg-slate-50 text-slate-900 min-h-screen flex">
-  <aside class="w-60 bg-slate-900 text-slate-100 flex-shrink-0 flex flex-col min-h-screen p-4">
-    <div class="mb-6">
-      <div class="text-lg font-bold tracking-tight">Inquiry Intelligence</div>
-      <div class="text-xs text-slate-400">Jev 工业询盘分拣工作台</div>
+<body class="app-body min-h-screen flex">
+  <aside class="app-sidebar w-64 flex-shrink-0 flex flex-col min-h-screen">
+    <div class="app-brand">
+      <div class="app-logo" aria-hidden="true">IO</div>
+      <div>
+        <div class="app-brand-name">InquiryOS</div>
+        <div class="app-brand-sub">MachineryAEO 询盘工作台</div>
+      </div>
     </div>
-    <nav class="space-y-1 text-sm flex-1">
-      <a href="/" class="flex items-center justify-between px-3 py-2 rounded-lg {% if active_nav == 'dashboard' %}bg-blue-600 text-white{% else %}hover:bg-slate-800 text-slate-200{% endif %}">Dashboard</a>
-      <a href="/inquiries" class="flex items-center justify-between px-3 py-2 rounded-lg {% if active_nav == 'inquiries' %}bg-blue-600 text-white{% else %}hover:bg-slate-800 text-slate-200{% endif %}">All Inquiries</a>
-      <a href="/review-queue" class="flex items-center justify-between px-3 py-2 rounded-lg {% if active_nav == 'review_queue' %}bg-blue-600 text-white{% else %}hover:bg-slate-800 text-slate-200{% endif %}">
-        <span>Review Queue</span><span class="badge badge-pending_review">{{ pending_badge }}</span>
+    <nav class="app-nav text-sm flex-1">
+      <div class="app-nav-group">询盘</div>
+      <a href="/" class="app-nav-link {% if active_nav == 'dashboard' %}is-active{% endif %}"><span>Dashboard 概览</span></a>
+      <a href="/inquiries" class="app-nav-link {% if active_nav == 'inquiries' %}is-active{% endif %}"><span>All Inquiries 全部询盘</span></a>
+      <a href="/review-queue" class="app-nav-link {% if active_nav == 'review_queue' %}is-active{% endif %}">
+        <span>Review Queue 待复核</span><span class="app-nav-count">{{ pending_badge }}</span>
       </a>
-      <a href="/crm-sync" class="flex items-center justify-between px-3 py-2 rounded-lg {% if active_nav == 'crm_sync' %}bg-blue-600 text-white{% else %}hover:bg-slate-800 text-slate-200{% endif %}">
-        <span>CRM Sync</span><span class="badge badge-approved">{{ sync_badge }}</span>
+      <div class="app-nav-group">分析与反馈</div>
+      <a href="/feedback" class="app-nav-link {% if active_nav == 'feedback' %}is-active{% endif %}"><span>Feedback 人工反馈</span></a>
+      <a href="/analytics" class="app-nav-link {% if active_nav == 'analytics' %}is-active{% endif %}"><span>Analytics 分析</span></a>
+      <div class="app-nav-group">连接与设置</div>
+      <a href="/crm-sync" class="app-nav-link {% if active_nav == 'crm_sync' %}is-active{% endif %}">
+        <span>CRM Sync</span><span class="app-nav-count">{{ sync_badge }}</span>
       </a>
-      <a href="/feedback" class="flex items-center justify-between px-3 py-2 rounded-lg {% if active_nav == 'feedback' %}bg-blue-600 text-white{% else %}hover:bg-slate-800 text-slate-200{% endif %}">Feedback 人工反馈</a>
-      <a href="/analytics" class="flex items-center justify-between px-3 py-2 rounded-lg {% if active_nav == 'analytics' %}bg-blue-600 text-white{% else %}hover:bg-slate-800 text-slate-200{% endif %}">Analytics</a>
-      <a href="/settings" class="flex items-center justify-between px-3 py-2 rounded-lg {% if active_nav == 'settings' %}bg-blue-600 text-white{% else %}hover:bg-slate-800 text-slate-200{% endif %}">Settings</a>
+      <a href="/connections" class="app-nav-link {% if active_nav == 'connections' %}is-active{% endif %}"><span>Connections 连接与授权</span></a>
+      <a href="/settings" class="app-nav-link {% if active_nav == 'settings' %}is-active{% endif %}"><span>Settings 设置</span></a>
     </nav>
-    <div class="text-xs text-slate-400 border-t border-slate-800 pt-3">非商用预览 · 分类准确率未评测</div>
+    <div class="app-sidebar-foot">个人使用 · 非商用<br/>分类准确率未评测</div>
   </aside>
   <div class="flex-1 flex flex-col min-w-0">
-    <header class="bg-white border-b border-slate-200 px-6 py-3 flex items-center justify-between">
+    <header class="app-topbar flex items-center justify-between">
       <div class="flex items-center gap-2 text-xs">
         <span class="badge badge-pending_review">AI: {{ decision_mode | upper }} 模式</span>
         <span class="badge badge-medium">CRM: {{ hubspot_mode | upper }} 模式（仅 Mock / Dry-Run）</span>
       </div>
-      <a href="/inquiries#import-panel" class="px-3 py-1.5 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700">+ 导入询盘</a>
+      <a href="/inquiries#import-panel" class="btn-accent">+ 导入询盘</a>
     </header>
-    <div id="toast-container" class="px-6 pt-3"></div>
-    <main class="p-6 flex-1">{% block content %}{% endblock %}</main>
+    <div id="toast-container" class="px-8 pt-3"></div>
+    <main class="app-main flex-1">{% block content %}{% endblock %}</main>
   </div>
 </body>
 </html>

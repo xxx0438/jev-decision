@@ -74,6 +74,9 @@ def create_app() -> FastAPI:
     from app.web.routes_feedback import router as feedback_router
 
     app.include_router(feedback_router)
+    from app.web.routes_connections import router as connections_router
+
+    app.include_router(connections_router)
 
     static_dir = Path(__file__).resolve().parent / "static"
     if static_dir.exists():

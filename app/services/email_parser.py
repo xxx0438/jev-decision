@@ -589,7 +589,7 @@ def parse_eml_bytes(raw_bytes: bytes, *, filename: str | None = None) -> ParsedE
 
 
 _CSV_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
-    "sender_email": ("sender_email", "email", "from_email", "from", "contact_email", "邮箱", "发件人邮箱", "电子邮件"),
+    "sender_email": ("sender_email", "email", "sender", "from_email", "from", "contact_email", "邮箱", "发件人邮箱", "电子邮件"),
     "sender_name": ("sender_name", "name", "from_name", "contact_name", "full_name", "发件人", "发件人姓名", "联系人", "姓名"),
     "company_name": ("company_name", "company", "organization", "account", "公司", "公司名称", "客户公司"),
     "phone": ("phone", "tel", "telephone", "mobile", "phone_number", "电话", "联系电话", "手机"),

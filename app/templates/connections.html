@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Connections 连接与授权 · InquiryOS{% endblock %}
+{% block content %}
+<div id="connections">
+  <div class="mb-5">
+    <h1 class="text-xl font-bold">Connections 连接与授权</h1>
+    <p class="text-sm text-slate-500 mt-1">连接你自己的邮箱、HubSpot 或模型密钥。每一项都需要你主动勾选确认后才会授权。凭据只加密保存在本机（数据库旁边的 <code>.connections.enc</code>），不会写进安装包、日志或回传的标签包。</p>
+    <p class="text-xs text-slate-500 mt-1">应用不会发送邮件，也不会通过这里写入或修改已有的 HubSpot 记录。</p>
+  </div>
+
+  {% if warning %}<div class="conn-alert conn-warn">{{ warning }}</div>{% endif %}
+  {% if msg %}
+    {% if msg.startswith("error:") %}<div class="conn-alert conn-warn">{{ msg[6:] }}</div>
+    {% elif msg == "connected" %}<div class="conn-alert">已连接并加密保存在本机。</div>
+    {% elif msg == "needs_authorization" %}<div class="conn-alert conn-warn">需要授权：检查没有通过，未保存凭据。详见对应卡片。</div>
+    {% elif msg == "oauth_not_configured" %}<div class="conn-alert conn-warn">授权尚未配置：本机没有设置该邮箱的 OAuth 客户端，没有发起授权，邮箱未连接。</div>
+    {% elif msg == "oauth_callback" %}<div class="conn-alert conn-warn">已收到授权回调，但尚未完成令牌交换，邮箱未连接。</div>
+    {% elif msg == "disconnected" %}<div class="conn-alert">已断开，并删除了本机保存的凭据。</div>
+    {% endif %}
+  {% endif %}
+
+  <div class="conn-grid">
+    {% for c in connections %}
+    <div class="card conn-card" id="conn-{{ c.id }}">
+      <div class="conn-head">
+        <div class="conn-title">{{ c.name }}</div>
+        <span class="conn-status {{ c.status }}">{{ c.status_label }}</span>
+      </div>
+      <div class="conn-note">{{ c.note }}</div>
+      <div class="conn-meta">
+        {% if c.account %}<div>账号：{{ c.account }}</div>{% endif %}
+        {% if c.imap_host %}<div>服务器：{{ c.imap_host }}</div>{% endif %}
+        {% if c.connected_at %}<div>连接时间（UTC）：{{ c.connected_at }}</div>{% endif %}
+        {% if c.detail %}<div>{{ c.detail }}</div>{% endif %}
+      </div>
+
+      {% if c.kind == "oauth" %}
+      <form method="post" action="/connections/oauth/{{ c.id }}" class="conn-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        {% if not c.oauth_configured %}
+        <div class="conn-note">授权尚未配置。需要先在本机配置 {{ "JEV_GMAIL_CLIENT_ID" if c.id == "gmail" else "JEV_OUTLOOK_CLIENT_ID" }}，之后才能跳转到 {{ "Google" if c.id == "gmail" else "Microsoft" }} 登录授权。</div>
+        {% endif %}
+        <label class="flex items-center gap-2" style="display:flex;flex-direction:row"><input type="checkbox" name="confirm" value="yes" /> 我同意授权 InquiryOS 只读访问我的 {{ c.name }} 邮箱</label>
+        <div class="conn-actions">
+          <button type="submit" class="btn-primary" {% if not c.oauth_configured %}disabled{% endif %}>连接 {{ c.name }}</button>
+        </div>
+      </form>
+      {% elif c.id == "imap" %}
+      <form method="post" action="/connections/imap" class="conn-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <label>邮箱类型
+          <select name="preset">
+            {% for k, p in imap_presets.items() %}<option value="{{ k }}">{{ p.label }}{% if p.host %}（{{ p.host }}）{% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <label>IMAP 服务器（选择上方类型时可留空；其他服务器必填）<input type="text" name="host" placeholder="imap.example.com" /></label>
+        <label>端口<input type="number" name="port" value="993" min="1" max="65535" /></label>
+        <label>邮箱地址<input type="text" name="username" autocomplete="off" /></label>
+        <label>授权码 / 应用专用密码<input type="password" name="password" autocomplete="new-password" /></label>
+        <label style="display:flex;flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="confirm" value="yes" /> 我同意 InquiryOS 用这些信息只读连接我的邮箱</label>
+        <div class="conn-actions"><button type="submit" class="btn-primary">检查并连接</button></div>
+      </form>
+      {% else %}
+      <form method="post" action="/connections/token/{{ c.id }}" class="conn-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <label>{{ "HubSpot Private App 访问令牌" if c.id == "hubspot" else "模型 API 密钥" }}<input type="password" name="secret" autocomplete="new-password" /></label>
+        {% if c.id == "hubspot" %}
+        <input type="hidden" name="verify" value="yes" />
+        <div class="conn-note">保存前会向 HubSpot 发送一次只读请求检查令牌。</div>
+        {% endif %}
+        <label style="display:flex;flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="confirm" value="yes" /> 我同意把这个{{ "令牌" if c.id == "hubspot" else "密钥" }}加密保存在本机</label>
+        <div class="conn-actions"><button type="submit" class="btn-primary">保存并连接</button></div>
+      </form>
+      {% endif %}
+
+      {% if c.status == "connected" or c.has_credential %}
+      <form method="post" action="/connections/{{ c.id }}/disconnect" class="conn-actions">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button type="submit" class="btn-secondary">断开并删除本机凭据</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

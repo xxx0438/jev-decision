@@ -89,9 +89,20 @@ def label_return_send(request: Request, csrf_token: str = Form(default="")):
             {"error": "label_return_consent_required", "message": str(exc), "sent": False}, status_code=403
         )
     except lr.LabelReturnError as exc:
+        not_configured = lr.resolve_destination() is None
         if _wants_json(request):
+            if not_configured:
+                return JSONResponse(
+                    {
+                        "error": "label_return_not_configured",
+                        "message": "Label return is not configured: no collection address "
+                        "(JEV_LABEL_RETURN_URL). Nothing was read or sent.",
+                        "sent": False,
+                    },
+                    status_code=409,
+                )
             return JSONResponse({"error": "label_return_error", "message": str(exc), "sent": False}, status_code=400)
-        return _redirect("error")
+        return _redirect("not_configured" if not_configured else "error")
     if _wants_json(request):
         return JSONResponse(result, status_code=200 if result.get("status") != "failed" else 502)
     return _redirect(result.get("status", "error"))

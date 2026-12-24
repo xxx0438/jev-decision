@@ -102,13 +102,17 @@
     <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">最近关闭时间（UTC）</dt><dd>{{ lc.disabled_at or "-" }}</dd></div>
     <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">收集地址</dt><dd>{{ label_return.destination if label_return.destination_configured else "未配置（JEV_LABEL_RETURN_URL）" }}</dd></div>
   </dl>
+  {% if not label_return.destination_configured %}
+  <p class="text-xs text-amber-700 mb-2" id="label-return-not-configured">回传未配置：没有设置收集地址（JEV_LABEL_RETURN_URL），目前没有可用的回传收集服务。即使已同意，点击发送也不会读取或发送任何数据。</p>
+  {% endif %}
   {% set m = label_return_msg %}
   {% if m == "not_confirmed" %}<p class="text-xs text-red-600 mb-2">未勾选确认，标签回传保持关闭。</p>
   {% elif m == "sent" %}<p class="text-xs text-green-700 mb-2">已发送脱敏标签包，接收端已确认保存。</p>
   {% elif m == "blocked" %}<p class="text-xs text-red-600 mb-2">残留标识检查发现问题，未发送。</p>
   {% elif m == "nothing_to_send" %}<p class="text-xs text-amber-700 mb-2">还没有人工复核记录，没有可回传的标签，未发送。</p>
   {% elif m == "failed" %}<p class="text-xs text-red-600 mb-2">发送失败，接收端未确认保存。</p>
-  {% elif m == "error" %}<p class="text-xs text-red-600 mb-2">未发送：请检查收集地址是否已配置。</p>
+  {% elif m == "not_configured" %}<p class="text-xs text-red-600 mb-2">回传未配置：没有设置收集地址，未读取、未发送。</p>
+  {% elif m == "error" %}<p class="text-xs text-red-600 mb-2">未发送：请检查收集地址是否有效。</p>
   {% endif %}
   <div class="flex flex-wrap gap-3 items-center text-sm">
     {% if not label_return.label_return_enabled %}
@@ -120,7 +124,7 @@
     {% else %}
     <form method="post" action="/settings/label-return/send">
       <input type="hidden" name="csrf_token" value="{{ export_csrf_token }}" />
-      <button type="submit" class="px-3 py-1 bg-blue-600 text-white text-xs rounded">发送脱敏标签包</button>
+      <button type="submit" class="px-3 py-1 bg-blue-600 text-white text-xs rounded" {% if not label_return.destination_configured %}disabled title="回传未配置"{% endif %}>发送脱敏标签包</button>
     </form>
     <form method="post" action="/settings/label-return/disable">
       <input type="hidden" name="csrf_token" value="{{ export_csrf_token }}" />
