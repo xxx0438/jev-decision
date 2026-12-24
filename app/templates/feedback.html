@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block content %}
+{% set rep = report %}
+<div class="space-y-4">
+  <div class="flex items-center justify-between">
+    <h1 class="text-2xl font-bold">Feedback 人工反馈</h1>
+    <div class="flex gap-2 text-sm">
+      <a href="/feedback/report.json" class="px-3 py-1.5 border rounded">查看 JSON 报告</a>
+      <a href="/feedback/export.json" class="px-3 py-1.5 bg-blue-600 text-white rounded">导出人工复核标签 (JSON)</a>
+    </div>
+  </div>
+  <div class="card text-sm text-slate-600">
+    <p>这里汇总 app 内的人工复核：复核人批准、修正或拒绝分类。原始预测单独保存，不会被复核改写。复核结果作为人工标签，用来对照 Jev 的原始预测，并找出不一致的记录，供之后人工改进规则。</p>
+    <p class="mt-1">{{ rep.agreement_note }}</p>
+    <p class="mt-1">评测状态：<strong>{{ rep.evaluation_status }}</strong>。导出只下载到本机，不会上传；导出内容标记为人工复核标签，不是经确认的真实评测。系统不会根据复核自动修改分类规则。</p>
+  </div>
+
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+    <div class="card"><div class="text-xs text-slate-500">询盘总数</div><div class="text-xl font-semibold">{{ rep.inquiries_total }}</div></div>
+    <div class="card"><div class="text-xs text-slate-500">已分类询盘</div><div class="text-xl font-semibold">{{ rep.inquiries_classified }}</div></div>
+    <div class="card"><div class="text-xs text-slate-500">已人工复核询盘</div><div class="text-xl font-semibold">{{ rep.inquiries_reviewed }}</div></div>
+    <div class="card"><div class="text-xs text-slate-500">复核结论：批准 / 仅修正 / 拒绝</div><div class="text-xl font-semibold">{{ rep.reviews_by_last_action.approve }} / {{ rep.reviews_by_last_action.override_only }} / {{ rep.reviews_by_last_action.reject }}</div></div>
+  </div>
+
+  <div class="card">
+    <h2 class="text-base font-semibold mb-2">与已记录人工复核的一致率</h2>
+    {% if not rep.has_human_labels %}
+      <p class="text-sm text-amber-700">{{ rep.message }}</p>
+      {% if rep.has_human_reviews %}<p class="text-xs text-slate-500 mt-1">已复核 {{ rep.inquiries_reviewed }} 条，但其中没有可用于比对的人工标签。</p>{% endif %}
+    {% else %}
+      <p class="text-sm">逐字段一致：<strong>{{ rep.field_labels_agreed }} / {{ rep.field_labels_scored }}</strong>（{{ '%.1f'|format(rep.agreement_with_human_reviews * 100) }}%，与已记录人工复核的一致率，不是准确率）。全部比对字段都一致的记录：{{ rep.exact_match_records }} / {{ rep.records_scored }}。</p>
+      <table class="w-full text-sm mt-3">
+        <thead><tr class="text-left text-xs text-slate-500"><th>字段</th><th>有人工标签</th><th>与预测一致</th><th>人工修正过</th><th>一致率（与人工复核）</th></tr></thead>
+        <tbody>
+        {% for f in rep.per_field %}
+          <tr class="border-t"><td class="py-1">{{ f.field_label }} <span class="text-xs text-slate-400">{{ f.field }}</span></td><td>{{ f.labeled }}</td><td>{{ f.agreed }}</td><td>{{ f.corrected }}</td><td>{% if f.agreement is none %}<span class="text-slate-400">无人工标签</span>{% else %}{{ '%.1f'|format(f.agreement * 100) }}%{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2 class="text-base font-semibold mb-2">不一致的字段 ({{ rep.mismatches | length }})</h2>
+    {% if rep.mismatches %}
+    <table class="w-full text-sm">
+      <thead><tr class="text-left text-xs text-slate-500"><th>询盘</th><th>字段</th><th>Jev 原始预测</th><th>人工复核结果</th><th>复核人</th><th>复核时间</th></tr></thead>
+      <tbody>
+      {% for m in rep.mismatches %}
+        <tr class="border-t"><td class="py-1"><a class="text-blue-600" href="/inquiries/{{ m.inquiry_id }}">#{{ m.inquiry_id }}</a> {{ m.subject }}</td><td>{{ m.field_label }}</td><td>{{ m.prediction }}</td><td>{{ m.human_label }}</td><td>{{ m.reviewer_name }}</td><td>{{ m.reviewed_at | utc8 }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="text-sm text-slate-400">{% if rep.has_human_labels %}已比对的字段中没有不一致。{% else %}没有可列出的不一致记录。{% endif %}</p>{% endif %}
+  </div>
+
+  <div class="card">
+    <h2 class="text-base font-semibold mb-2">已复核记录 ({{ rep.records | length }})</h2>
+    {% if rep.records %}
+    <table class="w-full text-sm">
+      <thead><tr class="text-left text-xs text-slate-500"><th>询盘</th><th>最后复核动作</th><th>复核人</th><th>复核时间</th><th>人工修正字段</th><th>计入一致率</th></tr></thead>
+      <tbody>
+      {% for r in rep.records %}
+        <tr class="border-t"><td class="py-1"><a class="text-blue-600" href="/inquiries/{{ r.inquiry_id }}">#{{ r.inquiry_id }}</a> {{ r.subject }}</td><td>{{ r.last_action }}</td><td>{{ r.reviewer_name }}</td><td>{{ r.reviewed_at | utc8 }}</td><td>{{ r.human_corrections.keys() | list | join(', ') or '-' }}</td><td>{% if r.field_results %}是（{{ r.field_results | length }} 个字段）{% else %}否：{{ r.excluded_reason or '-' }}{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="text-sm text-slate-400">还没有人工复核记录。</p>{% endif %}
+  </div>
+</div>
+{% endblock %}
