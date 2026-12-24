@@ -37,6 +37,7 @@ import os
 import re
 import signal
 import socket
+import stat
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -94,9 +95,19 @@ def _token(env: Mapping[str, str], name: str) -> Optional[str]:
     value = (env.get(name) or "").strip()
     if not value:
         return None
+    if is_placeholder_token(value):
+        raise CollectorConfigError(
+            f"{name} is still an example placeholder (starts with 'replace-with'). "
+            "Replace it with a random token before starting."
+        )
     if len(value) < MIN_TOKEN_LENGTH:
         raise CollectorConfigError(f"{name} must be at least {MIN_TOKEN_LENGTH} characters.")
     return value
+
+
+def is_placeholder_token(value: str) -> bool:
+    """True for the placeholder values shipped in env examples, e.g. replace-with-a-random-token-..."""
+    return value.strip().lower().startswith("replace-with")
 
 
 class CollectorConfig:
@@ -319,8 +330,34 @@ class _CollectorServer(ThreadingHTTPServer):
         super().__init__(address, handler)
 
 
+def tighten_store_dir(store_dir: Path) -> bool:
+    """Restrict an existing store directory owned by this process to 0700.
+
+    mkdir_private only sets 0700 on directories it creates, so a store directory created
+    earlier (for example with mkdir, mode 0755) would stay readable by other local users.
+    Only the directory itself is changed, only when this process owns it, and never through
+    a symlink. Returns True if the mode was changed.
+    """
+    if os.name != "posix":
+        return False
+    try:
+        st = os.lstat(store_dir)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
+        return False
+    if stat.S_IMODE(st.st_mode) & 0o077 == 0:
+        return False
+    try:
+        os.chmod(store_dir, 0o700)
+    except OSError:
+        return False
+    return True
+
+
 def make_collector(config: CollectorConfig) -> ThreadingHTTPServer:
     mkdir_private(config.store_dir)
+    tighten_store_dir(config.store_dir)
     probe = config.store_dir / ".write-check"
     try:
         probe.write_bytes(b"")

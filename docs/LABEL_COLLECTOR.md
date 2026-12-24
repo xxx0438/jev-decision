@@ -27,8 +27,8 @@ python3 -m jev label-collector
 | `JEV_COLLECTOR_HOST` | `127.0.0.1` | 监听地址。放在平台路由或反向代理后面时设为 `0.0.0.0`。 |
 | `JEV_COLLECTOR_PORT` / `PORT` | `8765` | 监听端口。`JEV_COLLECTOR_PORT` 优先于平台提供的 `PORT`。 |
 | `JEV_COLLECTOR_MAX_BYTES` | `20971520`（20 MiB） | 请求体上限，超过返回 413，且不读取请求体。 |
-| `JEV_COLLECTOR_ADMIN_TOKEN` | 未设置 | 至少 16 个字符。设置后才能用管理令牌列出和下载已存标签包；未设置时管理接口一律返回 404。 |
-| `JEV_COLLECTOR_INGEST_TOKEN` | 未设置 | 共享写入令牌，至少 16 个字符。**启动时必须设置**，否则拒绝启动（退出码 2）。 |
+| `JEV_COLLECTOR_ADMIN_TOKEN` | 未设置 | 至少 16 个字符，不能是 `replace-with` 占位符。设置后才能用管理令牌列出和下载已存标签包；未设置时管理接口一律返回 404。 |
+| `JEV_COLLECTOR_INGEST_TOKEN` | 未设置 | 共享写入令牌，至少 16 个字符。**启动时必须设置**，否则拒绝启动（退出码 2）。以 `replace-with` 开头的占位符也会被拒绝。 |
 | `JEV_COLLECTOR_ALLOW_OPEN_INGEST` | 未设置 | 只用于本机回环测试：设为 `true` 且没有写入令牌时允许不带令牌写入。监听地址不是回环地址时拒绝启动。服务器上不要设置。 |
 | `JEV_COLLECTOR_READ_TIMEOUT_SEC` | `30` | 单个连接的读取超时。 |
 | `JEV_COLLECTOR_DEPLOYED` | 未设置 | 只有在运维确认部署并验证后才设为 `true`，健康检查才会报告 `deployed_cloud_service: true`。 |
@@ -60,7 +60,7 @@ python3 -m jev label-collector
 - 401：配置了写入令牌但请求没有带正确的 `Authorization: Bearer`。
 - 409：同一个 `package_id` 但内容不同。
 
-存储：每个标签包保存为 `<UTC 时间>-<package_id>.json`，并在 `received.jsonl` 追加一行索引。目录权限 0700，文件权限 0600。响应不返回服务器上的文件名。
+存储：每个标签包保存为 `<UTC 时间>-<package_id>.json`，并在 `received.jsonl` 追加一行索引。目录权限 0700，文件权限 0600。启动时，如果存储目录事先已存在、属于运行收集服务的用户、并且组或其他用户有权限，会收紧为 0700（不跟随符号链接；不属于该用户的目录不会改动）。响应不返回服务器上的文件名。
 收到 SIGTERM 或 SIGINT 时正常退出。日志不记录请求头、请求体或令牌（默认不输出访问日志）。
 
 ## 写入令牌与现有发送端

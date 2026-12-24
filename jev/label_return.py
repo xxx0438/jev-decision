@@ -18,7 +18,10 @@ Rules implemented here:
 - Nothing is sent automatically: a send happens only when the user (app button, MCP tool call,
   or CLI) asks for it while consent is on. If the residual identifier check finds anything, or
   de-identification is not confirmed, nothing is sent.
-- The destination URL is configurable (JEV_LABEL_RETURN_URL or an explicit argument). There is
+- The destination URL is configurable (JEV_LABEL_RETURN_URL, or an explicit argument for the CLI
+  and library callers run by the local operator). The MCP tool jev_label_return_send takes no
+  destination argument: it sends only to JEV_LABEL_RETURN_URL and refuses a call that passes
+  destination_url, without contacting any address. There is
   no default destination. The local receiver in this module is for end-to-end testing; it is
   NOT a deployed cloud service.
 - Turning return off stops later sends. It cannot recall packages already sent.
@@ -30,6 +33,7 @@ The package says so and does not claim full de-identification.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import sqlite3
@@ -262,7 +266,28 @@ def check_destination(url: str) -> str:
         raise LabelReturnError("Label return destination must be an http:// or https:// URL.")
     if parts.username or parts.password:
         raise LabelReturnError("Label return destination must not contain a user name or password.")
+    if parts.scheme == "http" and not is_loopback_host(parts.hostname):
+        raise LabelReturnError(
+            "Label return destination must use https:// unless it is a local test address "
+            "(localhost, 127.0.0.0/8 or ::1). Nothing was read or sent."
+        )
     return url
+
+
+def is_loopback_host(host: Optional[str]) -> bool:
+    """True for localhost (without a trailing dot), 127.0.0.0/8 and ::1 (local test receivers)."""
+    if not host:
+        return False
+    # A trailing dot makes an absolute DNS name ("localhost."). It is not matched by the
+    # localhost entry in /etc/hosts and may resolve off-host, so it is not treated as loopback.
+    # Only surrounding whitespace and case are normalized.
+    h = host.strip().lower()
+    if h == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
 
 
 def display_destination(url: Optional[str]) -> Optional[str]:
