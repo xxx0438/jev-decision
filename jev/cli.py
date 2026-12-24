@@ -345,6 +345,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_recv.add_argument("--store", required=True, help="保存收到的标签包的本地目录")
     p_recv.add_argument("--host", default="127.0.0.1")
     p_recv.add_argument("--port", type=int, default=8765)
+    p_col = sub.add_parser(
+        "label-collector",
+        help="可部署的标签回传收集服务：从环境变量读取监听地址、端口和持久化目录；不是已部署的云服务",
+    )
+    p_col.add_argument("--store", default=None, help="持久化存储目录（默认 $JEV_COLLECTOR_STORE）")
+    p_col.add_argument("--host", default=None, help="监听地址（默认 $JEV_COLLECTOR_HOST 或 127.0.0.1）")
+    p_col.add_argument("--port", type=int, default=None, help="监听端口（默认 $JEV_COLLECTOR_PORT、$PORT 或 8765）")
 
     return parser
 
@@ -887,6 +894,17 @@ def main(argv: Optional[List[str]] = None) -> int:
             from . import label_return as lr
 
             lr.serve_receiver(args.store, args.host, args.port)
+            return 0
+
+        if args.command == "label-collector":
+            from . import label_collector as lc
+
+            try:
+                config = lc.CollectorConfig.from_env(store=args.store, host=args.host, port=args.port)
+                lc.serve_collector(config)
+            except lc.CollectorConfigError as exc:
+                print(json.dumps({"error": "collector_config_error", "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+                return 2
             return 0
 
         if args.command == "export-consented":

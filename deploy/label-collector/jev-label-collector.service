@@ -1,0 +1,31 @@
+# systemd unit for a Linux VM. Copy to /etc/systemd/system/, then:
+#   sudo useradd --system --home /var/lib/jev-label-collector jevcollector
+#   sudo install -d -o jevcollector -g jevcollector -m 0700 /var/lib/jev-label-collector
+#   sudo systemctl enable --now jev-label-collector
+# Put secrets in /etc/jev-label-collector.env (mode 0600), not in this unit.
+[Unit]
+Description=Jev consented label-return collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jevcollector
+Group=jevcollector
+WorkingDirectory=/opt/jev-label-collector
+Environment=JEV_COLLECTOR_STORE=/var/lib/jev-label-collector
+Environment=JEV_COLLECTOR_HOST=127.0.0.1
+Environment=JEV_COLLECTOR_PORT=8765
+EnvironmentFile=-/etc/jev-label-collector.env
+ExecStart=/usr/bin/python3 -m jev label-collector
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/jev-label-collector
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

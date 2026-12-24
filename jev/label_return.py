@@ -54,6 +54,7 @@ CONSENT_SCHEMA = "jev-label-return-consent-v1"
 PACKAGE_FORMAT = "jev-consented-label-return-v1"
 PURPOSE_VERSION = "label-return-purpose-v1"
 DESTINATION_ENV = "JEV_LABEL_RETURN_URL"
+INGEST_TOKEN_ENV = "JEV_LABEL_RETURN_TOKEN"
 RECEIVER_PATH = "/v1/label-packages"
 MAX_PACKAGE_BYTES = 20 * 1024 * 1024
 
@@ -665,6 +666,10 @@ def send_labels(
         method="POST",
         headers={"Content-Type": "application/json", "X-Jev-Package-Id": package["package_id"]},
     )
+    # Optional shared ingest token for a collector that requires one. Not sent unless configured.
+    ingest_token = (os.environ.get(INGEST_TOKEN_ENV) or "").strip()
+    if ingest_token:
+        req.add_header("Authorization", f"Bearer {ingest_token}")
     opener = urllib.request.build_opener(_NoRedirect)
     try:
         with opener.open(req, timeout=timeout_sec) as resp:

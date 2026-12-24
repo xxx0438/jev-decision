@@ -1,0 +1,9 @@
+# TLS termination in front of the collector (Caddy obtains certificates automatically).
+# Replace the hostname with the collector's own hostname. Do not use machineryaeo.com.
+labels.example.org {
+    # Limit request bodies at the proxy too (collector default is 20 MiB).
+    request_body {
+        max_size 20MB
+    }
+    reverse_proxy 127.0.0.1:8765
+}
