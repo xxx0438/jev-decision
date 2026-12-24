@@ -158,7 +158,9 @@ def test_company_override_is_scoped_to_reviewed_inquiry(client):
     original = da0["company"]["name"]
     assert client.post(f"/api/v1/inquiries/{a}/review", json={"action": "approve"}).status_code == 200
     assert _sync(client, a).status_code == 200
-    assert _last_payload(client, a)["company"]["name"] == original
+    # 2026-12-24 起：A 没有写明公司名，公司名只是按域名推导的占位名，不再写入 HubSpot 载荷。
+    assert original.lower() == "shared co"
+    assert _last_payload(client, a)["company"] is None
 
     r = client.post(
         f"/api/v1/inquiries/{b}/review",
@@ -176,8 +178,8 @@ def test_company_override_is_scoped_to_reviewed_inquiry(client):
     assert again.status_code == 200, again.text
     res = again.json()["results"][0]
     assert res["idempotent_replay"] is True
-    assert res["request_payload_sanitized"]["company"]["name"] == original
-    assert res["request_payload_sanitized"]["contact"]["company"] == original
+    assert res["request_payload_sanitized"]["company"] is None
+    assert not res["request_payload_sanitized"]["contact"].get("company")
 
     # B 自己的覆盖生效，并且按 M1 规则需要（重新）批准后才能同步。
     db_ = _detail(client, b)
@@ -188,10 +190,12 @@ def test_company_override_is_scoped_to_reviewed_inquiry(client):
     assert pb["company"]["name"] == "Hijacked Name Ltd"
     assert pb["contact"]["company"] == "Hijacked Name Ltd"
 
-    # A 再次同步仍是原公司名。
+    # A 再次同步仍不带公司，B 的覆盖不会进入 A 的载荷。
     again = _sync(client, a)
     assert again.status_code == 200
-    assert again.json()["results"][0]["request_payload_sanitized"]["company"]["name"] == original
+    pa = again.json()["results"][0]["request_payload_sanitized"]
+    assert pa["company"] is None
+    assert "Hijacked Name Ltd" not in str(pa)
 
 
 def test_company_override_on_approved_inquiry_still_requires_reapproval(client):

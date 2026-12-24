@@ -24,7 +24,15 @@ from sqlalchemy.orm import Session
 
 from app.api.errors import AppError
 from app.config import Settings, get_settings
-from app.db.models import Classification, Company, Contact, HubSpotSyncLog, Inquiry, ReviewHistory
+from app.db.models import (
+    Classification,
+    Company,
+    Contact,
+    HubSpotSyncLog,
+    Inquiry,
+    InquiryCompanyNameSource,
+    ReviewHistory,
+)
 from app.services.hubspot_mapping import build_hubspot_write_plan, resolve_hubspot_write_plan
 from app.services.inquiry_pipeline import build_effective_decision
 
@@ -50,6 +58,112 @@ def _is_domain_style_name(name: str | None, domain: str | None) -> bool:
     stem = domain.split(".")[0]
     candidates = {domain.lower(), stem.lower(), re.sub(r"[-_]+", " ", stem).strip().title().lower()}
     return name.strip().lower() in candidates
+
+
+def _domain_derived_candidates(domain: str | None) -> set[str]:
+    """域名可能推导出的占位公司名（小写）。"""
+    if not domain:
+        return set()
+    d = domain.strip().lower()
+    stem = d.split(".")[0]
+    return {d, stem, re.sub(r"[-_]+", " ", stem).strip().title().lower()}
+
+
+_EMAIL_IN_TEXT_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_CSV_COMPANY_ALIASES = frozenset({"company_name", "company", "organization", "account", "公司", "公司名称", "客户公司"})
+
+
+def _norm_key(name: Any) -> str:
+    return re.sub(r"[\s\-]+", "_", str(name or "").strip().lower())
+
+
+def _stated_company_texts(inq: Inquiry) -> list[str]:
+    """询盘里可能写有客户公司名的文本（已去掉邮箱地址，避免把邮箱域名误当成写出的公司名）。
+
+    - 正文 body_text：签名或 "Company:" 行里的公司名。
+    - manual_text 原文：可能带 "Company:" 头；原文为空时保存的是 JSON，其中 company_name
+      是解析结果（可能是域名推导的），因此 JSON 形式只取显式的 company 类字段，并且只在
+      CSV 导入时使用（CSV 的原文是原始行）。
+    - eml 原文：完整邮件，去掉邮箱地址后检查。
+    """
+    texts: list[str] = [inq.body_text or ""]
+    raw = inq.raw_content or ""
+    if inq.source_type == "csv_import":
+        try:
+            row = json.loads(raw)
+        except (ValueError, TypeError):
+            row = None
+        if isinstance(row, dict):
+            for k, v in row.items():
+                if _norm_key(k) in _CSV_COMPANY_ALIASES and v is not None:
+                    texts.append(str(v))
+    elif raw.strip().startswith("{"):
+        try:
+            obj = json.loads(raw)
+        except (ValueError, TypeError):
+            obj = None
+        if isinstance(obj, dict):
+            # 原文为空时由解析器生成的 JSON：company_name 可能是域名推导值，不作依据；只看正文。
+            texts.append(str(obj.get("body_text") or ""))
+        else:
+            texts.append(raw)
+    else:
+        texts.append(raw)
+    return [_EMAIL_IN_TEXT_RE.sub(" ", t).lower() for t in texts]
+
+
+def _name_written_in(name: str, texts: list[str]) -> bool:
+    n = name.strip().lower()
+    if not n:
+        return False
+    if re.fullmatch(r"[a-z0-9 .&\-]+", n):
+        pat = re.compile(r"(?<![a-z0-9])" + re.escape(n) + r"(?![a-z0-9])")
+        return any(pat.search(t) for t in texts)
+    return any(n in t for t in texts)
+
+
+def _inquiry_states_company_name(
+    inq: Inquiry,
+    company: Company | None,
+    company_name_override: str | None,
+    company_name_source: str | None = None,
+) -> bool:
+    """该询盘（或审核人）是否真的给出了公司名，而不是只有按邮箱域名推导的占位名。
+
+    company_name_source 是导入时记下的解析来源（inquiry_company_name_sources）：
+    explicit / signature 视为已给出；domain_candidate 表示只是按邮箱域名推导的占位名。
+    旧询盘没有这条记录时，按存下的内容还原：
+    1. 审核人覆盖的公司名视为已给出。
+    2. 没有关联公司时沿用原逻辑。
+    3. 看本询盘自己的公司名：不是域名占位名，视为已给出。
+    4. 本询盘自己的公司名是域名占位名时：若导入时记录的来源是 domain_candidate，视为未给出；
+       旧询盘没有来源记录时，看该名称是否确实写在本询盘原文里（Company 头、签名、CSV 公司列）。
+       同域名其他询盘带来的公司名不算本询盘给出的公司名。
+    """
+    if company_name_override and company_name_override.strip():
+        return True
+    if company is None:
+        return True
+    if company_name_source in {"explicit", "signature"}:
+        return True
+    candidates = _domain_derived_candidates(inq.sender_domain) | _domain_derived_candidates(company.domain)
+    parsed = (inq.parsed_company_name or "").strip()
+    if parsed:
+        if parsed.lower() not in candidates:
+            return True
+        if company_name_source == "domain_candidate":
+            return False
+        if company_name_source in {"explicit", "signature"}:
+            return True
+        return _name_written_in(parsed, _stated_company_texts(inq))
+    # 本询盘没有自己的公司名：沿用原逻辑，只有共享公司名是真实名称时才算有公司名。
+    shared = (company.name or "").strip()
+    return bool(shared) and shared.lower() not in candidates
+
+
+def _stored_company_name_source(session: Session, inquiry_id: int) -> str | None:
+    row = session.get(InquiryCompanyNameSource, inquiry_id)
+    return row.source if row is not None else None
 
 
 def _inquiry_company_name(
@@ -84,14 +198,21 @@ def _build_sanitized_payload(
     contact: Contact | None,
     effective_values: dict[str, Any],
     company_name_override: str | None = None,
+    company_name_source: str | None = None,
 ) -> dict[str, Any]:
     company_payload = None
+    company_name_missing = False
     if company is not None or inq.parsed_company_name or company_name_override:
-        company_payload = {
-            "name": _inquiry_company_name(inq, company, company_name_override),
-            "domain": company.domain if company else None,
-            "industry": effective_values.get("industry"),
-        }
+        if not _inquiry_states_company_name(inq, company, company_name_override, company_name_source):
+            # 公司名只是按邮箱域名推导出来的占位名：按“缺少公司信息”处理，
+            # 不在 HubSpot 新建用猜测名称命名的公司，也不把它写进联系人的 company 属性。
+            company_name_missing = True
+        else:
+            company_payload = {
+                "name": _inquiry_company_name(inq, company, company_name_override),
+                "domain": company.domain if company else None,
+                "industry": effective_values.get("industry"),
+            }
     full_name = (contact.full_name if contact else inq.sender_name) or ""
     parts = full_name.strip().split(None, 1) if full_name.strip() else []
     firstname = parts[0] if parts else ""
@@ -114,6 +235,9 @@ def _build_sanitized_payload(
         "contact": contact_payload,
         "associate_contact_to_company": company_payload is not None,
     }
+    if company_name_missing:
+        payload["company_name_missing"] = True
+        payload["sender_email_domain"] = inq.sender_domain
     payload["hubspot_write_plan"] = build_hubspot_write_plan(payload)
     return payload
 
@@ -422,7 +546,12 @@ def sync_inquiries_to_hubspot(
         ).scalars().all()
         eff = build_effective_decision(latest_cls, list(reviews))["effective_values"]
         sanitized = _build_sanitized_payload(
-            inq, company, contact, eff, _inquiry_company_name_override(list(reviews))
+            inq,
+            company,
+            contact,
+            eff,
+            _inquiry_company_name_override(list(reviews)),
+            _stored_company_name_source(session, inq.id),
         )
         base_key = _base_idempotency_key(inq.id, sanitized, sync_mode, dry_run)
 

@@ -240,7 +240,8 @@ def test_later_email_does_not_rename_company_of_approved_inquiry(client):
     f = _ingest(client, "f@sigmetals.com", "Please quote 300 pcs.")
     _approve(client, f)
     _, p0 = _sync_payload(client, f)
-    assert p0["company"]["name"] == "Sigmetals"
+    # 2026-12-24 起：F 没有写明公司名（"Sigmetals" 是按域名推导的占位名），载荷不带公司。
+    assert p0["company"] is None
 
     g = _ingest(client, "g@sigmetals.com", SIG)
     df = _detail(client, f)
@@ -248,8 +249,8 @@ def test_later_email_does_not_rename_company_of_approved_inquiry(client):
     assert (df["review_status"], df["sync_status"]) == ("approved", "synced")
     res, p1 = _sync_payload(client, f)
     assert res.get("idempotent_replay") is True
-    assert p1["company"]["name"] == "Sigmetals"
-    assert p1["contact"]["company"] == "Sigmetals"
+    assert p1["company"] is None
+    assert not p1["contact"].get("company")
 
     # 后来的询盘自己写明的公司名仍用于它自己的同步载荷
     assert _detail(client, g)["parsed_company_name"] == "Signature Metals GmbH"
@@ -263,7 +264,8 @@ def test_later_email_does_not_rename_company_of_approved_unsynced_inquiry(client
     _approve(client, f)
     _ingest(client, "g@sigmetals3.com", SIG)
     _, p = _sync_payload(client, f)
-    assert p["company"]["name"] == "Sigmetals3"
+    # 2026-12-24 起：F 自己没有写明公司名，后来的邮件带来的名称也不写进 F 的载荷。
+    assert p["company"] is None
 
 
 def test_later_email_still_names_company_before_any_approval(client):
@@ -272,7 +274,10 @@ def test_later_email_still_names_company_before_any_approval(client):
     assert _detail(client, f)["company"]["name"] == "Pending Metals GmbH"
     _approve(client, f)
     _, p = _sync_payload(client, f)
-    assert p["company"]["name"] == "Pending Metals GmbH"
+    # 2026-12-24 起：共享公司名在本地仍被后来的签名补全（上面已检查），
+    # 但 F 自己没有写明公司名，所以 F 的 HubSpot 载荷不带公司。
+    assert _detail(client, f)["parsed_company_name"] == "Pendingmetals"
+    assert p["company"] is None
 
 
 def test_first_email_company_name_from_signature_is_kept(client):

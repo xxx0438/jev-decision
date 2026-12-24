@@ -285,6 +285,25 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
 
+class InquiryCompanyNameSource(Base):
+    """询盘公司名的来源（2026-12-24 HubSpot 复测后新增）。
+
+    source 为解析器给出的 explicit / signature / domain_candidate / none。
+    domain_candidate 表示公司名不是询盘写明的，而是按发件邮箱域名推导出来的占位名；
+    HubSpot 同步据此把该询盘当作“缺少公司信息”处理。
+    单独建表而不改 inquiries 表，这样已有数据库在启动时只需新建这张表，不需要迁移旧表。
+    本表启用前导入的旧询盘没有记录，同步时退回到按原文判断。
+    """
+
+    __tablename__ = "inquiry_company_name_sources"
+
+    inquiry_id: Mapped[int] = mapped_column(
+        ForeignKey("inquiries.id", ondelete="CASCADE"), primary_key=True
+    )
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utcnow)
+
+
 # ---------------------------------------------------------------------------
 # 追加保护触发器（SQLite）
 # ---------------------------------------------------------------------------

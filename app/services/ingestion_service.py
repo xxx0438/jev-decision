@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.db.models import Classification, Inquiry
+from app.db.models import Classification, Inquiry, InquiryCompanyNameSource
 from app.services.deduplication import find_duplicate_inquiry, upsert_company_and_contact
 from app.services.email_parser import ParsedEmail
 from app.services.inquiry_pipeline import classify_inquiry
@@ -61,6 +61,13 @@ def ingest_parsed_email(
         sync_status="not_synced",
     )
     session.add(inquiry)
+    session.flush()
+    session.add(
+        InquiryCompanyNameSource(
+            inquiry_id=inquiry.id,
+            source=getattr(parsed, "company_name_source", None) or "none",
+        )
+    )
     session.flush()
 
     cls: Classification | None = None
