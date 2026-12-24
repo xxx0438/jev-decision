@@ -206,6 +206,12 @@ python3 -m jev inquiries audit  --db data/inquiryos.db [--id 1] [--format json|j
   database is first saved as `<db>.pre-restore-<UTC timestamp>`. Stop `serve` before restoring.
   If `--db` is a symbolic link (including a dangling one), restore refuses with an error and changes neither the
   link nor its target; pass the real database file path instead.
+  If the target database file has more than one hard link, restore still succeeds, but only the name given to
+  `--db` is replaced. Other hard link names of the same database keep pointing to the old, pre-restore content,
+  and later writes through those names do not reach the restored file. In that case the result JSON contains
+  `warnings` and `hard_links_before_restore` (link count before restore, and other hard link names found in the
+  same directory; names in other directories cannot be listed), and the CLI prints a line starting with
+  `WARNING:` to stderr. A normal restore of a file with a single link is unchanged and prints no warning.
 - `check`, `backup`, and `restore` never create the database as a side effect; a missing file is an error.
 - A database file that is not SQLite, or cannot be written, fails with a JSON `InquiryStoreError` and exit code 2
   on the CLI (no traceback). The local web/API returns HTTP 503 `database_unavailable` instead of dropping the connection.

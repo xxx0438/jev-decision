@@ -437,6 +437,9 @@ def _run_inquiries_command(args: argparse.Namespace) -> int:
         if guard.operator is not None:
             result["operator"] = guard.operator.name
         print(json.dumps(result, ensure_ascii=False, indent=2))
+        if args.inquiries_command == "restore":
+            for warning in result.get("warnings") or []:
+                print(f"WARNING: {warning}", file=sys.stderr)
         return 0
     import_guard = None
     if args.inquiries_command in ("import", "load-demo"):

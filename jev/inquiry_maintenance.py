@@ -520,6 +520,27 @@ def _sqlite_exclusive_busy(dest: Path) -> bool:
     return busy
 
 
+def _hard_link_names(dest: Path, st: os.stat_result) -> List[str]:
+    """Best-effort list of other names for the same file, searched in dest's own directory only.
+
+    Hard links in other directories cannot be found this way, so the list may be incomplete;
+    ``st_nlink`` is the authoritative count.
+    """
+    names: List[str] = []
+    base = dest.parent
+    try:
+        for cand in base.iterdir():
+            try:
+                cst = os.lstat(cand)
+            except OSError:
+                continue
+            if cst.st_ino == st.st_ino and cst.st_dev == st.st_dev and os.path.abspath(cand) != os.path.abspath(dest):
+                names.append(str(cand))
+    except OSError:
+        pass
+    return sorted(names)
+
+
 def restore_database(backup: str | Path, db_path: str | Path, *, force: bool = False) -> Dict[str, Any]:
     """Restore the inquiry database from a verified backup.
 
@@ -532,6 +553,11 @@ def restore_database(backup: str | Path, db_path: str | Path, *, force: bool = F
 
     If the target database already exists, ``force`` is required, and the current
     database is first saved next to it as ``<db>.pre-restore-<UTC timestamp>``.
+
+    Restore replaces the directory entry of ``db_path`` with a new file. If the target
+    database has more than one hard link, only the given path is restored; other hard
+    link names keep pointing to the old content. Such a restore still succeeds, and the
+    result then contains a ``warnings`` list and ``hard_links_before_restore``.
     """
     from .inquiry_store import db_lock_path, mkdir_private
 
@@ -589,6 +615,8 @@ def restore_database(backup: str | Path, db_path: str | Path, *, force: bool = F
             ) from exc
 
     saved_previous: Optional[str] = None
+    hard_link_count: Optional[int] = None
+    hard_link_names: List[str] = []
     try:
         if dest.exists():
             others = _other_open_handles(dest)
@@ -604,6 +632,15 @@ def restore_database(backup: str | Path, db_path: str | Path, *, force: bool = F
                     "open (including sqlite3 shells, other tools, and any running Jev service) before "
                     "restoring; the database was not modified."
                 )
+        if dest.exists():
+            # Read the link count before os.replace: afterwards dest is a new file with one link.
+            try:
+                dst_st = os.lstat(dest)
+                hard_link_count = int(dst_st.st_nlink)
+                if hard_link_count > 1:
+                    hard_link_names = _hard_link_names(dest, dst_st)
+            except OSError:
+                hard_link_count = None
         if dest.exists():
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             prev = dest.with_name(f"{dest.name}.pre-restore-{stamp}")
@@ -657,6 +694,19 @@ def restore_database(backup: str | Path, db_path: str | Path, *, force: bool = F
     }
     if legacy:
         result["legacy_unhex_chain_triggers_note"] = _legacy_triggers_note(legacy, context="restore")
+    if hard_link_count is not None and hard_link_count > 1:
+        others = ", ".join(hard_link_names) if hard_link_names else "not found in the same directory"
+        result["warnings"] = [
+            f"The target database {dest} had {hard_link_count} hard links before restore. Only the path given to "
+            f"--db was replaced with the restored database. Other hard link names still point to the old content "
+            f"(the pre-restore file) and are now separate databases: later writes through them do not reach {dest}. "
+            f"Other hard link names found: {others}. Check every other name for this database and restore, replace, "
+            "or remove it as appropriate."
+        ]
+        result["hard_links_before_restore"] = {
+            "count": hard_link_count,
+            "other_names_found": hard_link_names,
+        }
     return result
 
 
