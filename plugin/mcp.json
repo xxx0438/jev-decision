@@ -3,16 +3,8 @@
     "jev-inquiryos": {
       "command": "python3",
       "args": [
-        "-m",
-        "jev",
-        "mcp",
-        "--db",
-        "data/inquiryos.db"
-      ],
-      "cwd": "/path/to/jev-decision",
-      "env": {
-        "JEV_DB_PATH": "data/inquiryos.db"
-      }
+        "/path/to/jev-decision/plugin/run_mcp.py"
+      ]
     }
   }
 }

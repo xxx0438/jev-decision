@@ -271,10 +271,17 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 
 本仓库内置纯标准库 stdio MCP 服务（无需第三方依赖，不绑定公网端口，不连 HubSpot，不发邮件）和本地插件配置清单（见 [`plugin/`](plugin/README.md)，未发布到任何外部插件市场）：
 
-- **启动命令**：
+- **安装与启动**（克隆后）：
   ```bash
-  python3 -m jev mcp --db data/inquiryos.db
+  git clone https://github.com/xxx0438/jev-decision.git
+  cd jev-decision
+  # 可选：导入 100 条标注为 DEMO 的虚构演示询盘（data/ 不在 git 中，首次使用时会创建空数据库）
+  python3 -m jev inquiries load-demo --db data/inquiryos.db
+  # 推荐启动方式：plugin/run_mcp.py 按自身路径定位仓库，客户端从任何工作目录启动都能运行
+  python3 /path/to/jev-decision/plugin/run_mcp.py
   ```
+  `python3 -m jev mcp --db data/inquiryos.db` 仍然可用，但只在工作目录是仓库根目录、或已执行 `python3 -m pip install .` 时可用；MCP 客户端常常不在仓库目录下启动服务，有些客户端还会忽略 `cwd`，此时会报 `No module named jev`。服务在标准输入上等待 JSON-RPC 消息，在终端里直接运行看起来像卡住，这是正常的。
+- **许可证与状态**：Personal Use, Noncommercial；未发布到任何外部市场，Jev 不是可商用版本。
 - **暴露的工具**：`jev_decide`、`jev_classify_inquiry`、`jev_list_inquiries`、`jev_get_inquiry`、`jev_import_inquiry`、`jev_list_schemas`。
 - **客户端配置示例**（Cursor / Claude Desktop，见 [`plugin/mcp.json`](plugin/mcp.json)）：
   ```json
@@ -282,11 +289,7 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
     "mcpServers": {
       "jev-inquiryos": {
         "command": "python3",
-        "args": ["-m", "jev", "mcp", "--db", "data/inquiryos.db"],
-        "cwd": "/path/to/jev-decision",
-        "env": {
-          "JEV_DB_PATH": "data/inquiryos.db"
-        }
+        "args": ["/path/to/jev-decision/plugin/run_mcp.py"]
       }
     }
   }

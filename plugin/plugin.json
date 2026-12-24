@@ -8,12 +8,10 @@
   "entrypoint": {
     "command": "python3",
     "args": [
-      "-m",
-      "jev",
-      "mcp",
-      "--db",
-      "data/inquiryos.db"
+      "plugin/run_mcp.py"
     ],
+    "launcher": "plugin/run_mcp.py",
+    "launcher_note": "plugin/run_mcp.py works from any working directory because it locates the clone from its own path. 'python3 -m jev mcp' only works when the working directory is the repository root or the package is installed.",
     "python_module": "jev.mcp_server"
   },
   "tools": [
@@ -35,5 +33,9 @@
     "basis": "10,000-run synthetic simulation (seed=20261224, 50,519/60,000 exact dimension matches = 0.8420)",
     "probabilities_available": false,
     "is_real_world_accuracy": false
+  },
+  "database": {
+    "default": "data/inquiryos.db (relative to the repository root when started via plugin/run_mcp.py)",
+    "fresh_clone": "data/ is not in git; the database is created empty on first use. Load the built-in DEMO inquiries with: python3 -m jev inquiries load-demo --db data/inquiryos.db"
   }
 }
