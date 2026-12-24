@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.api.errors import AppError
 from app.config import Settings, get_settings
 from app.db.models import Classification, Company, Contact, HubSpotSyncLog, Inquiry, ReviewHistory
+from app.services.hubspot_mapping import build_hubspot_write_plan
 from app.services.inquiry_pipeline import build_effective_decision
 
 logger = logging.getLogger("inquiry_intelligence.hubspot")
@@ -107,12 +108,14 @@ def _build_sanitized_payload(
         "lead_score": inq.current_lead_score,
         "priority": inq.current_priority,
     }
-    return {
+    payload = {
         "inquiry_id": inq.id,
         "company": company_payload,
         "contact": contact_payload,
         "associate_contact_to_company": company_payload is not None,
     }
+    payload["hubspot_write_plan"] = build_hubspot_write_plan(payload)
+    return payload
 
 
 def _base_idempotency_key(inquiry_id: int, payload: dict[str, Any], sync_mode: str, is_dry_run: bool) -> str:
@@ -174,70 +177,88 @@ class HubSpotHttpAdapter:
         contact_id: str | None = None
         association_created = False
 
+        skipped: list[str] = []
+        company_existed = False
+        contact_existed = False
+        plan = payload.get("hubspot_write_plan") or build_hubspot_write_plan(payload)
+
         with httpx.Client(transport=self._transport, timeout=self._timeout_seconds) as client:
-            comp = payload.get("company")
-            if comp:
-                domain = comp.get("domain")
+            comp_plan = plan.get("company")
+            if comp_plan:
+                comp_props = dict(comp_plan.get("properties") or {})
+                domain = comp_props.get("domain")
                 if domain:
+                    match_filter = {"propertyName": "domain", "operator": "EQ", "value": domain}
+                elif comp_props.get("name"):
+                    match_filter = {"propertyName": "name", "operator": "EQ", "value": comp_props["name"]}
+                else:
+                    match_filter = None
+                if match_filter:
                     search_resp, att = self._request(
                         client,
                         "POST",
                         "/crm/v3/objects/companies/search",
-                        {
-                            "filterGroups": [{"filters": [{"propertyName": "domain", "operator": "EQ", "value": domain}]}],
-                            "limit": 1,
-                        },
+                        {"filterGroups": [{"filters": [match_filter]}], "limit": 1},
                     )
                     total_attempts = max(total_attempts, att)
                     if search_resp.status_code >= 400:
                         raise RuntimeError(f"HubSpot company search failed: HTTP {search_resp.status_code}")
                     hits = (search_resp.json() or {}).get("results") or []
                     if hits:
+                        # 已有公司：不更新、不覆盖，只记录匹配
                         company_id = str(hits[0]["id"])
-                        upd_resp, att = self._request(
-                            client,
-                            "PATCH",
-                            f"/crm/v3/objects/companies/{company_id}",
-                            {"properties": {k: v for k, v in comp.items() if v is not None}},
-                        )
-                        total_attempts = max(total_attempts, att)
-                        if upd_resp.status_code >= 400:
-                            raise RuntimeError(f"HubSpot company update failed: HTTP {upd_resp.status_code}")
+                        company_existed = True
+                        skipped.append("company_exists_not_updated")
                 if company_id is None:
                     create_resp, att = self._request(
                         client,
                         "POST",
                         "/crm/v3/objects/companies",
-                        {"properties": {k: v for k, v in comp.items() if v is not None}},
+                        {"properties": comp_props},
                     )
                     total_attempts = max(total_attempts, att)
                     if create_resp.status_code >= 400:
                         raise RuntimeError(f"HubSpot company create failed: HTTP {create_resp.status_code}")
                     company_id = str((create_resp.json() or {})["id"])
 
-            ct = payload["contact"]
-            upsert_resp, att = self._request(
-                client,
-                "POST",
-                "/crm/v3/objects/contacts/batch/upsert",
-                {
-                    "inputs": [
-                        {
-                            "idProperty": "email",
-                            "id": ct["email"],
-                            "properties": {k: v for k, v in ct.items() if v is not None},
-                        }
-                    ]
-                },
-            )
-            total_attempts = max(total_attempts, att)
-            if upsert_resp.status_code >= 400:
-                raise RuntimeError(f"HubSpot contact upsert failed: HTTP {upsert_resp.status_code}")
-            ct_results = (upsert_resp.json() or {}).get("results") or []
-            if ct_results:
-                contact_id = str(ct_results[0]["id"])
+            ct_props = dict((plan.get("contact") or {}).get("properties") or {})
+            email = ct_props.get("email")
+            if email:
+                ct_search, att = self._request(
+                    client,
+                    "POST",
+                    "/crm/v3/objects/contacts/search",
+                    {
+                        "filterGroups": [{"filters": [{"propertyName": "email", "operator": "EQ", "value": email}]}],
+                        "limit": 1,
+                    },
+                )
+                total_attempts = max(total_attempts, att)
+                if ct_search.status_code >= 400:
+                    raise RuntimeError(f"HubSpot contact search failed: HTTP {ct_search.status_code}")
+                ct_hits = (ct_search.json() or {}).get("results") or []
+                if ct_hits:
+                    # 已有联系人：不 upsert、不覆盖，只记录匹配
+                    contact_id = str(ct_hits[0]["id"])
+                    contact_existed = True
+                    skipped.append("contact_exists_not_updated")
+            if contact_id is None:
+                create_ct, att = self._request(
+                    client,
+                    "POST",
+                    "/crm/v3/objects/contacts",
+                    {"properties": ct_props},
+                )
+                total_attempts = max(total_attempts, att)
+                if create_ct.status_code >= 400:
+                    raise RuntimeError(f"HubSpot contact create failed: HTTP {create_ct.status_code}")
+                contact_id = str((create_ct.json() or {})["id"])
 
-            if company_id and contact_id:
+            # 只在公司和联系人都是本次新建时才建立关联，避免改动已有记录的关联关系
+            if company_id and contact_id and (company_existed or contact_existed):
+                skipped.append("association_skipped_existing_record")
+            elif company_id and contact_id:
+
                 assoc_resp, att = self._request(
                     client,
                     "PUT",
@@ -257,6 +278,10 @@ class HubSpotHttpAdapter:
                 "company_id": company_id,
                 "contact_id": contact_id,
                 "association_created": association_created,
+                "company_existed": company_existed,
+                "contact_existed": contact_existed,
+                "skipped": skipped,
+                "warnings": list(plan.get("warnings") or []),
             },
         }
 

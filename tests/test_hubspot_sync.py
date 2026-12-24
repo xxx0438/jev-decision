@@ -134,8 +134,10 @@ def test_http_adapter_retries_on_429_and_503_and_fast_fails_on_401(tmp_path):
                 return httpx.Response(200, json={"results": []})
             if request.url.path.endswith("/companies"):
                 return httpx.Response(201, json={"id": "hs-co-101"})
-            if request.url.path.endswith("/contacts/batch/upsert"):
-                return httpx.Response(200, json={"results": [{"id": "hs-ct-202"}]})
+            if request.url.path.endswith("/contacts/search"):
+                return httpx.Response(200, json={"results": []})
+            if request.url.path.endswith("/objects/contacts"):
+                return httpx.Response(201, json={"id": "hs-ct-202"})
             if "/associations/" in request.url.path:
                 return httpx.Response(200, json={"status": "ok"})
             return httpx.Response(404)
