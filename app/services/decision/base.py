@@ -69,6 +69,36 @@ def truncate_for_decision(
     return clean_subject, truncated_body, True
 
 
+# 单独的 "CNC" / "CNC machined" 等写法（M1，2026-12-24）。
+# 只有在 precision_cnc_machining 已是候选类目时才生效；CNC 指机床本身（CNC machine/lathe/
+# machining center 等）或作为支持、保修、经销等话题出现时不算加工件询盘。
+_CNC_TOKEN_RE = re.compile(r"(?<![a-z0-9])cnc(?![a-z0-9])")
+_CNC_EQUIPMENT_AFTER_RE = re.compile(
+    r"^[\s\-]*(?:machines?|machinery|lathes?|mills?(?![a-z])|routers?|equipment|cent(?:er|re)s?|"
+    r"controllers?|controls?|systems?|tools?\s+(?:holders?|changers?)|spindles?|program\w*|"
+    r"operators?|software|manufacturers?|builders?|brands?|models?|dealers?|suppliers?\s+of\s+machines|"
+    r"(?:machining|milling|turning)\s+cent(?:er|re)s?|机床|加工中心|数控机床|车床|铣床)(?![a-z])"
+)
+_CNC_EQUIPMENT_CONTEXT_RE = re.compile(
+    r"\b(?:sell|selling|buy|buying|purchase|catalog|catalogue|distribut\w*|dealership|spare\s+parts?\s+for|"
+    r"not\s+working|broken|repair\w*|maintenance|warranty|technical\s+support|error\s+code|troubleshoot\w*)\b"
+)
+
+
+def has_cnc_machined_part_signal(text: str) -> bool:
+    """文本是否把 CNC 当作加工工艺/加工件来提（而不是 CNC 机床本身）。"""
+    lower = (text or "").lower()
+    equipment_context = bool(_CNC_EQUIPMENT_CONTEXT_RE.search(lower))
+    for m in _CNC_TOKEN_RE.finditer(lower):
+        rest = lower[m.end():]
+        if _CNC_EQUIPMENT_AFTER_RE.match(rest):
+            continue
+        if equipment_context:
+            continue
+        return True
+    return False
+
+
 def match_taxonomy_option(
     text: str,
     options: list[TaxonomyOption],
@@ -104,6 +134,8 @@ def match_taxonomy_option(
                     score += 3
             elif t in lower_text:
                 score += 4 if len(t) >= 5 else 2
+        if opt.code == "precision_cnc_machining" and score == 0 and has_cnc_machined_part_signal(lower_text):
+            score = 3
         if score > best_score:
             best_score = score
             best_code = opt.code

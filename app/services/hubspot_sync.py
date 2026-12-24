@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.api.errors import AppError
 from app.config import Settings, get_settings
 from app.db.models import Classification, Company, Contact, HubSpotSyncLog, Inquiry, ReviewHistory
-from app.services.hubspot_mapping import build_hubspot_write_plan
+from app.services.hubspot_mapping import build_hubspot_write_plan, resolve_hubspot_write_plan
 from app.services.inquiry_pipeline import build_effective_decision
 
 logger = logging.getLogger("inquiry_intelligence.hubspot")
@@ -130,6 +130,17 @@ def _base_idempotency_key(inquiry_id: int, payload: dict[str, Any], sync_mode: s
     return f"hs-{inquiry_id}-{sync_mode}-{tag}-{digest}"
 
 
+class HubSpotPartialWriteError(RuntimeError):
+    """同步中途失败，但本次已经在 HubSpot 新建了部分记录（例如公司已建、联系人创建失败）。
+
+    partial 记录本次新建的 ID，便于人工核对；Jev 不会自动删除这些记录。
+    """
+
+    def __init__(self, message: str, partial: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.partial = partial
+
+
 class HubSpotHttpAdapter:
     """HubSpot CRM v3/v4 HTTP 适配层（仅在测试注入 MockTransport 时执行 HTTP 契约与重试测试）。"""
 
@@ -173,6 +184,19 @@ class HubSpotHttpAdapter:
                 "当前阶段仅支持 Mock 与 Dry-Run 演练，禁止向真实 HubSpot 写入。",
             )
         total_attempts = 0
+        self.last_partial: dict[str, Any] = {}
+        try:
+            return self._sync(payload)
+        except HubSpotPartialWriteError:
+            raise
+        except Exception as exc:
+            partial = dict(self.last_partial)
+            if partial.get("company_created_id") or partial.get("contact_created_id"):
+                raise HubSpotPartialWriteError(str(exc), partial) from exc
+            raise
+
+    def _sync(self, payload: dict[str, Any]) -> dict[str, Any]:
+        total_attempts = 0
         company_id: str | None = None
         contact_id: str | None = None
         association_created = False
@@ -180,7 +204,10 @@ class HubSpotHttpAdapter:
         skipped: list[str] = []
         company_existed = False
         contact_existed = False
-        plan = payload.get("hubspot_write_plan") or build_hubspot_write_plan(payload)
+        company_created = False
+        contact_created = False
+        plan = resolve_hubspot_write_plan(payload)
+        warnings: list[str] = list(plan.get("warnings") or [])
 
         with httpx.Client(transport=self._transport, timeout=self._timeout_seconds) as client:
             comp_plan = plan.get("company")
@@ -220,6 +247,8 @@ class HubSpotHttpAdapter:
                     if create_resp.status_code >= 400:
                         raise RuntimeError(f"HubSpot company create failed: HTTP {create_resp.status_code}")
                     company_id = str((create_resp.json() or {})["id"])
+                    company_created = True
+                    self.last_partial["company_created_id"] = company_id
 
             ct_props = dict((plan.get("contact") or {}).get("properties") or {})
             email = ct_props.get("email")
@@ -253,10 +282,25 @@ class HubSpotHttpAdapter:
                 if create_ct.status_code >= 400:
                     raise RuntimeError(f"HubSpot contact create failed: HTTP {create_ct.status_code}")
                 contact_id = str((create_ct.json() or {})["id"])
+                contact_created = True
+                self.last_partial["contact_created_id"] = contact_id
 
             # 只在公司和联系人都是本次新建时才建立关联，避免改动已有记录的关联关系
             if company_id and contact_id and (company_existed or contact_existed):
                 skipped.append("association_skipped_existing_record")
+                if contact_created:
+                    # Jev 不建立关联，但 HubSpot 仍可能按新联系人的邮箱域名自动关联到同域名公司
+                    warnings.append(
+                        "association skipped because a matched record already exists; HubSpot may still "
+                        "auto-associate the new contact with a company on its email domain "
+                        "('Create and associate companies with contacts'), so check the contact's company in HubSpot"
+                    )
+            elif contact_created and not company_id:
+                warnings.append(
+                    "no company in payload; if HubSpot's 'Create and associate companies with contacts' "
+                    "setting is on, HubSpot may auto-create or auto-associate a company for the new "
+                    "contact's email domain"
+                )
             elif company_id and contact_id:
 
                 assoc_resp, att = self._request(
@@ -281,7 +325,9 @@ class HubSpotHttpAdapter:
                 "company_existed": company_existed,
                 "contact_existed": contact_existed,
                 "skipped": skipped,
-                "warnings": list(plan.get("warnings") or []),
+                "company_created": company_created,
+                "contact_created": contact_created,
+                "warnings": warnings,
             },
         }
 
@@ -510,6 +556,18 @@ def sync_inquiries_to_hubspot(
                 started_at=started_at,
                 completed_at=datetime.now(timezone.utc),
             )
+            partial = dict(getattr(exc, "partial", None) or {})
+            summary: dict[str, Any] = {"error": err_msg}
+            if partial:
+                summary["partial_write"] = partial
+                summary["partial_write_note"] = (
+                    "records created before the failure were left in HubSpot for manual review; nothing was deleted"
+                )
+                if partial.get("company_created_id") and not partial.get("contact_created_id"):
+                    summary["partial_write_note"] += "; the new company is not linked to a contact by this sync"
+            log.hubspot_company_id = partial.get("company_created_id")
+            log.hubspot_contact_id = partial.get("contact_created_id")
+            log.response_summary = summary
             session.add(log)
             session.flush()
             logger.warning("HubSpot sync failed inquiry=%s mode=%s error=%s", inq.id, sync_mode, err_msg)
