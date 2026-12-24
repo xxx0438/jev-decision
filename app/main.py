@@ -24,6 +24,7 @@ from app.api.routes_reviews import router as reviews_router
 from app.api.routes_settings import router as settings_router
 from app.api.routes_sync import router as sync_router
 from app.web.routes_pages import router as web_router
+from app.web.routes_export_consent import router as export_consent_router
 from app.config import get_settings
 from app.db.session import create_db_engine, init_database, make_session_factory
 from app.logging_config import configure_logging
@@ -66,6 +67,7 @@ def create_app() -> FastAPI:
     app.include_router(analytics_router, prefix="/api/v1")
     app.include_router(settings_router, prefix="/api/v1")
     app.include_router(web_router)
+    app.include_router(export_consent_router)
 
     static_dir = Path(__file__).resolve().parent / "static"
     if static_dir.exists():

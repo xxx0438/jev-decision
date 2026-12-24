@@ -467,6 +467,17 @@ def partial_analytics_body(
     return templates.TemplateResponse(request, "partials/analytics_body.html", {"request": request, "overview": overview})
 
 
+def _export_consent_context(request: Request) -> dict:
+    """Consent status for the settings page. Reads the consent file only, not inquiries."""
+    from app.services.consented_export import consent_db_key
+    from jev import consented_export as ce
+
+    try:
+        return ce.status(consent_db_key(request.app.state.db_engine))
+    except Exception:  # pragma: no cover - settings page must still render
+        return {"consent": {"enabled": False, "agreed": False}, "export_enabled": False, "purpose": ce.PURPOSE, "history": []}
+
+
 @router.get("/settings", response_class=HTMLResponse)
 def page_settings(
     request: Request,
@@ -482,6 +493,8 @@ def page_settings(
             "products": products,
             "weights": weights,
             "default_weights": DEFAULT_SCORING_WEIGHTS,
+            "export_consent": _export_consent_context(request),
+            "export_msg": request.query_params.get("export_msg"),
             "runtime": {
                 "app_env": settings.app_env,
                 "decision_engine_mode": settings.effective_decision_engine_mode,

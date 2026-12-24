@@ -67,7 +67,7 @@ Restart or reload the MCP client after saving the configuration.
 
 ## 5. Check that it works
 
-In the client, ask it to list the Jev tools, then call `jev_list_inquiries`. You should see these six tools: `jev_decide`, `jev_classify_inquiry`, `jev_list_inquiries`, `jev_get_inquiry`, `jev_import_inquiry`, `jev_list_schemas`.
+In the client, ask it to list the Jev tools, then call `jev_list_inquiries`. You should see these eight tools: `jev_decide`, `jev_classify_inquiry`, `jev_list_inquiries`, `jev_get_inquiry`, `jev_import_inquiry`, `jev_export_consent`, `jev_export_deidentified`, `jev_list_schemas`.
 
 ## Exposed MCP Tools
 
@@ -78,6 +78,8 @@ In the client, ask it to list the Jev tools, then call `jev_list_inquiries`. You
 | `jev_list_inquiries` | Search and filter inquiries in the local InquiryOS SQLite store |
 | `jev_get_inquiry` | Get one inquiry with original predictions and human review history stored append-only (trigger-enforced, not cryptographic; can be bypassed by someone who can edit the database file) |
 | `jev_import_inquiry` | Safely import paste / EML / CSV inquiry text into the local SQLite store |
+| `jev_export_consent` | Show the purpose and consent status of the optional de-identified export, agree to turn it on (`agree: true` required), or turn it off. Never opens the inquiry database |
+| `jev_export_deidentified` | Write de-identified structured inquiry data to a local file chosen by the user. Only works after consent; opens the inquiry database read-only; uploads nothing |
 | `jev_list_schemas` | Inspect Jev envelope and scenario schemas |
 
 ## Operator access control
@@ -90,3 +92,19 @@ If an operators file is configured (`JEV_OPERATORS_FILE` in the server environme
 - Does **not** connect or write to HubSpot and does **not** send email.
 - For `inquiry_classification`, the default numeric `confidence` is `0.84`, derived from 10,000 synthetic simulation runs (`seed=20261224`, `50,519/60,000 = 0.8420`). It is **not** real-world accuracy and **not** a calibrated model probability (`probabilities_available` remains `false`).
 - Not published to any external marketplace and not offered as a hosted service.
+
+## Consented de-identified export (off by default)
+
+The optional export writes **de-identified structured inquiry data** (structured fields, Jev classifications, and human review corrections) to a **local file you choose**. It is **off by default**.
+
+- **Purpose.** The export exists so that structured results and human corrections can be reviewed or shared without the original identifiers. It writes a local file only. Nothing is uploaded or sent anywhere. The server does not read the inquiry database for the export unless you agreed and you ask for an export.
+- **Explain.** Call `jev_export_consent` with `{"action": "explain"}`, or run `python3 -m jev export-consent explain`. The MCP `initialize` response also says that export is off by default.
+- **Agree.** Call `jev_export_consent` with `{"action": "agree", "agree": true}`, or run `python3 -m jev export-consent agree --i-agree`. Without the explicit confirmation, export stays off.
+- **Recorded.** Whether and when you agreed or turned it off is stored locally next to the database in `<database>.export-consent.json`, with an append-only history in `<database>.export-consent.jsonl`.
+- **Export.** Call `jev_export_deidentified` with `{"output_path": "/absolute/path/export.json"}`, or run `python3 -m jev export-consented --output /absolute/path/export.json`. If consent is off, the export is refused and the database is not opened. The output file must not already exist.
+- **Turn off.** Call `jev_export_consent` with `{"action": "disable"}`, or run `python3 -m jev export-consent disable`. Later exports are refused until you agree again.
+- **De-identification.** Names, emails, phones, messaging handles, company names, URLs and domains, addresses, order and customer numbers, account details, IP addresses, signatures, and reviewer names are replaced with the placeholders in [`docs/RFQ_LABELING_SPEC.md`](../docs/RFQ_LABELING_SPEC.md) section 2. Sender, company, contact details, source file names, content hashes, database ids, and attachments are not exported. Structured fields, classifications, and human review corrections are kept.
+- **Review before sharing.** Automatic de-identification cannot prove that every name, company name, or address was removed. The file reports a residual identifier check, and a person must review it before it is shared.
+
+The Inquiry Intelligence app offers the same consent and a local download on its Settings page.
+

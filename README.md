@@ -282,7 +282,7 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
   ```
   `python3 -m jev mcp --db data/inquiryos.db` 仍然可用，但只在工作目录是仓库根目录、或已执行 `python3 -m pip install .` 时可用；MCP 客户端常常不在仓库目录下启动服务，有些客户端还会忽略 `cwd`，此时会报 `No module named jev`。服务在标准输入上等待 JSON-RPC 消息，在终端里直接运行看起来像卡住，这是正常的。
 - **许可证与状态**：Personal Use, Noncommercial；未发布到任何外部市场，Jev 不是可商用版本。
-- **暴露的工具**：`jev_decide`、`jev_classify_inquiry`、`jev_list_inquiries`、`jev_get_inquiry`、`jev_import_inquiry`、`jev_list_schemas`。
+- **暴露的工具**：`jev_decide`、`jev_classify_inquiry`、`jev_list_inquiries`、`jev_get_inquiry`、`jev_import_inquiry`、`jev_export_consent`、`jev_export_deidentified`、`jev_list_schemas`。
 - **客户端配置示例**（Cursor / Claude Desktop，见 [`plugin/mcp.json`](plugin/mcp.json)）：
   ```json
   {
@@ -381,3 +381,20 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - 每次 `decide` 在后端对象的 `call_records` / `last_call_record` 中记录时间、尝试次数、重试次数、每次尝试的状态、结果，以及服务方返回的 token 用量。成本只有在服务方响应里直接给出时才记录，否则为 `null`，不会估算价格。记录不写入决策信封，因此信封结构不变。
 - 可选本地日志：默认关闭；设置环境变量 `JEV_LLM_CALL_LOG=/path/to/llm-calls.jsonl`（或传入 `call_log_path`）后，按 `0600` 权限追加写入 JSONL 记录。任何记录和错误文本均不包含 API 密钥，且在存储或显示前会剥离 `base_url` 中的用户信息（userinfo）、查询参数（query-string keys）与片段。
 - 这些记录只在本地假服务上测试过。`llm` 后端仍未对任何真实模型服务运行过，不能据此认为它已通过真实模型验证。
+
+## 经同意的脱敏结构化数据导出（默认关闭）
+
+2026-12-24 确认的设计：导出默认关闭；安装或使用时说明用途；只有用户同意后才导出脱敏后的结构化数据；记录是否同意及同意时间，并可随时关闭；按 [`docs/RFQ_LABELING_SPEC.md`](docs/RFQ_LABELING_SPEC.md) 第 2 节替换姓名、邮箱、电话、公司名和其他标识信息；保留结构化字段、分类结果和人工审核纠偏；不静默读取用户本机数据库；导出只生成本地文件，不上传到任何地方。
+
+| 入口 | 查看说明和状态 | 同意开启 | 导出 | 关闭 |
+|---|---|---|---|---|
+| CLI | `python3 -m jev export-consent explain` / `status` | `python3 -m jev export-consent agree --i-agree` | `python3 -m jev export-consented --output /path/export.json` | `python3 -m jev export-consent disable` |
+| MCP 插件 | `jev_export_consent` `{"action": "explain"}` / `"status"` | `{"action": "agree", "agree": true}` | `jev_export_deidentified` `{"output_path": "/absolute/path/export.json"}` | `{"action": "disable"}` |
+| Inquiry Intelligence | Settings 页面的导出卡片，或 `GET /settings/export-consent` | `POST /settings/export-consent/agree`（需勾选确认） | `POST /settings/export-consented`（浏览器下载本地文件） | `POST /settings/export-consent/disable` |
+
+- 同意状态保存在数据库旁边的 `<数据库>.export-consent.json`，历史记录追加写入 `<数据库>.export-consent.jsonl`。文件缺失、损坏或格式不明时一律视为关闭。
+- 查看状态、说明、同意和关闭都不打开询盘库。导出先检查同意状态；未同意时直接拒绝，不打开询盘库。同意后导出以只读方式（`mode=ro`）打开询盘库。
+- 导出文件不覆盖已有文件，也不能指向数据库或同意记录。MCP 导出只返回文件路径和数量，不把记录内容返回给客户端。
+- 导出内容：脱敏后的主题和正文、国家或大区、CRM 行业和阶段、时间、全部 Jev 分类版本（含 confidence 与评测状态）、人工审核状态、纠偏字段、生效分类和自定义分类值。发件人、公司、联系方式、来源文件名、内容哈希、数据库 id、附件和原始内容不导出；审核人姓名替换为 `[PERSON]`。
+- 自动脱敏不能证明已完全去除姓名、公司名和地址。导出文件带有残留标识检查结果，分享前仍需人工复查。演示数据是虚构的，不是真实客户数据。
+- 本功能不改变许可证（Personal Use, Noncommercial）、HubSpot 同步保持关闭、不自动读取 Gmail、不自动发送邮件；`inquiry_classification` 默认 confidence `0.84` 仍是模拟值，评测状态仍为未评测。

@@ -295,6 +295,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_ops_log = ops_sub.add_parser("log", help="查看受控操作的操作员记录（<db>.access-audit.jsonl）")
     p_ops_log.add_argument("--db", default=None)
 
+    # consented de-identified export (off by default)
+    p_ec = sub.add_parser(
+        "export-consent",
+        help="经同意的脱敏导出：查看用途说明和同意状态、同意开启、关闭（默认关闭；不打开询盘库）",
+    )
+    ec_sub = p_ec.add_subparsers(dest="export_consent_command", required=True)
+    for name, h in (
+        ("explain", "显示脱敏导出的用途说明（默认关闭）"),
+        ("status", "显示是否同意、何时同意、是否已关闭，以及历史记录"),
+        ("agree", "同意开启脱敏导出（必须同时加 --i-agree）"),
+        ("disable", "关闭脱敏导出，并记录关闭时间"),
+    ):
+        sp = ec_sub.add_parser(name, help=h)
+        sp.add_argument("--db", default=None, help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）")
+        if name == "agree":
+            sp.add_argument("--i-agree", action="store_true", help="明确确认已阅读用途说明并同意")
+    p_exp = sub.add_parser(
+        "export-consented",
+        help="把脱敏后的结构化询盘数据写入本地文件（仅在已同意且开启时；只读打开询盘库；不上传）",
+    )
+    p_exp.add_argument("--output", "-o", required=True, help="本地输出文件（必须不存在）")
+    p_exp.add_argument("--db", default=None, help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）")
+
     return parser
 
 
@@ -782,6 +805,35 @@ def main(argv: Optional[List[str]] = None) -> int:
 
             result = run_simulation(count=args.count, seed=args.seed)
             print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "export-consent":
+            from . import consented_export as ce
+            from . import inquiry_store as store
+
+            db = args.db or store.DEFAULT_DB_PATH
+            cmd = args.export_consent_command
+            if cmd == "explain":
+                print(json.dumps({"purpose": ce.PURPOSE, "default": "off"}, ensure_ascii=False, indent=2))
+                return 0
+            if cmd == "agree":
+                ce.agree(db, confirmed=bool(args.i_agree), channel="cli")
+            elif cmd == "disable":
+                ce.disable(db, channel="cli")
+            print(json.dumps(ce.status(db), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "export-consented":
+            from . import consented_export as ce
+            from . import inquiry_store as store
+
+            db = args.db or store.DEFAULT_DB_PATH
+            try:
+                result = ce.export_inquiryos(db, args.output)
+            except ce.ConsentRequired as exc:
+                print(json.dumps({"error": "consent_required", "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+                return 3
+            print(json.dumps(result, ensure_ascii=False))
             return 0
 
         if args.command == "mcp":

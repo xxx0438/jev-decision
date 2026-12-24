@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from typing import Any, Callable, Dict, IO, List, Optional, Tuple
 
@@ -30,6 +31,13 @@ from .inquiry_classification import (
 )
 from .models import VALID_SCENARIOS, get_schema_registry
 from .validation import JevValidationError
+
+EXPORT_INSTRUCTIONS = (
+    "Jev / InquiryOS runs locally over stdio. Consented de-identified export is OFF by default: "
+    "nothing is exported unless the user agrees. Use jev_export_consent (action=explain) to read the "
+    "purpose, action=agree with agree=true to turn it on, and action=disable to turn it off. "
+    "jev_export_deidentified writes a local file chosen by the user and uploads nothing."
+)
 
 SERVER_NAME = "jev-inquiryos"
 SERVER_VERSION = "1.0.0"
@@ -150,6 +158,49 @@ TOOLS: List[Dict[str, Any]] = [
                 "demo_label": {"type": "string"},
                 "source_name": {"type": "string"},
             },
+        },
+    },
+    {
+        "name": "jev_export_consent",
+        "description": (
+            "Consented de-identified export: show the purpose and consent status, agree to turn it on, "
+            "or turn it off. Export is OFF by default. 'agree' requires agree=true as the user's explicit "
+            "confirmation. Records whether and when the user agreed or turned it off. Never opens the "
+            "inquiry database and never uploads anything."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["explain", "status", "agree", "disable"],
+                    "default": "status",
+                },
+                "agree": {
+                    "type": "boolean",
+                    "description": "Must be true for action='agree': the user's explicit confirmation.",
+                },
+            },
+        },
+    },
+    {
+        "name": "jev_export_deidentified",
+        "description": (
+            "Write de-identified structured inquiry data (structured fields, Jev classifications, human "
+            "review corrections) to a local file chosen by the user. Only works after the user agreed "
+            "with jev_export_consent action='agree'. Opens the inquiry database read-only. Writes a local "
+            "file only and uploads nothing. Returns counts and the path, not the records. De-identification "
+            "follows docs/RFQ_LABELING_SPEC.md; a person must review the file before sharing it."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "output_path": {
+                    "type": "string",
+                    "description": "Absolute path of a new local file to write (must not already exist).",
+                },
+            },
+            "required": ["output_path"],
         },
     },
     {
@@ -274,6 +325,46 @@ class JevMCPServer:
                     if isinstance(payload, dict) and not is_error:
                         payload["operator"] = operator.name
                 return is_error, payload
+
+            if name == "jev_export_consent":
+                from . import consented_export as ce
+
+                action = args.get("action", "status")
+                if action not in ("explain", "status", "agree", "disable"):
+                    return True, {"error": "validation_error", "message": "'action' must be explain, status, agree, or disable."}
+                if action == "explain":
+                    return False, {"purpose": ce.PURPOSE, "default": "off"}
+                try:
+                    if action == "agree":
+                        ce.agree(self.db_path, confirmed=args.get("agree") is True, channel="mcp")
+                    elif action == "disable":
+                        ce.disable(self.db_path, channel="mcp")
+                except ce.ConsentError as exc:
+                    return True, {"error": "consent_not_confirmed", "message": str(exc), **ce.status(self.db_path)}
+                return False, ce.status(self.db_path)
+
+            if name == "jev_export_deidentified":
+                from . import consented_export as ce
+
+                output_path = args.get("output_path")
+                if not isinstance(output_path, str) or not output_path.strip():
+                    return True, {"error": "validation_error", "message": "'output_path' must be a non-empty string."}
+                if not os.path.isabs(output_path):
+                    return True, {
+                        "error": "validation_error",
+                        "message": "'output_path' must be an absolute path chosen by the user.",
+                    }
+                try:
+                    return False, ce.export_inquiryos(self.db_path, output_path)
+                except ce.ConsentRequired as exc:
+                    return True, {
+                        "error": "consent_required",
+                        "message": str(exc),
+                        "purpose": ce.PURPOSE,
+                        "export_enabled": False,
+                    }
+                except ce.ConsentError as exc:
+                    return True, {"error": "export_error", "message": str(exc)}
 
             if name == "jev_list_schemas":
                 reg = get_schema_registry()
@@ -423,6 +514,7 @@ class JevMCPServer:
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                    "instructions": EXPORT_INSTRUCTIONS,
                 },
             }
 

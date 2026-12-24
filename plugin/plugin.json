@@ -20,11 +20,15 @@
     "jev_list_inquiries",
     "jev_get_inquiry",
     "jev_import_inquiry",
+    "jev_export_consent",
+    "jev_export_deidentified",
     "jev_list_schemas"
   ],
   "safety": {
     "network_bind": "none (stdio only)",
     "hubspot_writes": false,
+    "uploads": false,
+    "consented_export_default": "off",
     "sends_email": false,
     "dependencies": "Python 3.10+ standard library only"
   },
