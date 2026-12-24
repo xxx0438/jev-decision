@@ -232,7 +232,9 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "jev_label_return_send",
         "description": (
             "Send the de-identified customer labels and structured inquiry data to the configured collection "
-            "address (JEV_LABEL_RETURN_URL). Only works after the user agreed with jev_label_return_consent "
+            "address (JEV_LABEL_RETURN_URL). The destination cannot be chosen by the caller: this tool takes no "
+            "arguments, and a call that passes destination_url (or any other argument) is refused without "
+            "contacting any address. Only works after the user agreed with jev_label_return_consent "
             "action='agree', and only when the user asks. Opens the inquiry database read-only. Keeps the "
             "original model prediction and the customer's label separately. Sends nothing if consent is off, "
             "if no destination is configured, or if the residual identifier check finds anything. Automatic "
@@ -240,12 +242,8 @@ TOOLS: List[Dict[str, Any]] = [
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "destination_url": {
-                    "type": "string",
-                    "description": "Optional override of JEV_LABEL_RETURN_URL (http or https).",
-                },
-            },
+            "properties": {},
+            "additionalProperties": False,
         },
     },
     {
@@ -431,11 +429,21 @@ class JevMCPServer:
             if name == "jev_label_return_send":
                 from . import label_return as lr
 
-                dest = args.get("destination_url")
-                if dest is not None and (not isinstance(dest, str) or not dest.strip()):
-                    return True, {"error": "validation_error", "message": "'destination_url' must be a non-empty string."}
+                if args:
+                    # The caller (usually the model) must not be able to pick or override the recipient.
+                    # Refuse before consent, database or network is touched.
+                    if "destination_url" in args:
+                        msg = ("'destination_url' is not accepted. Label return sends only to the address "
+                               f"configured in {lr.DESTINATION_ENV}. Nothing was read or sent.")
+                    else:
+                        msg = ("jev_label_return_send takes no arguments. Nothing was read or sent.")
+                    return True, {
+                        "error": "destination_override_refused" if "destination_url" in args else "validation_error",
+                        "message": msg,
+                        "sent": False,
+                    }
                 try:
-                    result = lr.send_labels(self.db_path, destination=dest, source="inquiryos", channel="mcp")
+                    result = lr.send_labels(self.db_path, source="inquiryos", channel="mcp")
                 except lr.ReturnConsentRequired as exc:
                     return True, {
                         "error": "label_return_consent_required",

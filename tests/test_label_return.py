@@ -187,7 +187,8 @@ class InquiryOSLabelReturnTests(ReceiverMixin, unittest.TestCase):
     def test_mcp_same_consent_rule(self):
         self.assertIn("jev_label_return_consent", TOOL_NAMES)
         self.assertIn("jev_label_return_send", TOOL_NAMES)
-        err, payload = self._mcp("jev_label_return_send", {"destination_url": self.url})
+        os.environ[lr.DESTINATION_ENV] = self.url
+        err, payload = self._mcp("jev_label_return_send", {})
         self.assertTrue(err)
         self.assertEqual(payload["error"], "label_return_consent_required")
         self.assertEqual(_stored(self.store_dir), [])
@@ -200,14 +201,15 @@ class InquiryOSLabelReturnTests(ReceiverMixin, unittest.TestCase):
         # The app/CLI read the same consent file the MCP wrote.
         self.assertTrue(lr.read_consent(str(self.db))["enabled"])
 
-        err, payload = self._mcp("jev_label_return_send", {"destination_url": self.url})
+        err, payload = self._mcp("jev_label_return_send", {})
         self.assertFalse(err, payload)
         self.assertEqual(payload["status"], "sent")
         self.assertEqual(len(_stored(self.store_dir)), 1)
 
         # Turning it off in the app (same record) stops MCP sends.
         lr.disable(str(self.db), channel="app")
-        err, payload = self._mcp("jev_label_return_send", {"destination_url": self.url})
+        os.environ[lr.DESTINATION_ENV] = self.url
+        err, payload = self._mcp("jev_label_return_send", {})
         self.assertTrue(err)
         self.assertEqual(payload["error"], "label_return_consent_required")
         self.assertEqual(len(_stored(self.store_dir)), 1)
@@ -334,9 +336,118 @@ class AppLabelReturnTests(ReceiverMixin, unittest.TestCase):
         # MCP reads the same rule if pointed at the same database file.
         server = JevMCPServer(db_path=str(self.db))
         resp = server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                      "params": {"name": "jev_label_return_send", "arguments": {"destination_url": self.url}}})
+                                      "params": {"name": "jev_label_return_send", "arguments": {}}})
         self.assertTrue(resp["result"]["isError"])
         self.assertEqual(len(_stored(self.store_dir)), 1)
+
+
+class MCPDestinationTests(ReceiverMixin, unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.db = self.dir / "inquiryos.db"
+        conn = store.connect(self.db)
+        store.import_records(
+            conn,
+            [({"email": {"subject": "RFQ: 200 pcs brackets", "body": "Please quote 200 pcs steel brackets.",
+                        "sender": "buyer@example.test"},
+               "crm": {"company": "Example Buyer", "country": "Germany"}}, "t1")],
+            source_type="json",
+        )
+        iid = conn.execute("SELECT id FROM inquiries").fetchone()[0]
+        store.add_review(conn, iid, status="corrected", corrections={"inquiry_type": "product_inquiry"}, reviewer="R")
+        conn.close()
+        self.start_receiver()  # configured address
+        self.other_dir = Path(tempfile.mkdtemp(prefix="lr-other-"))
+        self.other = lr.make_receiver(self.other_dir, "127.0.0.1", 0)
+        self.other_thread = threading.Thread(target=self.other.serve_forever, daemon=True)
+        self.other_thread.start()
+        h, pt = self.other.server_address[:2]
+        self.other_url = f"http://{h}:{pt}{lr.RECEIVER_PATH}"
+        self._saved_env = os.environ.pop(lr.DESTINATION_ENV, None)
+        lr.agree(str(self.db), confirmed=True, channel="test")
+
+    def tearDown(self):
+        self.stop_receiver()
+        self.other.shutdown()
+        self.other.server_close()
+        if self._saved_env is not None:
+            os.environ[lr.DESTINATION_ENV] = self._saved_env
+        else:
+            os.environ.pop(lr.DESTINATION_ENV, None)
+        self.tmp.cleanup()
+
+    def _mcp(self, args):
+        server = JevMCPServer(db_path=str(self.db))
+        resp = server.handle_message(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+             "params": {"name": "jev_label_return_send", "arguments": args}}
+        )
+        return resp["result"]["isError"], resp["result"]["structuredContent"]
+
+    def test_schema_has_no_destination_argument(self):
+        tools = JevMCPServer(db_path=str(self.db)).handle_message(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+        )["result"]["tools"]
+        tool = next(t for t in tools if t["name"] == "jev_label_return_send")
+        self.assertNotIn("destination_url", tool["inputSchema"].get("properties", {}))
+
+    def test_destination_override_is_refused_and_nothing_is_contacted(self):
+        os.environ[lr.DESTINATION_ENV] = self.url
+        for value in (self.other_url, self.url, "", None, 5):
+            err, payload = self._mcp({"destination_url": value})
+            self.assertTrue(err, payload)
+            self.assertEqual(payload["error"], "destination_override_refused")
+            self.assertFalse(payload["sent"])
+        err, payload = self._mcp({"destination_url": self.other_url, "extra": 1})
+        self.assertTrue(err)
+        self.assertEqual(_stored(self.store_dir), [])
+        self.assertEqual(_stored(self.other_dir), [])
+
+    def test_other_arguments_are_refused(self):
+        os.environ[lr.DESTINATION_ENV] = self.url
+        err, payload = self._mcp({"url": self.other_url})
+        self.assertTrue(err)
+        self.assertFalse(payload["sent"])
+        self.assertEqual(_stored(self.store_dir), [])
+        self.assertEqual(_stored(self.other_dir), [])
+
+    def test_unconfigured_address_is_refused_even_with_destination_url(self):
+        err, payload = self._mcp({"destination_url": self.other_url})
+        self.assertTrue(err, payload)
+        self.assertEqual(payload["error"], "destination_override_refused")
+        err, payload = self._mcp({})
+        self.assertTrue(err, payload)
+        self.assertEqual(payload["error"], "label_return_error")
+        self.assertFalse(payload["sent"])
+        self.assertIn(lr.DESTINATION_ENV, payload["message"])
+        self.assertEqual(_stored(self.store_dir), [])
+        self.assertEqual(_stored(self.other_dir), [])
+
+    def test_configured_address_receives_send_without_arguments(self):
+        os.environ[lr.DESTINATION_ENV] = self.url
+        err, payload = self._mcp({})
+        self.assertFalse(err, payload)
+        self.assertEqual(payload["status"], "sent")
+        self.assertEqual(len(_stored(self.store_dir)), 1)
+        self.assertEqual(_stored(self.other_dir), [])
+
+    def test_refused_override_does_not_record_send(self):
+        os.environ[lr.DESTINATION_ENV] = self.url
+        before = lr.consent_history(str(self.db))
+        self._mcp({"destination_url": self.other_url})
+        self.assertEqual(lr.consent_history(str(self.db)), before)
+
+
+class DestinationSchemeTests(unittest.TestCase):
+    def test_http_allowed_only_for_loopback(self):
+        for url in ("http://127.0.0.1:8765/v1/label-packages", "http://localhost:8765/x",
+                    "http://127.0.0.2:1/x", "http://[::1]:8765/x", "https://collector.example/v1/label-packages"):
+            self.assertEqual(lr.check_destination(url), url)
+        for url in ("http://collector.example/v1/label-packages", "http://10.0.0.5/x",
+                    "http://localhost.evil.example/x", "http://192.168.1.2/x"):
+            with self.assertRaises(lr.LabelReturnError, msg=url):
+                lr.check_destination(url)
 
 
 if __name__ == "__main__":
