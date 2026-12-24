@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_app_settings, get_db
 from app.config import Settings
 from app.services.feedback_service import build_feedback_report, build_labels_export
-from app.web.routes_pages import _base_context, templates
+from app.services.review_service import get_review_queue
+from app.web.routes_pages import _base_context, _labeling_progress, templates
 
 router = APIRouter(tags=["feedback"])
 
@@ -26,6 +27,9 @@ def page_feedback(
 ):
     ctx = _base_context(request, db, settings, "feedback")
     ctx["report"] = build_feedback_report(db)
+    queue = get_review_queue(db, page=1, page_size=1)
+    ctx["next_pending"] = queue["items"][0] if queue["items"] else None
+    ctx["labeling_progress"] = _labeling_progress(db)
     return templates.TemplateResponse(request, "feedback.html", ctx)
 
 

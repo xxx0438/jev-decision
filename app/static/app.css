@@ -112,3 +112,34 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .file-picker-btn { cursor: pointer; padding: 5px 10px; font-size: 12px; white-space: nowrap; }
 .file-picker-input:focus + .file-picker-btn { outline: 2px solid var(--teal); outline-offset: 1px; }
 .file-picker-name { font-size: 12px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Human labeling flow */
+.label-btn { display: inline-flex; align-items: center; justify-content: center; padding: 6px 12px; font-size: 13px; font-weight: 600; border-radius: var(--radius); border: 1px solid transparent; text-decoration: none; cursor: pointer; line-height: 1.3; white-space: nowrap; }
+.label-btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+.label-btn-primary:hover { filter: brightness(1.25); }
+.label-btn-secondary { background: #fff; color: var(--foreground); border-color: var(--border); font-weight: 500; }
+.label-btn-secondary:hover { background: var(--muted); border-color: var(--primary); }
+.label-btn:focus-visible, .label-link:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.label-link { font-size: 12px; color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.label-progress { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
+.label-progress-bar { margin-top: 6px; height: 6px; border-radius: 9999px; background: var(--muted); border: 1px solid var(--border); overflow: hidden; }
+.label-progress-bar > div { height: 100%; background: var(--teal); }
+.label-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: var(--teal-soft); border: 1px solid var(--teal); border-left: 4px solid var(--teal); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 16px; font-size: 13px; color: var(--foreground); }
+.label-banner-error { background: #fff; border-color: #d9a300; border-left-color: #d9a300; }
+.label-banner-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.label-card-next { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
+.label-next-tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 9999px; background: var(--teal); color: var(--primary); }
+.label-compare { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(280px, 2fr); gap: 12px; }
+.label-prediction { background: var(--muted); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+.label-human { background: #fff; border: 1px solid var(--border); border-left: 3px solid var(--primary); border-radius: var(--radius); padding: 10px 12px; }
+.label-col-title { font-size: 12px; font-weight: 600; color: var(--muted-foreground); margin-bottom: 6px; }
+.label-pred-list { display: grid; gap: 3px; font-size: 13px; }
+.label-pred-list > div { display: flex; gap: 8px; }
+.label-pred-list dt { width: 36px; color: var(--muted-foreground); }
+.label-pred-list dd { font-weight: 600; margin: 0; }
+.label-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.label-fields label { display: grid; gap: 3px; font-size: 12px; color: var(--muted-foreground); }
+.label-fields select { border: 1px solid var(--border); padding: 5px 8px; font-size: 13px; background: #fff; color: var(--foreground); width: 100%; }
+.label-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.label-next-panel { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-left: 4px solid var(--teal); }
+@media (max-width: 900px) { .label-compare, .label-fields { grid-template-columns: 1fr; } }

@@ -23,7 +23,7 @@ from app.schemas.classification import BuyingStage, CustomerType, InquiryIntent,
 from app.services.hubspot_sync import list_eligible_inquiries, sync_inquiries_to_hubspot
 from app.services.inquiry_pipeline import build_effective_decision, classify_inquiry
 from app.services.lead_scorer import load_scoring_weights
-from app.services.review_service import get_review_queue, submit_review
+from app.services.review_service import get_review_queue, submit_review, undo_review
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -77,6 +77,86 @@ def _load_categories(db: Session, *, include_inactive: bool = False) -> tuple[li
     industries = [r for r in rows if r.category_type == "industry"]
     products = [r for r in rows if r.category_type == "product_category"]
     return industries, products
+
+
+REVIEW_ACTION_ZH = {"approve": "批准", "reject": "拒绝", "override_only": "仅保存修正"}
+PRIORITY_ZH = {"urgent": "紧急", "high": "高", "medium": "中", "low": "低"}
+
+
+def _latest_review_id(db: Session, inquiry_id: int) -> int | None:
+    return db.execute(
+        select(ReviewHistory.id)
+        .where(ReviewHistory.inquiry_id == inquiry_id)
+        .order_by(desc(ReviewHistory.created_at), desc(ReviewHistory.id))
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def _pending_ids(db: Session, *, priority: str | None = None, low_confidence: bool = False) -> list[int]:
+    queue = get_review_queue(
+        db,
+        priority=priority or None,
+        max_confidence=0.7 if low_confidence else None,
+        page=1,
+        page_size=100000,
+    )
+    return [int(it["id"]) for it in queue["items"]]
+
+
+def _labeling_progress(db: Session) -> dict[str, int]:
+    total = int(db.execute(select(func.count(Inquiry.id))).scalar_one())
+    pending = int(
+        db.execute(select(func.count(Inquiry.id)).where(Inquiry.review_status == "pending_review")).scalar_one()
+    )
+    return {"total": total, "pending": pending, "reviewed": total - pending}
+
+
+def _saved_banner(
+    db: Session,
+    *,
+    saved_inquiry: int | None,
+    saved_review: int | None,
+    undone_inquiry: int | None,
+    undo_error: str | None,
+) -> dict[str, Any] | None:
+    """保存/撤销后的提示条。只有该次复核仍是这条询盘最近一次复核时才提供撤销。"""
+    if undo_error:
+        return {"kind": "error", "message": undo_error}
+    if undone_inquiry is not None:
+        inq = db.get(Inquiry, undone_inquiry)
+        if inq is None:
+            return None
+        return {
+            "kind": "undone",
+            "inquiry_id": inq.id,
+            "subject": inq.subject,
+            "message": f"已撤销 #{inq.id} 的上一次标注，这条询盘已恢复到标注前的状态。",
+        }
+    if saved_inquiry is None or saved_review is None:
+        return None
+    inq = db.get(Inquiry, saved_inquiry)
+    rev = db.get(ReviewHistory, saved_review)
+    if inq is None or rev is None or rev.inquiry_id != inq.id:
+        return None
+    latest = _latest_review_id(db, inq.id) == rev.id
+    if not latest:
+        return None
+    action_zh = REVIEW_ACTION_ZH.get(rev.action, rev.action)
+    changed = list((rev.overridden_fields or {}).keys())
+    return {
+        "kind": "saved",
+        "inquiry_id": inq.id,
+        "review_id": rev.id,
+        "subject": inq.subject,
+        "action": rev.action,
+        "changed": changed,
+        "message": f"已保存 #{inq.id} 的人工标注：{action_zh}" + (f"，修正了 {len(changed)} 个字段" if changed else "") + "。",
+    }
+
+
+def _queue_url(**params: Any) -> str:
+    clean = {k: v for k, v in params.items() if v not in (None, "", False)}
+    return "/review-queue" + ("?" + urlencode(clean) if clean else "")
 
 
 def _pagination_qs(**filters: str | None) -> str:
@@ -272,6 +352,11 @@ def partial_inquiries_table(
 def page_inquiry_detail(
     inquiry_id: int,
     request: Request,
+    saved_inquiry: int | None = Query(default=None),
+    saved_review: int | None = Query(default=None),
+    undone: int | None = Query(default=None),
+    undo_error: str | None = Query(default=None),
+    label_next: bool = Query(default=False),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ):
@@ -294,9 +379,23 @@ def page_inquiry_detail(
     latest_cls = next((c for c in reversed(classifications) if c.is_latest), classifications[-1] if classifications else None)
     eff = build_effective_decision(latest_cls, list(reversed(reviews)))
     industries, products = _load_categories(db, include_inactive=False)
+    pending_ids = _pending_ids(db)
+    next_pending_id = next((i for i in pending_ids if i != inq.id), None)
+    position = pending_ids.index(inq.id) + 1 if inq.id in pending_ids else None
 
     ctx.update(
         {
+            "labeling_progress": _labeling_progress(db),
+            "next_pending_id": next_pending_id,
+            "pending_position": position,
+            "label_next": label_next,
+            "saved_banner": _saved_banner(
+                db,
+                saved_inquiry=saved_inquiry,
+                saved_review=saved_review,
+                undone_inquiry=undone,
+                undo_error=undo_error,
+            ),
             "inquiry": inq,
             "contact": contact,
             "company": company,
@@ -332,6 +431,8 @@ def form_submit_review(
     worth_follow_up: str | None = Form(None),
     company_name: str | None = Form(None),
     comment: str | None = Form(None),
+    after_save: str | None = Form(None),
+    reviewer_flow: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
     overrides: dict[str, Any] = {}
@@ -348,7 +449,7 @@ def form_submit_review(
     ):
         if v is not None and str(v).strip() != "":
             overrides[k] = v
-    submit_review(
+    rev, _inq = submit_review(
         db,
         inquiry_id=inquiry_id,
         action=action,
@@ -356,7 +457,19 @@ def form_submit_review(
         overrides=overrides,
         comment=comment,
     )
+    rev_id = rev.id
     db.commit()
+    if after_save == "next":
+        saved = {"saved_inquiry": inquiry_id, "saved_review": rev_id}
+        candidates = [i for i in _pending_ids(db) if i != inquiry_id]
+        if candidates:
+            params = dict(saved)
+            if reviewer_flow:
+                params["label_next"] = "true"
+            return RedirectResponse(
+                url=f"/inquiries/{candidates[0]}?" + urlencode(params), status_code=303
+            )
+        return RedirectResponse(url=_queue_url(**saved), status_code=303)
     return RedirectResponse(url=f"/inquiries/{inquiry_id}", status_code=303)
 
 
@@ -378,11 +491,33 @@ def form_reclassify(
     return resp
 
 
+def _prediction_for(db: Session, inquiry_id: int) -> dict[str, Any] | None:
+    cls = db.execute(
+        select(Classification).where(
+            Classification.inquiry_id == inquiry_id,
+            Classification.is_latest.is_(True),
+        )
+    ).scalar_one_or_none()
+    if cls is None:
+        return None
+    return {
+        "inquiry_intent": cls.inquiry_intent,
+        "industry": cls.industry,
+        "product_category": cls.product_category,
+        "classification_id": cls.id,
+        "version": cls.version,
+    }
+
+
 @router.get("/review-queue", response_class=HTMLResponse)
 def page_review_queue(
     request: Request,
     priority: str | None = Query(default=None),
     low_confidence: bool = Query(default=False),
+    saved_inquiry: int | None = Query(default=None),
+    saved_review: int | None = Query(default=None),
+    undone: int | None = Query(default=None),
+    undo_error: str | None = Query(default=None),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ):
@@ -394,14 +529,122 @@ def page_review_queue(
         page=1,
         page_size=50,
     )
+    for item in queue["items"]:
+        item["prediction"] = _prediction_for(db, int(item["id"]))
+    industries, products = _load_categories(db, include_inactive=False)
     ctx.update(
         {
             "queue": queue,
             "selected_priority": priority or "",
             "low_confidence": low_confidence,
+            "industries": industries,
+            "products": products,
+            "intents": [e.value for e in InquiryIntent],
+            "priority_zh": PRIORITY_ZH,
+            "labeling_progress": _labeling_progress(db),
+            "saved_banner": _saved_banner(
+                db,
+                saved_inquiry=saved_inquiry,
+                saved_review=saved_review,
+                undone_inquiry=undone,
+                undo_error=undo_error,
+            ),
         }
     )
     return templates.TemplateResponse(request, "review_queue.html", ctx)
+
+
+def _after_queue_save(
+    db: Session,
+    *,
+    inquiry_id: int,
+    review_id: int,
+    priority: str | None,
+    low_confidence: bool,
+) -> RedirectResponse:
+    """保存后回到队列：已处理的卡片离开队列，下一条待复核排在最前面。"""
+    return RedirectResponse(
+        url=_queue_url(
+            priority=priority,
+            low_confidence="true" if low_confidence else None,
+            saved_inquiry=inquiry_id,
+            saved_review=review_id,
+        )
+        + "#review-next",
+        status_code=303,
+    )
+
+
+@router.post("/review-queue/{inquiry_id}/label", response_class=HTMLResponse)
+def form_queue_label(
+    inquiry_id: int,
+    action: str = Form(...),
+    inquiry_intent: str | None = Form(None),
+    industry: str | None = Form(None),
+    product_category: str | None = Form(None),
+    reviewer_name: str = Form("founder"),
+    priority: str | None = Form(None),
+    low_confidence: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    overrides = {
+        k: v
+        for k, v in (
+            ("inquiry_intent", inquiry_intent),
+            ("industry", industry),
+            ("product_category", product_category),
+        )
+        if v is not None and str(v).strip() != ""
+    }
+    rev, _inq = submit_review(
+        db,
+        inquiry_id=inquiry_id,
+        action=action,
+        reviewer_name=reviewer_name,
+        overrides=overrides,
+    )
+    review_id = rev.id
+    db.commit()
+    return _after_queue_save(
+        db,
+        inquiry_id=inquiry_id,
+        review_id=review_id,
+        priority=priority,
+        low_confidence=low_confidence == "true",
+    )
+
+
+@router.post("/review-queue/undo", response_class=HTMLResponse)
+def form_undo_label(
+    inquiry_id: int = Form(...),
+    review_id: int = Form(...),
+    return_to: str = Form("queue"),
+    priority: str | None = Form(None),
+    low_confidence: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    from app.api.errors import AppError
+
+    error: str | None = None
+    try:
+        undo_review(db, inquiry_id=inquiry_id, review_id=review_id)
+        db.commit()
+    except AppError as exc:
+        db.rollback()
+        error = exc.message if hasattr(exc, "message") else str(exc)
+    if return_to == "detail":
+        params: dict[str, Any] = {"label_next": "true"}
+        if error:
+            params["undo_error"] = error
+        else:
+            params["undone"] = inquiry_id
+        return RedirectResponse(url=f"/inquiries/{inquiry_id}?" + urlencode(params), status_code=303)
+    params = {"priority": priority, "low_confidence": "true" if low_confidence == "true" else None}
+    if error:
+        params["undo_error"] = error
+    else:
+        params["undone"] = inquiry_id
+    return RedirectResponse(url=_queue_url(**params), status_code=303)
 
 
 @router.post("/partials/review-quick/{inquiry_id}", response_class=HTMLResponse)

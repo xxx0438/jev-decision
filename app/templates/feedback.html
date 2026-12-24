@@ -3,17 +3,36 @@
 {% set rep = report %}
 <div class="space-y-4">
   <div class="flex items-center justify-between">
-    <h1 class="text-2xl font-bold">Feedback 人工反馈</h1>
+    <h1 class="text-2xl font-bold">人工反馈</h1>
     <div class="flex gap-2 text-sm">
-      <a href="/feedback/report.json" class="px-3 py-1.5 border rounded">查看 JSON 报告</a>
-      <a href="/feedback/export.json" class="px-3 py-1.5 bg-blue-600 text-white rounded">导出人工复核标签 (JSON)</a>
+      <a href="/feedback/report.json" class="label-btn label-btn-secondary">查看 JSON 报告</a>
+      <a href="/feedback/export.json" class="label-btn label-btn-secondary">导出人工复核标签 (JSON)</a>
     </div>
   </div>
-  <div class="card text-sm text-slate-600">
-    <p>这里汇总 app 内的人工复核：复核人批准、修正或拒绝分类。原始预测单独保存，不会被复核改写。复核结果作为人工标签，用来对照 Jev 的原始预测，并找出不一致的记录，供之后人工改进规则。</p>
-    <p class="mt-1">{{ rep.agreement_note }}</p>
-    <p class="mt-1">评测状态：<strong>{{ rep.evaluation_status }}</strong>。导出只下载到本机，不会上传；导出内容标记为人工复核标签，不是经确认的真实评测。系统不会根据复核自动修改分类规则。</p>
+
+  <div id="feedback-next" class="card label-next-panel">
+    <div>
+      <div class="text-xs" style="color: var(--muted-foreground)">标注进度</div>
+      {% if labeling_progress.pending %}
+      <div class="text-lg font-semibold">还剩 {{ labeling_progress.pending }} 条待复核</div>
+      {% else %}
+      <div class="text-lg font-semibold">{% if labeling_progress.total %}当前没有待复核的询盘{% else %}还没有询盘，先导入询盘后再标注{% endif %}</div>
+      {% endif %}
+      <div class="text-xs mt-1" style="color: var(--muted-foreground)">已处理 {{ labeling_progress.reviewed }} / 共 {{ labeling_progress.total }} 条。这一页只汇总结果，标注在人工复核队列里完成。</div>
+      <div class="label-progress-bar mt-2" aria-hidden="true"><div style="width: {{ ((labeling_progress.reviewed / labeling_progress.total * 100) if labeling_progress.total else 0) | round(1) }}%"></div></div>
+    </div>
+    <div class="flex gap-2 flex-wrap">
+      {% if next_pending %}
+      <a href="/inquiries/{{ next_pending.id }}?label_next=true" class="label-btn label-btn-primary">标注下一条：#{{ next_pending.id }} · {{ next_pending.subject }} →</a>
+      {% endif %}
+      <a href="/review-queue" class="label-btn {% if next_pending %}label-btn-secondary{% else %}label-btn-primary{% endif %}">打开人工复核队列</a>
+    </div>
   </div>
+
+  <details class="card text-sm" style="color: var(--muted-foreground)">
+    <summary class="cursor-pointer" style="color: var(--foreground)">关于这页的说明</summary>
+    <p class="mt-2">这里汇总人工复核。原始预测单独保存，不会被复核改写。一致率只对照已记录的人工复核，不是准确率；评测状态：<strong>{{ rep.evaluation_status }}</strong>。导出只下载到本机，不会上传。</p>
+  </details>
 
   <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
     <div class="card"><div class="text-xs text-slate-500">询盘总数</div><div class="text-xl font-semibold">{{ rep.inquiries_total }}</div></div>
@@ -47,7 +66,7 @@
       <thead><tr class="text-left text-xs text-slate-500"><th>询盘</th><th>字段</th><th>Jev 原始预测</th><th>人工复核结果</th><th>复核人</th><th>复核时间</th></tr></thead>
       <tbody>
       {% for m in rep.mismatches %}
-        <tr class="border-t"><td class="py-1"><a class="text-blue-600" href="/inquiries/{{ m.inquiry_id }}">#{{ m.inquiry_id }}</a> {{ m.subject }}</td><td>{{ m.field_label }}</td><td>{{ m.prediction }}</td><td>{{ m.human_label }}</td><td>{{ m.reviewer_name }}</td><td>{{ m.reviewed_at | utc8 }}</td></tr>
+        <tr class="border-t"><td class="py-1"><a style="color: var(--primary); text-decoration: underline" href="/inquiries/{{ m.inquiry_id }}">#{{ m.inquiry_id }}</a> {{ m.subject }}</td><td>{{ m.field_label }}</td><td>{{ m.prediction }}</td><td>{{ m.human_label }}</td><td>{{ m.reviewer_name }}</td><td>{{ m.reviewed_at | utc8 }}</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -61,7 +80,7 @@
       <thead><tr class="text-left text-xs text-slate-500"><th>询盘</th><th>最后复核动作</th><th>复核人</th><th>复核时间</th><th>人工修正字段</th><th>计入一致率</th></tr></thead>
       <tbody>
       {% for r in rep.records %}
-        <tr class="border-t"><td class="py-1"><a class="text-blue-600" href="/inquiries/{{ r.inquiry_id }}">#{{ r.inquiry_id }}</a> {{ r.subject }}</td><td>{{ r.last_action }}</td><td>{{ r.reviewer_name }}</td><td>{{ r.reviewed_at | utc8 }}</td><td>{{ r.human_corrections.keys() | list | join(', ') or '-' }}</td><td>{% if r.field_results %}是（{{ r.field_results | length }} 个字段）{% else %}否：{{ r.excluded_reason or '-' }}{% endif %}</td></tr>
+        <tr class="border-t"><td class="py-1"><a style="color: var(--primary); text-decoration: underline" href="/inquiries/{{ r.inquiry_id }}">#{{ r.inquiry_id }}</a> {{ r.subject }}</td><td>{{ r.last_action }}</td><td>{{ r.reviewer_name }}</td><td>{{ r.reviewed_at | utc8 }}</td><td>{{ r.human_corrections.keys() | list | join(', ') or '-' }}</td><td>{% if r.field_results %}是（{{ r.field_results | length }} 个字段）{% else %}否：{{ r.excluded_reason or '-' }}{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

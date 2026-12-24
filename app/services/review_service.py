@@ -244,3 +244,73 @@ def submit_review(
     session.add(rev)
     session.flush()
     return rev, inq
+
+
+UNDO_COMMENT_PREFIX = "撤销复核 #"
+
+
+def _status_before_last(prior_reviews: list[ReviewHistory]) -> str:
+    """按时间顺序重放之前的复核动作，推算最后一次复核之前的复核状态。"""
+    status = "pending_review"
+    for rv in prior_reviews:
+        if rv.action == "approve":
+            status = "approved"
+        elif rv.action == "reject":
+            status = "rejected"
+        elif rv.action == "reopen":
+            status = "pending_review"
+        elif rv.action == "override_only" and rv.overridden_fields and status == "approved":
+            status = "pending_review"
+    return status
+
+
+def undo_review(
+    session: Session,
+    *,
+    inquiry_id: int,
+    review_id: int,
+    reviewer_name: str = "founder",
+) -> tuple[ReviewHistory, Inquiry]:
+    """撤销刚保存的一次人工复核（追加一条 reopen 记录，不删除历史、不改原始预测）。
+
+    只允许撤销该询盘最近一次复核，且该次复核本身不能是撤销/重新打开。
+    """
+    inq = session.get(Inquiry, inquiry_id)
+    if inq is None:
+        raise AppError(404, "INQUIRY_NOT_FOUND", f"未找到询盘 #{inquiry_id}。")
+    reviews = session.execute(
+        select(ReviewHistory)
+        .where(ReviewHistory.inquiry_id == inq.id)
+        .order_by(ReviewHistory.created_at, ReviewHistory.id)
+    ).scalars().all()
+    if not reviews or reviews[-1].id != review_id:
+        raise AppError(409, "UNDO_NOT_LATEST", "只能撤销这条询盘最近一次保存的标注。")
+    target = reviews[-1]
+    if target.action not in {"approve", "reject", "override_only"}:
+        raise AppError(409, "UNDO_NOT_ALLOWED", "这次操作已经是撤销或重新打开，不能再撤销。")
+
+    previous_status = _status_before_last(list(reviews[:-1]))
+    prev_values = dict(target.previous_values or {})
+    # 公司名：previous_values 里记的是覆盖前的值
+    restore: dict[str, Any] = {}
+    for k, v in prev_values.items():
+        if k not in ALLOWED_OVERRIDE_KEYS:
+            continue
+        if v is None:
+            # 覆盖前没有值：分类字段回到 unknown（如果允许），否则保持现状
+            if k in {"industry", "product_category"}:
+                restore[k] = "unknown"
+            continue
+        restore[k] = v
+
+    rev, inq = submit_review(
+        session,
+        inquiry_id=inquiry_id,
+        action="reopen",
+        reviewer_name=reviewer_name,
+        overrides=restore,
+        comment=f"{UNDO_COMMENT_PREFIX}{target.id}（{target.action}）",
+    )
+    inq.review_status = previous_status
+    session.flush()
+    return rev, inq

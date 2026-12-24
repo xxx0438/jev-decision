@@ -1,8 +1,19 @@
 {% extends "base.html" %}
 {% block title %}Inquiry #{{ inquiry.id }} — Inquiry Intelligence{% endblock %}
 {% block content %}
+{% set banner_return_to = 'detail' %}
+{% include "partials/saved_banner.html" %}
+<div class="label-progress mb-4">
+  <div class="text-sm flex items-center gap-3 flex-wrap">
+    <strong>还剩 {{ labeling_progress.pending }} 条待复核</strong>
+    <span style="color: var(--muted-foreground)">已处理 {{ labeling_progress.reviewed }} / 共 {{ labeling_progress.total }} 条{% if pending_position %} · 本条是待复核中的第 {{ pending_position }} 条{% endif %}</span>
+    <a href="/review-queue" class="label-link">返回人工复核队列</a>
+    {% if next_pending_id %}<a href="/inquiries/{{ next_pending_id }}?label_next=true" class="label-link">跳到下一条待复核 #{{ next_pending_id }} →</a>{% endif %}
+  </div>
+  <div class="label-progress-bar" aria-hidden="true"><div style="width: {{ ((labeling_progress.reviewed / labeling_progress.total * 100) if labeling_progress.total else 0) | round(1) }}%"></div></div>
+</div>
 <div class="flex items-center justify-between mb-4">
-  <div><a href="/inquiries" class="text-xs text-blue-600">← 返回全部询盘</a><h1 class="text-xl font-bold mt-1">#{{ inquiry.id }} · {{ inquiry.subject }}</h1></div>
+  <div><a href="/inquiries" class="text-xs" style="color: var(--muted-foreground)">← 返回全部询盘</a><h1 class="text-xl font-bold mt-1">#{{ inquiry.id }} · {{ inquiry.subject }}</h1></div>
   <div class="flex items-center gap-2">
     <span class="badge badge-{{ inquiry.current_priority or 'low' }}">当前分: {{ inquiry.current_lead_score if inquiry.current_lead_score is not none else "-" }} ({{ inquiry.current_priority or "-" }})</span>
     <span class="badge badge-{{ inquiry.review_status }}">{{ inquiry.review_status }}</span>
@@ -33,7 +44,7 @@
   <div class="space-y-4">
     <div class="card">
       <div class="flex items-center justify-between mb-2">
-        <h2 class="text-base font-semibold">AI 原始预测（只读对比区）</h2>
+        <h2 class="text-base font-semibold">Jev 原始预测（只读，不会被人工标注改写）</h2>
         <form method="post" action="/inquiries/{{ inquiry.id }}/reclassify-form" hx-post="/inquiries/{{ inquiry.id }}/reclassify-form" hx-swap="none"><button class="px-2.5 py-1 text-xs border rounded hover:bg-slate-100">重新运行 AI 分类</button></form>
       </div>
       {% if latest_cls %}
@@ -55,7 +66,7 @@
         <div class="flex items-center gap-2 text-xs mb-1">
           <span class="w-32 text-slate-600">{{ fname }}</span>
           {% if fconf is number %}
-          <div class="flex-1 bg-slate-100 rounded h-2 overflow-hidden"><div class="bg-blue-500 h-2" style="width: {{ (fconf * 100) | round(1) if fconf <= 1 else 100 }}%"></div></div>
+          <div class="flex-1 bg-slate-100 rounded h-2 overflow-hidden"><div class="h-2" style="background: var(--teal); width: {{ (fconf * 100) | round(1) if fconf <= 1 else 100 }}%"></div></div>
           <span class="w-12 text-right">{{ fconf }}</span>
           {% else %}
           <span>{{ fconf }}</span>
@@ -68,13 +79,16 @@
       {% else %}<div class="text-sm text-slate-400">尚未分类</div>{% endif %}
     </div>
     <div class="card">
-      <h2 class="text-base font-semibold mb-3">人工修正与审批（写入 review_history，不覆盖 AI 原记录）</h2>
-      <form method="post" action="/inquiries/{{ inquiry.id }}/review-form" class="space-y-3 text-sm">
+      <h2 class="text-base font-semibold mb-1">人工标注</h2>
+      <p class="text-xs mb-3" style="color: var(--muted-foreground)">预测正确就直接批准；不对就改下面的字段再批准。人工标注单独保存，不覆盖左侧的 Jev 原始预测。</p>
+      <form method="post" action="/inquiries/{{ inquiry.id }}/review-form" class="space-y-3 text-sm" id="label-form">
+        <input type="hidden" name="after_save" value="next" />
+        {% if label_next %}<input type="hidden" name="reviewer_flow" value="1" />{% endif %}
         <div class="grid grid-cols-2 gap-3">
-          <label class="block"><span class="text-xs text-slate-500">询盘意图</span><select name="inquiry_intent" class="w-full border rounded px-2 py-1">{% for it in intents %}<option value="{{ it }}" {% if effective.effective_values.inquiry_intent == it %}selected{% endif %}>{{ it }}</option>{% endfor %}</select></label>
+          <label class="block"><span class="text-xs text-slate-500">询盘意图{% if latest_cls %} · Jev 预测：{{ latest_cls.inquiry_intent }}{% endif %}</span><select name="inquiry_intent" class="w-full border rounded px-2 py-1">{% for it in intents %}<option value="{{ it }}" {% if effective.effective_values.inquiry_intent == it %}selected{% endif %}>{{ it }}</option>{% endfor %}</select></label>
           <label class="block"><span class="text-xs text-slate-500">客户类型</span><select name="customer_type" class="w-full border rounded px-2 py-1">{% for ct in customer_types %}<option value="{{ ct }}" {% if effective.effective_values.customer_type == ct %}selected{% endif %}>{{ ct }}</option>{% endfor %}</select></label>
-          <label class="block"><span class="text-xs text-slate-500">行业</span><select name="industry" class="w-full border rounded px-2 py-1">{% for ind in industries %}<option value="{{ ind.code }}" {% if effective.effective_values.industry == ind.code %}selected{% endif %}>{{ ind.label }} ({{ ind.code }})</option>{% endfor %}</select></label>
-          <label class="block"><span class="text-xs text-slate-500">产品大类</span><select name="product_category" class="w-full border rounded px-2 py-1">{% for p in products %}<option value="{{ p.code }}" {% if effective.effective_values.product_category == p.code %}selected{% endif %}>{{ p.label }} ({{ p.code }})</option>{% endfor %}</select></label>
+          <label class="block"><span class="text-xs text-slate-500">行业{% if latest_cls %} · Jev 预测：{{ latest_cls.industry }}{% endif %}</span><select name="industry" class="w-full border rounded px-2 py-1">{% for ind in industries %}<option value="{{ ind.code }}" {% if effective.effective_values.industry == ind.code %}selected{% endif %}>{{ ind.label }} ({{ ind.code }})</option>{% endfor %}</select></label>
+          <label class="block"><span class="text-xs text-slate-500">产品大类{% if latest_cls %} · Jev 预测：{{ latest_cls.product_category }}{% endif %}</span><select name="product_category" class="w-full border rounded px-2 py-1">{% for p in products %}<option value="{{ p.code }}" {% if effective.effective_values.product_category == p.code %}selected{% endif %}>{{ p.label }} ({{ p.code }})</option>{% endfor %}</select></label>
           <label class="block"><span class="text-xs text-slate-500">采购阶段</span><select name="buying_stage" class="w-full border rounded px-2 py-1">{% for bs in buying_stages %}<option value="{{ bs }}" {% if effective.effective_values.buying_stage == bs %}selected{% endif %}>{{ bs }}</option>{% endfor %}</select></label>
           <label class="block"><span class="text-xs text-slate-500">紧急程度</span><select name="urgency" class="w-full border rounded px-2 py-1">{% for u in urgencies %}<option value="{{ u }}" {% if effective.effective_values.urgency == u %}selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
           <label class="block"><span class="text-xs text-slate-500">是否 ICP</span><select name="is_icp" class="w-full border rounded px-2 py-1">{% for icp in is_icp_options %}<option value="{{ icp }}" {% if effective.effective_values.is_icp == icp %}selected{% endif %}>{{ icp }}</option>{% endfor %}</select></label>
@@ -86,9 +100,9 @@
           <label class="block"><span class="text-xs text-slate-500">复核备注</span><input name="comment" placeholder="选填备注" class="w-full border rounded px-2 py-1" /></label>
         </div>
         <div class="flex gap-2">
-          <button type="submit" name="action" value="override_only" class="px-3 py-1.5 border rounded text-xs">仅保存修正</button>
-          <button type="submit" name="action" value="approve" class="px-3 py-1.5 bg-green-600 text-white rounded text-xs">批准 (Approve)</button>
-          <button type="submit" name="action" value="reject" class="px-3 py-1.5 bg-red-600 text-white rounded text-xs">拒绝 (Reject)</button>
+          <button type="submit" name="action" value="approve" class="label-btn label-btn-primary">批准（按上方标注）</button>
+          <button type="submit" name="action" value="override_only" class="label-btn label-btn-secondary">仅保存修正</button>
+          <button type="submit" name="action" value="reject" class="label-btn label-btn-secondary">拒绝</button>
         </div>
       </form>
     </div>

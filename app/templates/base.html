@@ -22,10 +22,10 @@
       <a href="/" class="app-nav-link {% if active_nav == 'dashboard' %}is-active{% endif %}"><span>Dashboard 概览</span></a>
       <a href="/inquiries" class="app-nav-link {% if active_nav == 'inquiries' %}is-active{% endif %}"><span>All Inquiries 全部询盘</span></a>
       <a href="/review-queue" class="app-nav-link {% if active_nav == 'review_queue' %}is-active{% endif %}">
-        <span>Review Queue 待复核</span><span class="app-nav-count">{{ pending_badge }}</span>
+        <span>人工复核</span><span class="app-nav-count">{{ pending_badge }}</span>
       </a>
       <div class="app-nav-group">分析与反馈</div>
-      <a href="/feedback" class="app-nav-link {% if active_nav == 'feedback' %}is-active{% endif %}"><span>Feedback 人工反馈</span></a>
+      <a href="/feedback" class="app-nav-link {% if active_nav == 'feedback' %}is-active{% endif %}"><span>人工反馈</span></a>
       <a href="/analytics" class="app-nav-link {% if active_nav == 'analytics' %}is-active{% endif %}"><span>Analytics 分析</span></a>
       <div class="app-nav-group">连接与设置</div>
       <a href="/crm-sync" class="app-nav-link {% if active_nav == 'crm_sync' %}is-active{% endif %}">

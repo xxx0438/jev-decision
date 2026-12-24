@@ -38,6 +38,7 @@ FIELD_LABELS_ZH = {
     "worth_follow_up": "是否值得跟进",
 }
 DECISION_ACTIONS = {"approve", "override_only", "reject"}
+UNDO_COMMENT_PREFIX = "撤销复核 #"
 EXPORT_FORMAT = "jev-app-human-review-labels-v1"
 NOT_EVALUATED = "未评测"
 NO_HUMAN_LABELS_MESSAGE = "还没有人工复核记录，因此没有人工标签，不计算一致率，也不显示任何准确率。"
@@ -78,8 +79,27 @@ def _norm(field: str, value: Any) -> Any:
     return value
 
 
+def _drop_undone(reviews: list[ReviewHistory]) -> list[ReviewHistory]:
+    """撤销记录（reopen，备注为「撤销复核 #N…」）只作废第 N 条复核，其余复核仍然有效。"""
+    undone: set[int] = set()
+    skip: set[int] = set()
+    for rv in reviews:
+        comment = rv.comment or ""
+        if rv.action == "reopen" and comment.startswith(UNDO_COMMENT_PREFIX):
+            digits = ""
+            for ch in comment[len(UNDO_COMMENT_PREFIX):]:
+                if not ch.isdigit():
+                    break
+                digits += ch
+            if digits:
+                undone.add(int(digits))
+                skip.add(rv.id)
+    return [rv for rv in reviews if rv.id not in undone and rv.id not in skip]
+
+
 def _latest_cycle(reviews: list[ReviewHistory]) -> list[ReviewHistory]:
     """reopen 表示之前的复核结论作废，只看最后一次 reopen 之后的复核。"""
+    reviews = _drop_undone(list(reviews))
     start = 0
     for i, rv in enumerate(reviews):
         if rv.action == "reopen":
