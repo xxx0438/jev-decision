@@ -23,7 +23,7 @@ from app.schemas.classification import BuyingStage, CustomerType, InquiryIntent,
 from app.services.hubspot_sync import list_eligible_inquiries, sync_inquiries_to_hubspot
 from app.services.inquiry_pipeline import build_effective_decision, classify_inquiry
 from app.services.lead_scorer import load_scoring_weights
-from app.services.review_service import get_review_queue, submit_review
+from app.services.review_service import get_review_queue, submit_review, company_name_awaiting_confirmation
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -312,6 +312,9 @@ def page_inquiry_detail(
             "buying_stages": [e.value for e in BuyingStage],
             "urgencies": [e.value for e in Urgency],
             "is_icp_options": [e.value for e in IsIcp],
+            "company_name_awaiting_confirmation": company_name_awaiting_confirmation(
+                db, inq, list(reversed(reviews))
+            ),
         }
     )
     return templates.TemplateResponse(request, "inquiry_detail.html", ctx)
@@ -331,6 +334,7 @@ def form_submit_review(
     is_icp: str | None = Form(None),
     worth_follow_up: str | None = Form(None),
     company_name: str | None = Form(None),
+    confirm_company_name: str | None = Form(None),
     comment: str | None = Form(None),
     db: Session = Depends(get_db),
 ):
@@ -348,6 +352,19 @@ def form_submit_review(
     ):
         if v is not None and str(v).strip() != "":
             overrides[k] = v
+    # 详情页表单会把当前公司名预先填入输入框并随表单一并提交。只有审核人勾选“确认公司名”，
+    # 或把公司名改成了不同的值时，才把公司名交给复核服务；普通批准不算确认域名占位名。
+    confirmed = (confirm_company_name or "").strip().lower() in {"1", "true", "on", "yes"}
+    submitted = str(overrides.get("company_name") or "").strip()
+    if not submitted and confirmed:
+        inq_for_confirm = db.get(Inquiry, inquiry_id)
+        submitted = (inq_for_confirm.parsed_company_name or "").strip() if inq_for_confirm else ""
+        if submitted:
+            overrides["company_name"] = submitted
+    current = db.get(Inquiry, inquiry_id)
+    unchanged = bool(current) and submitted == (current.parsed_company_name or "").strip()
+    if "company_name" in overrides and unchanged and not confirmed:
+        overrides.pop("company_name")
     submit_review(
         db,
         inquiry_id=inquiry_id,
@@ -355,6 +372,7 @@ def form_submit_review(
         reviewer_name=reviewer_name,
         overrides=overrides,
         comment=comment,
+        confirm_unchanged_company_name=confirmed or not unchanged,
     )
     db.commit()
     return RedirectResponse(url=f"/inquiries/{inquiry_id}", status_code=303)

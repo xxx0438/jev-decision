@@ -80,6 +80,14 @@
           <label class="block"><span class="text-xs text-slate-500">是否 ICP</span><select name="is_icp" class="w-full border rounded px-2 py-1">{% for icp in is_icp_options %}<option value="{{ icp }}" {% if effective.effective_values.is_icp == icp %}selected{% endif %}>{{ icp }}</option>{% endfor %}</select></label>
           <label class="block"><span class="text-xs text-slate-500">是否值得跟进 (worth_follow_up)</span><select name="worth_follow_up" class="w-full border rounded px-2 py-1"><option value="" {% if effective.effective_values.worth_follow_up is none %}selected{% endif %}>未设置</option><option value="true" {% if effective.effective_values.worth_follow_up is sameas true %}selected{% endif %}>是 (true)</option><option value="false" {% if effective.effective_values.worth_follow_up is sameas false %}selected{% endif %}>否 (false)</option></select></label>
           <label class="block"><span class="text-xs text-slate-500">公司名覆盖</span><input name="company_name" value="{{ inquiry.parsed_company_name or '' }}" class="w-full border rounded px-2 py-1" /></label>
+          {% if company_name_awaiting_confirmation %}
+          <div class="col-span-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
+            此公司名是按发件邮箱域名推测的，询盘本身没有写明公司。同步到 HubSpot 时默认不带公司，并提示缺少公司信息。
+            如果“{{ inquiry.parsed_company_name }}”确实是客户的公司名，请勾选下面的“确认公司名”后保存或批准；也可以在上面改成正确的公司名。
+            同一域名下其他邮件带来的公司名不会自动用到这条询盘，需要时由审核人在此确认或填写。
+            <label class="block mt-1"><input type="checkbox" name="confirm_company_name" value="1" /> 确认公司名：将“{{ inquiry.parsed_company_name }}”作为客户公司名写入 HubSpot</label>
+          </div>
+          {% endif %}
         </div>
         <div class="grid grid-cols-2 gap-3">
           <label class="block"><span class="text-xs text-slate-500">复核人</span><input name="reviewer_name" value="founder" class="w-full border rounded px-2 py-1" /></label>

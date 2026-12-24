@@ -12,7 +12,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.api.errors import AppError
-from app.db.models import Classification, Contact, Inquiry, ReviewHistory, TaxonomyCategory
+from app.db.models import Classification, Company, Contact, Inquiry, ReviewHistory, TaxonomyCategory
 from app.schemas.classification import BuyingStage, CustomerType, InquiryIntent, IsIcp, Urgency
 from app.services.email_parser import is_free_email_domain
 from app.services.inquiry_pipeline import build_effective_decision
@@ -78,6 +78,28 @@ def _validate_overrides(session: Session, overrides: dict[str, Any]) -> dict[str
                 cleaned[key] = sval
     return cleaned
 
+
+
+def company_name_awaiting_confirmation(session: Session, inq: Inquiry, reviews: list[ReviewHistory]) -> bool:
+    """该询盘的公司名是否只是按邮箱域名推导的占位名、且尚未被审核人确认或覆盖（HubSpot 同步会按缺少公司信息处理）。
+
+    与 HubSpot 同步使用同一判断（_inquiry_states_company_name），因此旧询盘（无来源记录）也按同样规则。
+    """
+    from app.services.hubspot_sync import (
+        _inquiry_company_name_override,
+        _inquiry_states_company_name,
+        _stored_company_name_source,
+    )
+
+    if not (inq.parsed_company_name or "").strip():
+        return False
+    company = session.get(Company, inq.company_id) if inq.company_id else None
+    return not _inquiry_states_company_name(
+        inq,
+        company,
+        _inquiry_company_name_override(list(reviews)),
+        _stored_company_name_source(session, inq.id),
+    )
 
 def get_review_queue(
     session: Session,
@@ -151,6 +173,7 @@ def submit_review(
     reviewer_name: str = "founder",
     overrides: dict[str, Any] | None = None,
     comment: str | None = None,
+    confirm_unchanged_company_name: bool = True,
 ) -> tuple[ReviewHistory, Inquiry]:
     if action not in VALID_REVIEW_ACTIONS:
         raise AppError(422, "INVALID_REVIEW_ACTION", f"非法复核动作：{action}")
@@ -185,6 +208,23 @@ def submit_review(
             actual_overrides[k] = new_val
             previous_values[k] = old_val
             final_values[k] = new_val
+
+    # 审核人确认按域名推导的公司名（M1，dba0320 挑战审核）：提交的公司名与当前占位名相同时，
+    # 上面的比较会把它当成“没有修改”而丢弃，同步时仍按缺少公司信息处理。
+    # 当该询盘的公司名目前只是未确认的域名占位名时，把这次提交记为确认（覆盖值等于原值），
+    # HubSpot 同步据此把该公司名视为审核人给出的公司名。
+    # confirm_unchanged_company_name=False 用于详情页表单：该表单的公司名输入框预先填入当前名称，
+    # 普通批准会原样提交，不能算作确认；页面上需勾选“确认公司名”。
+    if (
+        confirm_unchanged_company_name
+        and "company_name" in cleaned_overrides
+        and "company_name" not in actual_overrides
+        and company_name_awaiting_confirmation(session, inq, list(prior_reviews))
+    ):
+        confirmed = cleaned_overrides["company_name"]
+        actual_overrides["company_name"] = confirmed
+        previous_values["company_name"] = current_effective.get("company_name")
+        final_values["company_name"] = confirmed
 
     if "company_name" in actual_overrides:
         # 公司名覆盖只作用于当前询盘（N2）：不改写按域名共享的 companies.name，
