@@ -12,6 +12,9 @@ through the existing parser and Jev classification pipeline. Manual import (past
   message-id / content-hash duplicate check in the ingestion service.
 - First run imports messages received in the last INITIAL_LOOKBACK_DAYS days; later runs read
   messages with UID greater than the last processed UID. Up to MAX_PER_RUN messages per run.
+- A message that fails to read, parse or import is kept in a bounded retry list (per account and
+  UIDVALIDITY) and is read again on the next runs until it succeeds, so a later UID that succeeded
+  does not make the failed message unreachable. Retries stay read-only (BODY.PEEK[]).
 - Gmail and Outlook use OAuth; token exchange is not implemented in this version, so they are never
   "connected" and fetching from them is refused with "mailbox not authorized".
 - Fetch state (settings, counters, UID ledger) is kept in <db>.mailbox-fetch.json next to the
@@ -43,6 +46,8 @@ ALLOWED_INTERVALS = (5, 15, 30, 60, 180, 360, 720, 1440)
 DEFAULT_INTERVAL = 30
 SCHEDULER_TICK_SECONDS = 30
 LEDGER_MAX = 20000
+RETRY_MAX = 1000  # failed UIDs kept for retry; beyond this the cursor is held back instead
+RETRY_DISPLAY_MAX = 50
 
 MAILBOX_PROVIDERS = ("imap", "gmail", "outlook")
 
@@ -90,6 +95,7 @@ def _default_state() -> dict[str, Any]:
         "total_imported": 0,
         "cursor": {},
         "ledger": [],
+        "retry": [],
     }
 
 
@@ -178,9 +184,37 @@ def fetch_overview(db_key: str) -> dict[str, Any]:
         "last_remaining": state.get("last_remaining", 0),
         "last_error": state.get("last_error"),
         "last_failures": state.get("last_failures", []),
+        "pending_retries": _pending_retries(state),
+        "retry_max": RETRY_MAX,
         "total_imported": state.get("total_imported", 0),
         "initial_lookback_days": INITIAL_LOOKBACK_DAYS,
     }
+
+
+def _retry_entries(state: dict[str, Any]) -> list[dict[str, Any]]:
+    out = []
+    for item in state.get("retry") or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            uid = int(item.get("uid"))
+        except (TypeError, ValueError):
+            continue
+        if uid <= 0:
+            continue
+        out.append({"account_key": item.get("account_key"), "uidvalidity": item.get("uidvalidity"), "uid": uid,
+                    "attempts": int(item.get("attempts") or 0), "error": str(item.get("error") or "")[:200],
+                    "first_failed_at": item.get("first_failed_at"), "last_failed_at": item.get("last_failed_at")})
+    return out
+
+
+def _pending_retries(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Failed messages still waiting for a retry, for the current mailbox only (no credentials)."""
+    cursor = state.get("cursor") or {}
+    items = [e for e in _retry_entries(state)
+             if e["account_key"] == cursor.get("account_key") and e["uidvalidity"] == cursor.get("uidvalidity")]
+    items.sort(key=lambda e: e["uid"])
+    return [{"uid": e["uid"], "attempts": e["attempts"], "error": e["error"]} for e in items[:RETRY_DISPLAY_MAX]]
 
 
 class FetchRefused(ValueError):
@@ -254,9 +288,12 @@ def _uidvalidity(conn) -> Optional[str]:
 
 def read_new_messages(creds: dict[str, Any], cursor: dict[str, Any], *,
                       opener: Optional[Callable[..., Any]] = None,
-                      now: Optional[datetime] = None) -> dict[str, Any]:
+                      now: Optional[datetime] = None,
+                      retry_uids: Optional[list[int]] = None) -> dict[str, Any]:
     """Read new messages read-only. Returns {"messages": [(uid, bytes)], "uidvalidity", "last_uid",
-    "remaining", "error"}. Never changes flags."""
+    "remaining", "error"}. retry_uids are earlier failed UIDs (same account and UIDVALIDITY) that are
+    read again first; "gone" lists retry UIDs the server reports as no longer in INBOX.
+    Never changes flags."""
     opener = opener or open_imap
     host, port = creds.get("host"), int(creds.get("port") or 993)
     account_key = (creds.get("account") or "") + "@" + str(host)
@@ -292,6 +329,31 @@ def read_new_messages(creds: dict[str, Any], cursor: dict[str, Any], *,
         batch, rest = uids[:MAX_PER_RUN], uids[MAX_PER_RUN:]
         messages = []
         failures = []
+        gone = []
+        retried = []
+        # Retry earlier failures first (only valid while UIDVALIDITY is unchanged).
+        pending = sorted({int(u) for u in (retry_uids or [])}) if same_box else []
+        pending = [u for u in pending if u not in set(batch)]
+        if pending:
+            typ, data = conn.uid("SEARCH", None, "UID", ",".join(str(u) for u in pending))
+            if typ == "OK":
+                found_raw = (data[0] or b"") if data else b""
+                if isinstance(found_raw, str):
+                    found_raw = found_raw.encode()
+                present = {int(x) for x in found_raw.split() if x.isdigit()}
+            else:
+                present = set(pending)  # cannot tell; try to read them
+            for uid in pending:
+                if uid not in present:
+                    gone.append(uid)  # removed from INBOX by the user; nothing left to import
+                    continue
+                retried.append(uid)
+                typ, data = conn.uid("FETCH", str(uid), "(UID BODY.PEEK[])")
+                got_uid, raw = _extract_message(data) if typ == "OK" else (None, None)
+                if raw is None:
+                    failures.append({"uid": uid, "error": "读取邮件失败", "retry": True})
+                else:
+                    messages.append((uid, raw))
         last_uid = int(cursor["last_uid"]) if same_box else None
         for uid in batch:
             typ, data = conn.uid("FETCH", str(uid), "(UID BODY.PEEK[])")
@@ -303,7 +365,8 @@ def read_new_messages(creds: dict[str, Any], cursor: dict[str, Any], *,
             last_uid = uid if last_uid is None else max(last_uid, uid)
         return {"messages": messages, "failures": failures, "uidvalidity": uidvalidity,
                 "account_key": account_key, "last_uid": last_uid, "remaining": len(rest),
-                "seen": len(batch), "error": None}
+                "seen": len(batch), "retried": retried, "gone": gone, "same_box": same_box,
+                "batch_max": max(batch) if batch else None, "batch": list(batch), "error": None}
     except (OSError, ssl.SSLError, imaplib.IMAP4.error) as exc:
         return {"error": "IMAP 读取出错：" + type(exc).__name__}
     finally:
@@ -333,7 +396,11 @@ def fetch_imap(db_key: str, session_factory, *, trigger: str, settings=None,
         from app.services.ingestion_service import ingest_parsed_email
 
         state = load_state(db_key)
-        result = read_new_messages(creds, state.get("cursor") or {}, opener=opener)
+        prev_retry = _retry_entries(state)
+        cur = state.get("cursor") or {}
+        retry_uids = [e["uid"] for e in prev_retry
+                      if e["account_key"] == cur.get("account_key") and e["uidvalidity"] == cur.get("uidvalidity")]
+        result = read_new_messages(creds, cur, opener=opener, retry_uids=retry_uids)
         started = _iso(_now())
         if result.get("error"):
             with _state_lock:
@@ -349,12 +416,14 @@ def fetch_imap(db_key: str, session_factory, *, trigger: str, settings=None,
         ledger = set(state.get("ledger") or [])
         imported = duplicates = 0
         failures = list(result.get("failures") or [])
+        resolved: set[int] = set(result.get("gone") or [])
         session = session_factory()
         try:
             for uid, raw in result["messages"]:
                 key = result["account_key"] + "|" + str(result.get("uidvalidity")) + "|" + str(uid)
                 if key in ledger:
                     duplicates += 1
+                    resolved.add(uid)
                     continue
                 try:
                     parsed = parse_eml_bytes(raw)
@@ -372,6 +441,7 @@ def fetch_imap(db_key: str, session_factory, *, trigger: str, settings=None,
                     session.rollback()
                     failures.append({"uid": uid, "error": "导入失败：" + type(exc).__name__})
                     continue
+                resolved.add(uid)
                 if outcome.duplicate:
                     duplicates += 1
                 else:
@@ -391,6 +461,29 @@ def fetch_imap(db_key: str, session_factory, *, trigger: str, settings=None,
             elif not cursor or cursor.get("account_key") != result["account_key"]:
                 cursor = {"account_key": result["account_key"], "uidvalidity": result.get("uidvalidity"),
                           "last_uid": 0}
+            # Retry list: keep earlier failures of this mailbox that were not resolved, add new failures.
+            ak, uv = result["account_key"], result.get("uidvalidity")
+            failed_now = {int(f["uid"]): f for f in failures if f.get("uid") is not None}
+            retry: dict[int, dict[str, Any]] = {}
+            for e in prev_retry:
+                if e["account_key"] == ak and e["uidvalidity"] == uv and e["uid"] not in resolved:
+                    retry[e["uid"]] = dict(e)
+            for uid, f in failed_now.items():
+                entry = retry.get(uid) or {"account_key": ak, "uidvalidity": uv, "uid": uid, "attempts": 0,
+                                           "first_failed_at": started}
+                entry["attempts"] = int(entry.get("attempts") or 0) + 1
+                entry["error"] = str(f.get("error") or "")[:200]
+                entry["last_failed_at"] = started
+                retry[uid] = entry
+            retry_list = [retry[u] for u in sorted(retry)]
+            if len(retry_list) > RETRY_MAX:
+                # Too many failures to track one by one: keep the lowest UIDs in the list and hold the
+                # cursor back so the others are found again by the normal "new mail" search.
+                overflow = retry_list[RETRY_MAX:]
+                retry_list = retry_list[:RETRY_MAX]
+                hold = min(e["uid"] for e in overflow) - 1
+                if cursor.get("last_uid") is not None and int(cursor["last_uid"]) > hold:
+                    cursor = dict(cursor, last_uid=max(hold, 0))
             state.update(
                 last_fetch_at=started, last_trigger=trigger,
                 last_result="ok" if not failures else "partial",
@@ -398,13 +491,14 @@ def fetch_imap(db_key: str, session_factory, *, trigger: str, settings=None,
                 last_failed=len(failures), last_seen=result.get("seen", 0),
                 last_remaining=result.get("remaining", 0), last_failures=failures[:20],
                 total_imported=int(state.get("total_imported") or 0) + imported,
-                cursor=cursor, ledger=ledger_list[-LEDGER_MAX:],
+                cursor=cursor, ledger=ledger_list[-LEDGER_MAX:], retry=retry_list,
             )
             save_state(db_key, state)
         logger.info("Mailbox fetch (%s): seen=%s imported=%s duplicates=%s failed=%s", trigger,
                     result.get("seen", 0), imported, duplicates, len(failures))
         return {"ok": True, "imported": imported, "duplicates": duplicates, "failed": len(failures),
-                "seen": result.get("seen", 0), "remaining": result.get("remaining", 0)}
+                "seen": result.get("seen", 0), "remaining": result.get("remaining", 0),
+                "retried": len(result.get("retried") or []), "pending_retries": len(retry_list)}
     finally:
         _fetch_lock.release()
 

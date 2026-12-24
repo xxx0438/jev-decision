@@ -239,3 +239,158 @@ def test_file_inputs_have_chinese_labels(client):
     html = client.get("/").text
     assert html.count("选择文件") >= 2
     assert "未选择文件" in html
+
+
+# --- M1: a failed message is retried on later runs (bounded retry list) ---------------------------
+
+def _state(client):
+    import json
+
+    return json.loads(Path(str(client.db_path) + ".mailbox-fetch.json").read_text(encoding="utf-8"))
+
+
+def _subjects(client):
+    d = client.get("/api/v1/inquiries").json()
+    items = d.get("items", d) if isinstance(d, dict) else d
+    return sorted((i.get("subject") or "") for i in items)
+
+
+def test_failed_read_is_retried_after_later_uid_succeeded(client, server, mailbox):
+    tok = _token(client)
+    _connect_imap(client, server)
+    mailbox.unreadable.add(1)  # UID 1 cannot be read, UID 2 can
+    r = _fetch(client, tok)
+    assert "fetch_msg=partial" in r.headers["location"], r.headers["location"]
+    page = client.get(r.headers["location"]).text
+    assert "本次收取部分完成" in page and "收取完成，结果见下方" not in page
+    assert "等待重试的邮件 1 封" in page
+    assert _count(client) == 1
+    st = _state(client)
+    assert st["cursor"]["last_uid"] == 2  # cursor moved on, the failure is kept in the retry list
+    assert [e["uid"] for e in st["retry"]] == [1]
+    assert client.get("/connections/fetch-status").json()["pending_retries"][0]["uid"] == 1
+
+    # Still failing: retried, still pending, UID 2 not imported twice.
+    r = _fetch(client, tok)
+    assert "fetch_msg=partial" in r.headers["location"]
+    assert _count(client) == 1
+    assert _state(client)["retry"][0]["attempts"] == 2
+
+    mailbox.unreadable.discard(1)  # the failure clears
+    mailbox.commands.clear()
+    r = _fetch(client, tok)
+    assert "fetch_msg=fetched" in r.headers["location"], r.headers["location"]
+    assert _count(client) == 2
+    assert any("RFQ: 500 pcs CNC brackets" in s for s in _subjects(client))
+    st = _state(client)
+    assert st["retry"] == [] and st["cursor"]["last_uid"] == 2
+    joined = " | ".join(mailbox.commands).upper()
+    assert "EXAMINE" in joined and "BODY.PEEK[]" in joined
+    assert not any(v in ("SELECT", "STORE", "COPY", "MOVE", "EXPUNGE") for v in _verbs(mailbox))
+    assert all(not flags for flags in mailbox.flags.values())
+
+    _fetch(client, tok)
+    assert _count(client) == 2
+    assert "等待重试" not in client.get("/connections").text
+
+
+def test_failed_parse_and_import_are_retried(client, server, mailbox, monkeypatch):
+    from app.services import email_parser
+    from app.services import ingestion_service
+
+    tok = _token(client)
+    _connect_imap(client, server)
+    mailbox.add(3, _eml("m3@fictional", "Buyer C <c@fictional-c.example>", "RFQ injection molding",
+                        "Please quote 2000 pcs injection molded ABS housings."))
+    real_parse = email_parser.parse_eml_bytes
+    real_ingest = ingestion_service.ingest_parsed_email
+    bad = {"parse": True, "import": True}
+
+    def parse(raw, *a, **kw):
+        if bad["parse"] and b"m1@fictional" in raw:
+            raise email_parser.EmailParseError("模拟解析失败")
+        return real_parse(raw, *a, **kw)
+
+    def ingest(session, parsed, *a, **kw):
+        if bad["import"] and "m2@fictional" in (getattr(parsed, "raw_content", "") or ""):
+            raise RuntimeError("simulated import failure")
+        return real_ingest(session, parsed, *a, **kw)
+
+    monkeypatch.setattr(email_parser, "parse_eml_bytes", parse)
+    monkeypatch.setattr(ingestion_service, "ingest_parsed_email", ingest)
+    if b"m2@fictional" not in mailbox.messages[2]:
+        pytest.skip("message-id not in raw text")
+
+    r = _fetch(client, tok)
+    assert "fetch_msg=partial" in r.headers["location"]
+    assert _count(client) == 1  # only UID 3
+    assert [e["uid"] for e in _state(client)["retry"]] == [1, 2]
+
+    bad["parse"] = False  # parse works again, import of UID 2 still fails
+    _fetch(client, tok)
+    assert _count(client) == 2
+    assert [e["uid"] for e in _state(client)["retry"]] == [2]
+
+    bad["import"] = False
+    r = _fetch(client, tok)
+    assert "fetch_msg=fetched" in r.headers["location"]
+    assert _count(client) == 3
+    assert _state(client)["retry"] == []
+    _fetch(client, tok)
+    assert _count(client) == 3
+
+
+def test_retry_stops_when_failed_message_was_removed_from_inbox(client, server, mailbox):
+    tok = _token(client)
+    _connect_imap(client, server)
+    mailbox.unreadable.add(1)
+    _fetch(client, tok)
+    assert [e["uid"] for e in _state(client)["retry"]] == [1]
+    del mailbox.messages[1]
+    r = _fetch(client, tok)
+    assert "fetch_msg=fetched" in r.headers["location"]
+    assert _state(client)["retry"] == []
+    assert _count(client) == 1
+
+
+def test_retry_list_overflow_holds_cursor_back(client, server, mailbox, monkeypatch):
+    from app.services import mailbox_fetch as mf
+
+    tok = _token(client)
+    _connect_imap(client, server)
+    monkeypatch.setattr(mf, "RETRY_MAX", 1)
+    mailbox.unreadable.update({1, 2})
+    _fetch(client, tok)
+    st = _state(client)
+    assert [e["uid"] for e in st["retry"]] == [1]
+    assert st["cursor"]["last_uid"] == 1  # held back so UID 2 is searched again as new mail
+    mailbox.unreadable.clear()
+    _fetch(client, tok)  # UID 1 from the retry list, UID 2 from the held-back new-mail search
+    assert _count(client) == 2
+    _fetch(client, tok)
+    assert _count(client) == 2
+    assert _state(client)["retry"] == []
+
+
+def test_auto_fetch_retries_failed_message(client, server, mailbox):
+    from app.services import mailbox_fetch as mf
+
+    tok = _token(client)
+    _connect_imap(client, server)
+    key = str(client.db_path)
+    mf.set_auto(key, enabled=True, interval_minutes=15)
+    state = mf.load_state(key)
+    state["auto_changed_at"] = "2026-12-01T00:00:00Z"
+    mf.save_state(key, state)
+    sched = mf.AutoFetchScheduler(lambda: key, lambda: client.app.state.session_factory)
+    mailbox.unreadable.add(1)
+    res = sched.run_once()
+    assert res and res["imported"] == 1 and res["failed"] == 1
+    mailbox.unreadable.discard(1)
+    state = mf.load_state(key)
+    state["last_fetch_at"] = "2026-12-01T00:00:00Z"
+    mf.save_state(key, state)
+    res = sched.run_once()
+    assert res and res["imported"] == 1
+    assert _count(client) == 2
+    assert mf.load_state(key)["retry"] == []

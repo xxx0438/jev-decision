@@ -71,10 +71,6 @@ def connections_page(request: Request):
     ctx["msg_provider"] = request.query_params.get("provider")
     from app.services import mailbox_fetch as mf
 
-    ctx["fetch"] = mf.fetch_overview(_key(request))
-    ctx["fetch_msg"] = request.query_params.get("fetch_msg")
-    from app.services import mailbox_fetch as mf
-
     ctx["fetch_mailboxes"] = mf.fetch_overview(_key(request))
     ctx["fetch_msg"] = request.query_params.get("fetch_msg")
     ctx["fetch_mailbox"] = request.query_params.get("mailbox")
@@ -166,6 +162,8 @@ def fetch_now(request: Request, provider: str, csrf_token: str = Form("")):
         return _fetch_back("error:" + exc.message)
     if not result.get("ok"):
         return _fetch_back("error:收取失败：" + str(result.get("error")))
+    if result.get("failed"):
+        return _fetch_back("partial")
     return _fetch_back("fetched")
 
 

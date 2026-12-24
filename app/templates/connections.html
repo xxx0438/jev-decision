@@ -92,6 +92,7 @@
       {% if fm.startswith("not_authorized:") %}<div class="conn-alert conn-warn">{{ fm[15:] }}</div>
       {% elif fm.startswith("error:") %}<div class="conn-alert conn-warn">{{ fm[6:] }}</div>
       {% elif fm == "fetched" %}<div class="conn-alert">收取完成，结果见下方。</div>
+      {% elif fm == "partial" %}<div class="conn-alert conn-warn">本次收取部分完成：有邮件读取、解析或导入失败，失败的邮件和原因见下方。失败的邮件会保留，下次收取（手动或定时）时会自动重试。</div>
       {% elif fm == "failed" %}<div class="conn-alert conn-warn">收取失败，原因见下方记录。</div>
       {% elif fm == "busy" %}<div class="conn-alert conn-warn">上一次收取还在进行中。</div>
       {% elif fm == "auto_on" %}<div class="conn-alert">已打开定时自动收取。</div>
@@ -115,6 +116,7 @@
           {% endif %}
           {% if fo.last_error %}<div>失败原因：{{ fo.last_error }}</div>{% endif %}
           {% if fo.last_failures %}<ul class="list-disc ml-4">{% for e in fo.last_failures %}<li>{% if e.uid is defined %}UID {{ e.uid }}：{% endif %}{{ e.error }}</li>{% endfor %}</ul>{% endif %}
+          {% if fo.pending_retries %}<div id="fetch-pending-retries">等待重试的邮件 {{ fo.pending_retries | length }} 封（下次收取时自动重试）：<ul class="list-disc ml-4">{% for e in fo.pending_retries %}<li>UID {{ e.uid }}：已尝试 {{ e.attempts }} 次 · {{ e.error }}</li>{% endfor %}</ul></div>{% endif %}
           <div>累计新增导入：{{ fo.total_imported }}</div>
           <div>定时自动收取：{{ ("已打开，每 " ~ fo.interval_minutes ~ " 分钟") if fo.auto_enabled else "关闭（默认）" }}</div>
         </div>

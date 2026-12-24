@@ -14,6 +14,7 @@ class FakeMailbox:
         self.messages: dict[int, bytes] = {}
         self.flags: dict[int, set] = {}
         self.commands: list[str] = []
+        self.unreadable: set[int] = set()  # UIDs whose FETCH returns no body (simulated read failure)
         self.username = "buyer-box@example.com"
         self.password = "fake-imap-auth-code"
 
@@ -105,12 +106,27 @@ class FakeIMAPServer:
                                 start = int(rng.split(":")[0])
                             except ValueError:
                                 start = 1
-                    uids = sorted(u for u in mb.messages if u >= start)
+                    uid_set = None
+                    for tok in rest[1:]:
+                        if tok.upper().startswith("UID"):
+                            rng = tok[3:] if len(tok) > 3 else (rest[rest.index(tok) + 1] if rest.index(tok) + 1 < len(rest) else "")
+                            if "," in rng or (":" in rng and not rng.endswith(":*")):
+                                uid_set = set()
+                                for part in rng.split(","):
+                                    if ":" in part:
+                                        a, b = part.split(":", 1)
+                                        uid_set.update(range(int(a), int(b) + 1))
+                                    elif part.isdigit():
+                                        uid_set.add(int(part))
+                    if uid_set is not None:
+                        uids = sorted(u for u in mb.messages if u in uid_set)
+                    else:
+                        uids = sorted(u for u in mb.messages if u >= start)
                     f.write(("* SEARCH " + " ".join(str(u) for u in uids) + "\r\n").encode())
                     f.write(tag.encode() + b" OK SEARCH completed\r\n")
                 elif cmd == "UID" and rest and rest[0].upper() == "FETCH":
                     uid = int(rest[1])
-                    raw = mb.messages.get(uid)
+                    raw = None if uid in mb.unreadable else mb.messages.get(uid)
                     if raw is None:
                         f.write(tag.encode() + b" OK FETCH completed\r\n")
                     else:
