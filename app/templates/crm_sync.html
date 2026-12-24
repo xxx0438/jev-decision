@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}CRM Sync — Inquiry Intelligence{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold mb-4">CRM Sync — HubSpot 同步控制台</h1>
+<div class="card mb-4 border-amber-300 bg-amber-50 text-sm text-amber-900">
+  当前同步模式：<strong>{{ hubspot_mode | upper }}</strong>（仅允许 Mock 与 Dry-Run 演练，不向真实 HubSpot CRM 写入，仅显示已批准 approved 询盘）。
+</div>
+<form class="card mb-6" hx-post="/partials/sync-action" hx-target="#sync-result-area">
+  <div class="flex items-center justify-between mb-3">
+    <h2 class="text-base font-semibold">待同步队列（仅 approved，共 {{ eligible | length }} 条）</h2>
+    <div class="flex gap-2">
+      <button type="submit" name="dry_run" value="true" class="px-3 py-1.5 border rounded text-xs hover:bg-slate-100">演练预览 (Dry-Run)</button>
+      <button type="submit" name="dry_run" value="false" class="px-3 py-1.5 bg-blue-600 text-white rounded text-xs hover:bg-blue-700">立即同步到 HubSpot (Mock)</button>
+    </div>
+  </div>
+  <div class="overflow-x-auto"><table class="w-full text-sm text-left">
+    <thead class="text-xs text-slate-500 border-b"><tr><th class="py-2 w-8">选</th><th>询盘</th><th>公司 / 邮箱</th><th>线索分</th><th>同步状态</th></tr></thead>
+    <tbody>
+      {% for item in eligible %}
+      <tr class="border-b last:border-0">
+        <td class="py-2"><input type="checkbox" name="inquiry_ids" value="{{ item.id }}" checked /></td>
+        <td><a href="/inquiries/{{ item.id }}" class="text-blue-600 hover:underline">#{{ item.id }} · {{ item.subject }}</a></td>
+        <td class="text-xs">{{ item.parsed_company_name or item.sender_domain }} · {{ item.sender_email }}</td>
+        <td><span class="badge badge-{{ item.current_priority or 'low' }}">{{ item.current_lead_score }}</span></td>
+        <td><span class="badge badge-{{ item.sync_status }}">{{ item.sync_status }}</span></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="py-6 text-center text-slate-400">暂无已批准的待同步询盘。请先在 Review Queue 批准询盘。</td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</form>
+<div id="sync-result-area" class="mb-6"></div>
+<div class="card">
+  <h2 class="text-base font-semibold mb-3">同步历史日志</h2>
+  <div class="overflow-x-auto"><table class="w-full text-xs text-left">
+    <thead class="text-slate-500 border-b"><tr><th class="py-2">时间 (UTC+8)</th><th>询盘</th><th>模式</th><th>状态</th><th>Company ID</th><th>Contact ID</th><th>关联</th><th>重试</th><th>错误信息</th></tr></thead>
+    <tbody>
+      {% for l in logs %}
+      <tr class="border-b last:border-0">
+        <td class="py-2">{{ l.started_at | utc8 }}</td>
+        <td><a href="/inquiries/{{ l.inquiry_id }}" class="text-blue-600">#{{ l.inquiry_id }}</a></td>
+        <td>{{ l.sync_mode }}{% if l.is_dry_run %} (dry){% endif %}</td>
+        <td><span class="badge badge-{{ l.status }}">{{ l.status }}</span></td>
+        <td><code>{{ l.hubspot_company_id or "-" }}</code></td>
+        <td><code>{{ l.hubspot_contact_id or "-" }}</code></td>
+        <td>{{ "是" if l.association_created else "否" }}</td>
+        <td>{{ l.attempt_count }}</td>
+        <td class="text-red-600">{{ l.error_message or "-" }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9" class="py-6 text-center text-slate-400">暂无同步日志。</td></tr>
+      {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

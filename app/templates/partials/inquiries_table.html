@@ -1,0 +1,23 @@
+<div class="overflow-x-auto">
+  <table class="w-full text-sm text-left">
+    <thead class="text-xs text-slate-500 border-b"><tr><th class="py-2">接收时间 (UTC+8)</th><th>发件人 / 公司</th><th>主题</th><th>意图</th><th>行业 / 产品</th><th>线索分</th><th>复核状态</th><th>CRM 状态</th><th>操作</th></tr></thead>
+    <tbody>
+      {% for item in table["items"] %}
+      <tr class="border-b last:border-0 hover:bg-slate-50">
+        <td class="py-2 text-xs text-slate-500">{{ item.received_at | utc8 }}</td>
+        <td><div class="font-medium">{{ item.parsed_company_name or item.sender_domain }}</div><div class="text-xs text-slate-500">{{ item.sender_email }}</div></td>
+        <td><a class="text-blue-600 hover:underline font-medium" href="/inquiries/{{ item.id }}">{{ item.subject }}</a></td>
+        <td>{{ item.effective_decision.inquiry_intent or "-" }}</td>
+        <td class="text-xs">{{ item.effective_decision.industry or "-" }} / {{ item.effective_decision.product_category or "-" }}</td>
+        <td><span class="badge badge-{{ item.current_priority or 'low' }}">{{ item.current_lead_score if item.current_lead_score is not none else "-" }}</span></td>
+        <td><span class="badge badge-{{ item.review_status }}">{{ item.review_status }}</span></td>
+        <td><span class="badge badge-{{ item.sync_status }}">{{ item.sync_status }}</span></td>
+        <td><a href="/inquiries/{{ item.id }}" class="text-xs text-blue-600 hover:underline">详情</a></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9" class="py-8 text-center text-slate-400">没有符合条件的询盘。</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="mt-3 text-xs text-slate-500">共 {{ table.total }} 条 · 第 {{ table.page }} 页</div>
+</div>

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Review Queue — Inquiry Intelligence{% endblock %}
+{% block content %}
+<div class="flex items-center justify-between mb-4">
+  <h1 class="text-2xl font-bold">Review Queue 人工复核队列</h1>
+  <form method="get" action="/review-queue" class="flex items-center gap-2 text-sm">
+    <select name="priority" onchange="this.form.submit()" class="border rounded px-2 py-1">
+      <option value="">全部优先级</option>
+      {% for p in ["urgent", "high", "medium", "low"] %}<option value="{{ p }}" {% if selected_priority == p %}selected{% endif %}>{{ p }}</option>{% endfor %}
+    </select>
+    <label class="flex items-center gap-1 text-xs"><input type="checkbox" name="low_confidence" value="true" {% if low_confidence %}checked{% endif %} onchange="this.form.submit()" /> 仅看低置信度 (&lt;0.7)</label>
+  </form>
+</div>
+{% if queue["items"] %}
+<div class="space-y-3">
+  {% for item in queue["items"] %}
+  <div id="review-card-{{ item.id }}" class="card flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+    <div class="space-y-1 flex-1">
+      <div class="flex items-center gap-2">
+        <span class="badge badge-{{ item.current_priority or 'low' }}">{{ item.current_lead_score if item.current_lead_score is not none else "-" }} 分</span>
+        <a href="/inquiries/{{ item.id }}" class="font-semibold text-blue-600 hover:underline">#{{ item.id }} · {{ item.subject }}</a>
+      </div>
+      <div class="text-xs text-slate-600">{{ item.parsed_company_name or item.sender_domain }} · {{ item.sender_name or "" }} &lt;{{ item.sender_email }}&gt; · {{ item.received_at | utc8 }}</div>
+      <div class="text-xs text-slate-700 bg-slate-50 p-2 rounded border">{{ item.body_excerpt }}</div>
+      <div class="flex flex-wrap gap-2 text-xs pt-1">
+        <span class="badge badge-pending_review">意图: {{ item.effective_decision.inquiry_intent or "-" }}</span>
+        <span class="badge badge-low">行业: {{ item.effective_decision.industry or "-" }}</span>
+        <span class="badge badge-low">产品: {{ item.effective_decision.product_category or "-" }}</span>
+        <span class="badge badge-low">模拟置信度: {{ item.overall_confidence if item.overall_confidence is not none else "-" }}</span>
+      </div>
+    </div>
+    <div class="flex items-center gap-2 flex-shrink-0">
+      <button hx-post="/partials/review-quick/{{ item.id }}" hx-vals='{"action": "approve"}' hx-target="#review-card-{{ item.id }}" hx-swap="outerHTML" class="px-3 py-1.5 bg-green-600 text-white text-xs rounded">直接批准</button>
+      <button hx-post="/partials/review-quick/{{ item.id }}" hx-vals='{"action": "reject"}' hx-target="#review-card-{{ item.id }}" hx-swap="outerHTML" class="px-3 py-1.5 bg-red-600 text-white text-xs rounded">直接拒绝</button>
+      <a href="/inquiries/{{ item.id }}" class="px-3 py-1.5 border text-xs rounded hover:bg-slate-100">展开修改</a>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card text-center py-12">
+  <div class="text-base font-medium text-slate-700">当前所有询盘已完成复核</div>
+  <a href="/crm-sync" class="inline-block mt-3 px-4 py-2 bg-blue-600 text-white text-sm rounded-lg">前往 CRM Sync 队列 →</a>
+</div>
+{% endif %}
+{% endblock %}

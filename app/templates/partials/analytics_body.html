@@ -1,0 +1,33 @@
+<div class="grid grid-cols-2 md:grid-cols-6 gap-3 mb-6">
+  <div class="card"><div class="text-xs text-slate-500">总询盘</div><div class="text-xl font-bold">{{ overview.totals.total_inquiries }}</div></div>
+  <div class="card"><div class="text-xs text-slate-500">待复核</div><div class="text-xl font-bold text-blue-600">{{ overview.totals.pending_review }}</div></div>
+  <div class="card"><div class="text-xs text-slate-500">已批准</div><div class="text-xl font-bold text-green-600">{{ overview.totals.approved }}</div></div>
+  <div class="card"><div class="text-xs text-slate-500">已拒绝</div><div class="text-xl font-bold text-red-600">{{ overview.totals.rejected }}</div></div>
+  <div class="card"><div class="text-xs text-slate-500">已同步</div><div class="text-xl font-bold text-emerald-600">{{ overview.totals.synced }}</div></div>
+  <div class="card"><div class="text-xs text-slate-500">高意向 (≥60)</div><div class="text-xl font-bold text-orange-600">{{ overview.totals.high_intent }}</div></div>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+  {% for title, rows in [("询盘意图分布", overview.distributions.inquiry_intent), ("行业分布", overview.distributions.industry), ("产品大类分布", overview.distributions.product_category), ("采购阶段分布", overview.distributions.buying_stage), ("优先级分布", overview.distributions.priority)] %}
+  <div class="card">
+    <h3 class="text-sm font-semibold mb-3">{{ title }}</h3>
+    <div class="space-y-2 text-xs">
+      {% for r in rows %}
+      <div>
+        <div class="flex justify-between mb-1"><span>{{ r.key }}</span><span>{{ r.count }} ({{ (r.ratio * 100) | round(1) }}%)</span></div>
+        <div class="w-full bg-slate-100 rounded h-2"><div class="bg-blue-600 h-2 rounded" style="width: {{ (r.ratio * 100) | round(1) }}%"></div></div>
+      </div>
+      {% else %}<div class="text-slate-400">暂无数据</div>{% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+  <div class="card">
+    <h3 class="text-sm font-semibold mb-3">人机一致性观察（如实统计，非真实分类准确率）</h3>
+    <dl class="grid grid-cols-2 gap-2 text-xs mb-3">
+      <div><dt class="text-slate-500">已复核总数</dt><dd class="text-base font-bold">{{ overview.human_review_consistency.reviewed_count }}</dd></div>
+      <div><dt class="text-slate-500">与 AI 完全一致</dt><dd class="text-base font-bold text-green-600">{{ overview.human_review_consistency.ai_agreed_count }}</dd></div>
+      <div><dt class="text-slate-500">人工修改过字段</dt><dd class="text-base font-bold text-amber-600">{{ overview.human_review_consistency.human_modified_count }}</dd></div>
+      <div><dt class="text-slate-500">人工修正率</dt><dd class="text-base font-bold">{{ (overview.human_review_consistency.human_override_rate * 100) | round(1) }}%</dd></div>
+    </dl>
+    <div class="text-xs text-slate-500">分类准确率状态：<code>{{ overview.human_review_consistency.classification_accuracy_status }}</code>（缺少真实标注 RFQ 评测集，暂不宣称准确率）。</div>
+  </div>
+</div>

@@ -1,0 +1,464 @@
+"""Stage 7 前端页面与 HTMX 片段路由（Jinja2 + HTMX + Tailwind CSS）。"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import desc, func, or_, select
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_app_settings, get_db
+from app.api.routes_analytics import compute_analytics_overview
+from app.api.routes_inquiries import serialize_classification, serialize_inquiry_summary, serialize_review, serialize_sync_log
+from app.config import Settings
+from app.db.models import Classification, Company, Contact, HubSpotSyncLog, Inquiry, ReviewHistory, TaxonomyCategory
+from app.db.seed import DEFAULT_SCORING_WEIGHTS
+from app.schemas.classification import BuyingStage, CustomerType, InquiryIntent, IsIcp, Urgency
+from app.services.hubspot_sync import list_eligible_inquiries, sync_inquiries_to_hubspot
+from app.services.inquiry_pipeline import build_effective_decision, classify_inquiry
+from app.services.lead_scorer import load_scoring_weights
+from app.services.review_service import get_review_queue, submit_review
+
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+UTC_PLUS_8 = timezone(timedelta(hours=8))
+
+
+def format_utc8(dt: datetime | str | None) -> str:
+    if dt is None:
+        return "-"
+    if isinstance(dt, str):
+        try:
+            s = dt[:-1] + "+00:00" if dt.endswith("Z") else dt
+            dt = datetime.fromisoformat(s)
+        except ValueError:
+            return dt
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(UTC_PLUS_8).strftime("%Y-%m-%d %H:%M UTC+8")
+
+
+templates.env.filters["utc8"] = format_utc8
+
+router = APIRouter(tags=["web"])
+
+
+def _base_context(request: Request, db: Session, settings: Settings, active_nav: str) -> dict[str, Any]:
+    pending_count = db.execute(
+        select(func.count(Inquiry.id)).where(Inquiry.review_status == "pending_review")
+    ).scalar_one()
+    eligible_count = db.execute(
+        select(func.count(Inquiry.id)).where(Inquiry.review_status == "approved", Inquiry.sync_status != "synced")
+    ).scalar_one()
+    return {
+        "request": request,
+        "active_nav": active_nav,
+        "pending_badge": int(pending_count),
+        "sync_badge": int(eligible_count),
+        "decision_mode": settings.effective_decision_engine_mode,
+        "hubspot_mode": settings.effective_hubspot_sync_mode,
+        "has_typesafe_key": settings.has_typesafe_key,
+        "has_hubspot_token": settings.has_hubspot_token,
+    }
+
+
+def _load_categories(db: Session, *, include_inactive: bool = False) -> tuple[list[TaxonomyCategory], list[TaxonomyCategory]]:
+    stmt = select(TaxonomyCategory).order_by(TaxonomyCategory.sort_order, TaxonomyCategory.id)
+    if not include_inactive:
+        stmt = stmt.where(TaxonomyCategory.is_active.is_(True))
+    rows = db.execute(stmt).scalars().all()
+    industries = [r for r in rows if r.category_type == "industry"]
+    products = [r for r in rows if r.category_type == "product_category"]
+    return industries, products
+
+
+def _query_inquiries(
+    db: Session,
+    *,
+    q: str | None = None,
+    review_status: str | None = None,
+    sync_status: str | None = None,
+    priority: str | None = None,
+    industry: str | None = None,
+    product_category: str | None = None,
+    inquiry_intent: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict[str, Any]:
+    stmt = select(Inquiry).order_by(desc(Inquiry.received_at), desc(Inquiry.id))
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Inquiry.subject.ilike(like),
+                Inquiry.sender_name.ilike(like),
+                Inquiry.sender_email.ilike(like),
+                Inquiry.parsed_company_name.ilike(like),
+            )
+        )
+    if review_status:
+        stmt = stmt.where(Inquiry.review_status == review_status)
+    if sync_status:
+        stmt = stmt.where(Inquiry.sync_status == sync_status)
+    if priority:
+        stmt = stmt.where(Inquiry.current_priority == priority)
+
+    all_rows = db.execute(stmt).scalars().all()
+    items: list[dict[str, Any]] = []
+    for inq in all_rows:
+        summary = serialize_inquiry_summary(db, inq)
+        eff = summary["effective_decision"]
+        if industry and eff.get("industry") != industry:
+            continue
+        if product_category and eff.get("product_category") != product_category:
+            continue
+        if inquiry_intent and eff.get("inquiry_intent") != inquiry_intent:
+            continue
+        items.append(summary)
+    total = len(items)
+    start = (page - 1) * page_size
+    return {"items": items[start : start + page_size], "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/", response_class=HTMLResponse)
+def page_dashboard(
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+):
+    ctx = _base_context(request, db, settings, "dashboard")
+    total_inquiries = int(db.execute(select(func.count(Inquiry.id))).scalar_one())
+    week_ago = datetime.now(timezone.utc) - timedelta(days=7)
+    recent_7d = int(db.execute(select(func.count(Inquiry.id)).where(Inquiry.received_at >= week_ago)).scalar_one())
+    high_priority = int(db.execute(select(func.count(Inquiry.id)).where(Inquiry.current_lead_score >= 60)).scalar_one())
+    synced_count = int(db.execute(select(func.count(Inquiry.id)).where(Inquiry.sync_status == "synced")).scalar_one())
+
+    top_rows = db.execute(
+        select(Inquiry).order_by(desc(Inquiry.current_lead_score), desc(Inquiry.received_at), desc(Inquiry.id)).limit(10)
+    ).scalars().all()
+    top_inquiries = [serialize_inquiry_summary(db, i) for i in top_rows]
+
+    recent_reviews = db.execute(
+        select(ReviewHistory).order_by(desc(ReviewHistory.created_at), desc(ReviewHistory.id)).limit(5)
+    ).scalars().all()
+    recent_syncs = db.execute(
+        select(HubSpotSyncLog).order_by(desc(HubSpotSyncLog.started_at), desc(HubSpotSyncLog.id)).limit(5)
+    ).scalars().all()
+
+    ctx.update(
+        {
+            "kpis": {
+                "total": total_inquiries,
+                "recent_7d": recent_7d,
+                "pending_review": ctx["pending_badge"],
+                "high_priority": high_priority,
+                "synced": synced_count,
+            },
+            "top_inquiries": top_inquiries,
+            "recent_reviews": [serialize_review(r) for r in recent_reviews],
+            "recent_syncs": [serialize_sync_log(s) for s in recent_syncs],
+        }
+    )
+    return templates.TemplateResponse(request, "dashboard.html", ctx)
+
+
+@router.get("/inquiries", response_class=HTMLResponse)
+def page_inquiries(
+    request: Request,
+    q: str | None = Query(default=None),
+    review_status: str | None = Query(default=None),
+    sync_status: str | None = Query(default=None),
+    priority: str | None = Query(default=None),
+    industry: str | None = Query(default=None),
+    product_category: str | None = Query(default=None),
+    inquiry_intent: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+):
+    ctx = _base_context(request, db, settings, "inquiries")
+    industries, products = _load_categories(db, include_inactive=True)
+    data = _query_inquiries(
+        db,
+        q=q,
+        review_status=review_status,
+        sync_status=sync_status,
+        priority=priority,
+        industry=industry,
+        product_category=product_category,
+        inquiry_intent=inquiry_intent,
+        page=page,
+    )
+    ctx.update(
+        {
+            "table": data,
+            "industries": industries,
+            "products": products,
+            "intents": [e.value for e in InquiryIntent],
+            "filters": {
+                "q": q or "",
+                "review_status": review_status or "",
+                "sync_status": sync_status or "",
+                "priority": priority or "",
+                "industry": industry or "",
+                "product_category": product_category or "",
+                "inquiry_intent": inquiry_intent or "",
+            },
+        }
+    )
+    return templates.TemplateResponse(request, "inquiries.html", ctx)
+
+
+@router.get("/partials/inquiries-table", response_class=HTMLResponse)
+def partial_inquiries_table(
+    request: Request,
+    q: str | None = Query(default=None),
+    review_status: str | None = Query(default=None),
+    sync_status: str | None = Query(default=None),
+    priority: str | None = Query(default=None),
+    industry: str | None = Query(default=None),
+    product_category: str | None = Query(default=None),
+    inquiry_intent: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    db: Session = Depends(get_db),
+):
+    data = _query_inquiries(
+        db,
+        q=q,
+        review_status=review_status,
+        sync_status=sync_status,
+        priority=priority,
+        industry=industry,
+        product_category=product_category,
+        inquiry_intent=inquiry_intent,
+        page=page,
+    )
+    return templates.TemplateResponse(request, "partials/inquiries_table.html", {"request": request, "table": data})
+
+
+@router.get("/inquiries/{inquiry_id}", response_class=HTMLResponse)
+def page_inquiry_detail(
+    inquiry_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+):
+    inq = db.get(Inquiry, inquiry_id)
+    if inq is None:
+        return HTMLResponse("<h1>404 - Inquiry Not Found</h1>", status_code=404)
+
+    ctx = _base_context(request, db, settings, "inquiries")
+    contact = db.get(Contact, inq.contact_id) if inq.contact_id else None
+    company = db.get(Company, inq.company_id) if inq.company_id else None
+    classifications = db.execute(
+        select(Classification).where(Classification.inquiry_id == inq.id).order_by(Classification.version)
+    ).scalars().all()
+    reviews = db.execute(
+        select(ReviewHistory).where(ReviewHistory.inquiry_id == inq.id).order_by(desc(ReviewHistory.created_at), desc(ReviewHistory.id))
+    ).scalars().all()
+    sync_logs = db.execute(
+        select(HubSpotSyncLog).where(HubSpotSyncLog.inquiry_id == inq.id).order_by(desc(HubSpotSyncLog.started_at), desc(HubSpotSyncLog.id))
+    ).scalars().all()
+    latest_cls = next((c for c in reversed(classifications) if c.is_latest), classifications[-1] if classifications else None)
+    eff = build_effective_decision(latest_cls, list(reversed(reviews)))
+    industries, products = _load_categories(db, include_inactive=False)
+
+    ctx.update(
+        {
+            "inquiry": inq,
+            "contact": contact,
+            "company": company,
+            "latest_cls": serialize_classification(latest_cls) if latest_cls else None,
+            "classifications": [serialize_classification(c) for c in classifications],
+            "reviews": [serialize_review(r) for r in reviews],
+            "sync_logs": [serialize_sync_log(s) for s in sync_logs],
+            "effective": eff,
+            "industries": industries,
+            "products": products,
+            "intents": [e.value for e in InquiryIntent],
+            "customer_types": [e.value for e in CustomerType],
+            "buying_stages": [e.value for e in BuyingStage],
+            "urgencies": [e.value for e in Urgency],
+            "is_icp_options": [e.value for e in IsIcp],
+        }
+    )
+    return templates.TemplateResponse(request, "inquiry_detail.html", ctx)
+
+
+@router.post("/inquiries/{inquiry_id}/review-form", response_class=HTMLResponse)
+def form_submit_review(
+    inquiry_id: int,
+    action: str = Form(...),
+    reviewer_name: str = Form("founder"),
+    inquiry_intent: str | None = Form(None),
+    customer_type: str | None = Form(None),
+    industry: str | None = Form(None),
+    product_category: str | None = Form(None),
+    buying_stage: str | None = Form(None),
+    urgency: str | None = Form(None),
+    is_icp: str | None = Form(None),
+    worth_follow_up: str | None = Form(None),
+    company_name: str | None = Form(None),
+    comment: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    overrides: dict[str, Any] = {}
+    for k, v in (
+        ("inquiry_intent", inquiry_intent),
+        ("customer_type", customer_type),
+        ("industry", industry),
+        ("product_category", product_category),
+        ("buying_stage", buying_stage),
+        ("urgency", urgency),
+        ("is_icp", is_icp),
+        ("worth_follow_up", worth_follow_up),
+        ("company_name", company_name),
+    ):
+        if v is not None and str(v).strip() != "":
+            overrides[k] = v
+    submit_review(
+        db,
+        inquiry_id=inquiry_id,
+        action=action,
+        reviewer_name=reviewer_name,
+        overrides=overrides,
+        comment=comment,
+    )
+    db.commit()
+    return RedirectResponse(url=f"/inquiries/{inquiry_id}", status_code=303)
+
+
+@router.post("/inquiries/{inquiry_id}/reclassify-form", response_class=HTMLResponse)
+def form_reclassify(
+    inquiry_id: int,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+):
+    inq = db.get(Inquiry, inquiry_id)
+    if inq is not None:
+        classify_inquiry(db, inq, settings=settings)
+        db.commit()
+    return RedirectResponse(url=f"/inquiries/{inquiry_id}", status_code=303)
+
+
+@router.get("/review-queue", response_class=HTMLResponse)
+def page_review_queue(
+    request: Request,
+    priority: str | None = Query(default=None),
+    low_confidence: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+):
+    ctx = _base_context(request, db, settings, "review_queue")
+    queue = get_review_queue(
+        db,
+        priority=priority or None,
+        max_confidence=0.7 if low_confidence else None,
+        page=1,
+        page_size=50,
+    )
+    ctx.update(
+        {
+            "queue": queue,
+            "selected_priority": priority or "",
+            "low_confidence": low_confidence,
+        }
+    )
+    return templates.TemplateResponse(request, "review_queue.html", ctx)
+
+
+@router.post("/partials/review-quick/{inquiry_id}", response_class=HTMLResponse)
+def partial_review_quick(
+    inquiry_id: int,
+    action: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    submit_review(db, inquiry_id=inquiry_id, action=action, reviewer_name="founder")
+    db.commit()
+    return HTMLResponse("", status_code=200, headers={"HX-Trigger": "reviewUpdated"})
+
+
+@router.get("/crm-sync", response_class=HTMLResponse)
+def page_crm_sync(
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+):
+    ctx = _base_context(request, db, settings, "crm_sync")
+    eligible = [serialize_inquiry_summary(db, i) for i in list_eligible_inquiries(db)]
+    logs = db.execute(
+        select(HubSpotSyncLog).order_by(desc(HubSpotSyncLog.started_at), desc(HubSpotSyncLog.id)).limit(50)
+    ).scalars().all()
+    ctx.update({"eligible": eligible, "logs": [serialize_sync_log(l) for l in logs]})
+    return templates.TemplateResponse(request, "crm_sync.html", ctx)
+
+
+@router.post("/partials/sync-action", response_class=HTMLResponse)
+def partial_sync_action(
+    request: Request,
+    inquiry_ids: list[int] = Form(default=[]),
+    dry_run: bool = Form(default=False),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+):
+    if not inquiry_ids:
+        return HTMLResponse("<div class=\"card text-red-700\">请先勾选至少一条已批准的询盘。</div>")
+    results = sync_inquiries_to_hubspot(db, inquiry_ids=inquiry_ids, dry_run=dry_run, settings=settings)
+    db.commit()
+    return templates.TemplateResponse(request, "partials/sync_preview.html", {"request": request, "results": results, "dry_run": dry_run})
+
+
+@router.get("/analytics", response_class=HTMLResponse)
+def page_analytics(
+    request: Request,
+    days: int = Query(default=30, ge=0, le=3650),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+):
+    ctx = _base_context(request, db, settings, "analytics")
+    ctx["overview"] = compute_analytics_overview(db, days=days)
+    return templates.TemplateResponse(request, "analytics.html", ctx)
+
+
+@router.get("/partials/analytics-body", response_class=HTMLResponse)
+def partial_analytics_body(
+    request: Request,
+    days: int = Query(default=30, ge=0, le=3650),
+    db: Session = Depends(get_db),
+):
+    overview = compute_analytics_overview(db, days=days)
+    return templates.TemplateResponse(request, "partials/analytics_body.html", {"request": request, "overview": overview})
+
+
+@router.get("/settings", response_class=HTMLResponse)
+def page_settings(
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+):
+    ctx = _base_context(request, db, settings, "settings")
+    industries, products = _load_categories(db, include_inactive=True)
+    weights = load_scoring_weights(db)
+    ctx.update(
+        {
+            "industries": industries,
+            "products": products,
+            "weights": weights,
+            "default_weights": DEFAULT_SCORING_WEIGHTS,
+            "runtime": {
+                "app_env": settings.app_env,
+                "decision_engine_mode": settings.effective_decision_engine_mode,
+                "typesafe_model_name": settings.typesafe_model_name,
+                "hubspot_sync_mode": settings.effective_hubspot_sync_mode,
+                "has_typesafe_key": settings.has_typesafe_key,
+                "has_hubspot_token": settings.has_hubspot_token,
+            },
+        }
+    )
+    return templates.TemplateResponse(request, "settings.html", ctx)

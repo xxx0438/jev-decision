@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}All Inquiries — Inquiry Intelligence{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold mb-4">All Inquiries 全部询盘库</h1>
+<div id="import-panel" class="card mb-6">
+  <h2 class="text-base font-semibold mb-3">三通道导入（Manual / EML / CSV）</h2>
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div class="border rounded-lg p-3">
+      <div class="text-sm font-medium mb-2">1. 手动粘贴邮件文本</div>
+      <textarea id="manual-raw" rows="4" class="w-full border rounded p-2 text-xs" placeholder="From: buyer@company.com&#10;Subject: RFQ CNC&#10;&#10;Need 200 pcs quote..."></textarea>
+      <button type="button" onclick="submitManual()" class="mt-2 px-3 py-1.5 bg-blue-600 text-white text-xs rounded">导入并分类</button>
+      <div id="manual-result" class="text-xs mt-2"></div>
+    </div>
+    <div class="border rounded-lg p-3">
+      <div class="text-sm font-medium mb-2">2. 上传 .eml 文件</div>
+      <input id="eml-file" type="file" accept=".eml" class="text-xs w-full" />
+      <button type="button" onclick="submitFile('/api/v1/inquiries/ingest/eml', 'eml-file', 'eml-result')" class="mt-2 px-3 py-1.5 bg-blue-600 text-white text-xs rounded">上传 EML</button>
+      <div id="eml-result" class="text-xs mt-2"></div>
+    </div>
+    <div class="border rounded-lg p-3">
+      <div class="text-sm font-medium mb-2">3. 批量导入 .csv</div>
+      <input id="csv-file" type="file" accept=".csv" class="text-xs w-full" />
+      <button type="button" onclick="submitFile('/api/v1/inquiries/ingest/csv', 'csv-file', 'csv-result')" class="mt-2 px-3 py-1.5 bg-blue-600 text-white text-xs rounded">上传 CSV</button>
+      <div id="csv-result" class="text-xs mt-2"></div>
+    </div>
+  </div>
+</div>
+<form class="card mb-4 flex flex-wrap gap-2 items-center" hx-get="/partials/inquiries-table" hx-target="#inquiries-table-container" hx-trigger="change, keyup changed delay:300ms from:#q-input">
+  <input id="q-input" name="q" value="{{ filters.q }}" placeholder="搜索主题 / 发件人 / 公司..." class="border rounded px-2 py-1 text-sm w-56" />
+  <select name="review_status" class="border rounded px-2 py-1 text-sm"><option value="">全部复核状态</option><option value="pending_review">pending_review</option><option value="approved">approved</option><option value="rejected">rejected</option></select>
+  <select name="sync_status" class="border rounded px-2 py-1 text-sm"><option value="">全部 CRM 状态</option><option value="not_synced">not_synced</option><option value="synced">synced</option><option value="failed">failed</option></select>
+  <select name="priority" class="border rounded px-2 py-1 text-sm"><option value="">全部优先级</option><option value="urgent">urgent</option><option value="high">high</option><option value="medium">medium</option><option value="low">low</option></select>
+  <select name="inquiry_intent" class="border rounded px-2 py-1 text-sm"><option value="">全部意图</option>{% for it in intents %}<option value="{{ it }}">{{ it }}</option>{% endfor %}</select>
+  <select name="industry" class="border rounded px-2 py-1 text-sm"><option value="">全部行业</option>{% for ind in industries %}<option value="{{ ind.code }}">{{ ind.label }}</option>{% endfor %}</select>
+  <select name="product_category" class="border rounded px-2 py-1 text-sm"><option value="">全部产品大类</option>{% for p in products %}<option value="{{ p.code }}">{{ p.label }}</option>{% endfor %}</select>
+</form>
+<div id="inquiries-table-container" class="card">{% include "partials/inquiries_table.html" %}</div>
+<script>
+async function submitManual() {
+  const raw = document.getElementById("manual-raw").value;
+  const r = await fetch("/api/v1/inquiries/ingest/text", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({raw_email_text: raw}) });
+  const d = await r.json();
+  document.getElementById("manual-result").textContent = r.ok ? (d.duplicate ? "重复询盘 #" + d.existing_inquiry_id : "已导入 #" + d.inquiry_id) : (d.error ? d.error.message : "失败");
+  if (r.ok) window.location.reload();
+}
+async function submitFile(url, inputId, resId) {
+  const f = document.getElementById(inputId).files[0];
+  if (!f) { document.getElementById(resId).textContent = "请选择文件"; return; }
+  const fd = new FormData(); fd.append('file', f);
+  const r = await fetch(url, { method: "POST", body: fd });
+  const d = await r.json();
+  document.getElementById(resId).textContent = r.ok ? JSON.stringify(d) : (d.error ? d.error.message : "失败");
+  if (r.ok) window.location.reload();
+}
+</script>
+{% endblock %}

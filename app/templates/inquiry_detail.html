@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Inquiry #{{ inquiry.id }} — Inquiry Intelligence{% endblock %}
+{% block content %}
+<div class="flex items-center justify-between mb-4">
+  <div><a href="/inquiries" class="text-xs text-blue-600">← 返回全部询盘</a><h1 class="text-xl font-bold mt-1">#{{ inquiry.id }} · {{ inquiry.subject }}</h1></div>
+  <div class="flex items-center gap-2">
+    <span class="badge badge-{{ inquiry.current_priority or 'low' }}">当前分: {{ inquiry.current_lead_score if inquiry.current_lead_score is not none else "-" }} ({{ inquiry.current_priority or "-" }})</span>
+    <span class="badge badge-{{ inquiry.review_status }}">{{ inquiry.review_status }}</span>
+    <span class="badge badge-{{ inquiry.sync_status }}">{{ inquiry.sync_status }}</span>
+  </div>
+</div>
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="space-y-4">
+    <div class="card">
+      <h2 class="text-base font-semibold mb-3">确定性解析信息（只读）</h2>
+      <dl class="grid grid-cols-2 gap-2 text-sm">
+        <div><dt class="text-xs text-slate-500">发件人</dt><dd>{{ inquiry.sender_name or "-" }}</dd></div>
+        <div><dt class="text-xs text-slate-500">邮箱</dt><dd>{{ inquiry.sender_email }}</dd></div>
+        <div><dt class="text-xs text-slate-500">域名</dt><dd>{{ inquiry.sender_domain }} {% if contact and contact.is_free_email %}<span class="badge badge-low">免费邮箱</span>{% else %}<span class="badge badge-approved">企业域名</span>{% endif %}</dd></div>
+        <div><dt class="text-xs text-slate-500">公司名</dt><dd>{{ inquiry.parsed_company_name or "-" }}</dd></div>
+        <div><dt class="text-xs text-slate-500">电话</dt><dd>{{ inquiry.parsed_phone or "-" }}</dd></div>
+        <div><dt class="text-xs text-slate-500">接收时间</dt><dd>{{ inquiry.received_at | utc8 }}</dd></div>
+        <div><dt class="text-xs text-slate-500">来源</dt><dd>{{ inquiry.source_type }}{% if inquiry.source_filename %} ({{ inquiry.source_filename }}){% endif %}</dd></div>
+        <div><dt class="text-xs text-slate-500">附件</dt><dd>{% if inquiry.attachments_meta %}{% for a in inquiry.attachments_meta %}{{ a.filename }}{% if not loop.last %}, {% endif %}{% endfor %}{% else %}无{% endif %}</dd></div>
+      </dl>
+    </div>
+    <div class="card">
+      <h2 class="text-base font-semibold mb-2">邮件正文（已安全转义）</h2>
+      <div class="whitespace-pre-wrap text-sm bg-slate-50 p-3 rounded border">{{ inquiry.body_text }}</div>
+      <details class="mt-3"><summary class="text-xs text-blue-600 cursor-pointer">查看原始邮件原文 (raw_content)</summary><pre class="raw-box mt-2">{{ inquiry.raw_content }}</pre></details>
+    </div>
+  </div>
+  <div class="space-y-4">
+    <div class="card">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="text-base font-semibold">AI 原始预测（只读对比区）</h2>
+        <form method="post" action="/inquiries/{{ inquiry.id }}/reclassify-form"><button class="px-2.5 py-1 text-xs border rounded hover:bg-slate-100">重新运行 AI 分类</button></form>
+      </div>
+      {% if latest_cls %}
+      <div class="text-xs text-slate-500 mb-2">引擎：{{ latest_cls.engine_name }} · 版本：{{ latest_cls.model_version }} · v{{ latest_cls.version }} · 模拟置信度（{{ latest_cls.evaluation_status }}，非真实准确率）</div>
+      <div class="grid grid-cols-2 gap-2 text-sm mb-3">
+        <div>意图：<strong>{{ latest_cls.inquiry_intent }}</strong></div>
+        <div>客户类型：<strong>{{ latest_cls.customer_type }}</strong></div>
+        <div>行业：<strong>{{ latest_cls.industry }}</strong></div>
+        <div>产品大类：<strong>{{ latest_cls.product_category }}</strong></div>
+        <div>采购阶段：<strong>{{ latest_cls.buying_stage }}</strong></div>
+        <div>紧急程度：<strong>{{ latest_cls.urgency }}</strong></div>
+        <div>AI 原始分：<strong>{{ latest_cls.ai_lead_score }}</strong> ({{ latest_cls.ai_priority }})</div>
+        <div>综合置信度：<strong>{{ latest_cls.overall_confidence }}</strong></div>
+      </div>
+      <details class="text-xs"><summary class="text-blue-600 cursor-pointer">查看评分明细 (score_breakdown)</summary><pre class="raw-box mt-2">{{ latest_cls.score_breakdown | tojson(indent=2) }}</pre></details>
+      {% else %}<div class="text-sm text-slate-400">尚未分类</div>{% endif %}
+    </div>
+    <div class="card">
+      <h2 class="text-base font-semibold mb-3">人工修正与审批（写入 review_history，不覆盖 AI 原记录）</h2>
+      <form method="post" action="/inquiries/{{ inquiry.id }}/review-form" class="space-y-3 text-sm">
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block"><span class="text-xs text-slate-500">询盘意图</span><select name="inquiry_intent" class="w-full border rounded px-2 py-1">{% for it in intents %}<option value="{{ it }}" {% if effective.effective_values.inquiry_intent == it %}selected{% endif %}>{{ it }}</option>{% endfor %}</select></label>
+          <label class="block"><span class="text-xs text-slate-500">客户类型</span><select name="customer_type" class="w-full border rounded px-2 py-1">{% for ct in customer_types %}<option value="{{ ct }}" {% if effective.effective_values.customer_type == ct %}selected{% endif %}>{{ ct }}</option>{% endfor %}</select></label>
+          <label class="block"><span class="text-xs text-slate-500">行业</span><select name="industry" class="w-full border rounded px-2 py-1">{% for ind in industries %}<option value="{{ ind.code }}" {% if effective.effective_values.industry == ind.code %}selected{% endif %}>{{ ind.label }} ({{ ind.code }})</option>{% endfor %}</select></label>
+          <label class="block"><span class="text-xs text-slate-500">产品大类</span><select name="product_category" class="w-full border rounded px-2 py-1">{% for p in products %}<option value="{{ p.code }}" {% if effective.effective_values.product_category == p.code %}selected{% endif %}>{{ p.label }} ({{ p.code }})</option>{% endfor %}</select></label>
+          <label class="block"><span class="text-xs text-slate-500">采购阶段</span><select name="buying_stage" class="w-full border rounded px-2 py-1">{% for bs in buying_stages %}<option value="{{ bs }}" {% if effective.effective_values.buying_stage == bs %}selected{% endif %}>{{ bs }}</option>{% endfor %}</select></label>
+          <label class="block"><span class="text-xs text-slate-500">紧急程度</span><select name="urgency" class="w-full border rounded px-2 py-1">{% for u in urgencies %}<option value="{{ u }}" {% if effective.effective_values.urgency == u %}selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
+          <label class="block"><span class="text-xs text-slate-500">是否 ICP</span><select name="is_icp" class="w-full border rounded px-2 py-1">{% for icp in is_icp_options %}<option value="{{ icp }}" {% if effective.effective_values.is_icp == icp %}selected{% endif %}>{{ icp }}</option>{% endfor %}</select></label>
+          <label class="block"><span class="text-xs text-slate-500">公司名覆盖</span><input name="company_name" value="{{ inquiry.parsed_company_name or '' }}" class="w-full border rounded px-2 py-1" /></label>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block"><span class="text-xs text-slate-500">复核人</span><input name="reviewer_name" value="founder" class="w-full border rounded px-2 py-1" /></label>
+          <label class="block"><span class="text-xs text-slate-500">复核备注</span><input name="comment" placeholder="选填备注" class="w-full border rounded px-2 py-1" /></label>
+        </div>
+        <div class="flex gap-2">
+          <button type="submit" name="action" value="override_only" class="px-3 py-1.5 border rounded text-xs">仅保存修正</button>
+          <button type="submit" name="action" value="approve" class="px-3 py-1.5 bg-green-600 text-white rounded text-xs">批准 (Approve)</button>
+          <button type="submit" name="action" value="reject" class="px-3 py-1.5 bg-red-600 text-white rounded text-xs">拒绝 (Reject)</button>
+        </div>
+      </form>
+    </div>
+    <div class="card space-y-3 text-xs">
+      <h2 class="text-base font-semibold">审计时间线</h2>
+      <div><strong>复核历史 ({{ reviews | length }})</strong>
+        <ul class="mt-1 space-y-1">{% for r in reviews %}<li class="border-b pb-1">{{ r.created_at | utc8 }} · {{ r.reviewer_name }} · <strong>{{ r.action }}</strong> · 重算分: {{ r.recalculated_lead_score }} {% if r.overridden_fields %}· 修改: {{ r.overridden_fields | tojson }}{% endif %}</li>{% else %}<li class="text-slate-400">暂无复核历史</li>{% endfor %}</ul>
+      </div>
+      <div><strong>AI 预测历史 ({{ classifications | length }})</strong>
+        <ul class="mt-1 space-y-1">{% for c in classifications %}<li class="border-b pb-1">v{{ c.version }} ({{ c.engine_name }} / {{ c.model_version }}) · 意图={{ c.inquiry_intent }} · 行业={{ c.industry }} · 分数={{ c.ai_lead_score }}</li>{% endfor %}</ul>
+      </div>
+      <div><strong>HubSpot 同步日志 ({{ sync_logs | length }})</strong>
+        <ul class="mt-1 space-y-1">{% for s in sync_logs %}<li class="border-b pb-1">{{ s.started_at | utc8 }} · {{ s.sync_mode }} · {{ s.status }} · Co={{ s.hubspot_company_id or "-" }} · Ct={{ s.hubspot_contact_id or "-" }}</li>{% else %}<li class="text-slate-400">暂无同步日志</li>{% endfor %}</ul>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

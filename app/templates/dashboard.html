@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — Inquiry Intelligence{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold mb-4">Dashboard 总览驾驶舱</h1>
+<div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+  <div class="card"><div class="text-xs text-slate-500">总询盘数</div><div class="text-2xl font-bold mt-1">{{ kpis.total }}</div><div class="text-xs text-slate-500 mt-1">近 7 天新增：{{ kpis.recent_7d }}</div></div>
+  <a href="/review-queue" class="card block hover:border-blue-400"><div class="text-xs text-slate-500">待人工复核</div><div class="text-2xl font-bold text-blue-600 mt-1">{{ kpis.pending_review }}</div><div class="text-xs text-blue-600 mt-1">前往 Review Queue →</div></a>
+  <div class="card"><div class="text-xs text-slate-500">高优/紧急线索 (≥60分)</div><div class="text-2xl font-bold text-orange-600 mt-1">{{ kpis.high_priority }}</div></div>
+  <div class="card"><div class="text-xs text-slate-500">已同步 HubSpot</div><div class="text-2xl font-bold text-green-600 mt-1">{{ kpis.synced }}</div></div>
+</div>
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+  <div class="lg:col-span-2 card">
+    <h2 class="text-base font-semibold mb-3">高优先级询盘 Top 10</h2>
+    <div class="overflow-x-auto"><table class="w-full text-sm text-left">
+      <thead class="text-xs text-slate-500 border-b"><tr><th class="py-2">公司 / 发件人</th><th>主题</th><th>意图</th><th>线索分</th><th>状态</th></tr></thead>
+      <tbody>
+        {% for item in top_inquiries %}
+        <tr class="border-b last:border-0 hover:bg-slate-50">
+          <td class="py-2"><div class="font-medium">{{ item.parsed_company_name or item.sender_domain }}</div><div class="text-xs text-slate-500">{{ item.sender_email }}</div></td>
+          <td><a class="text-blue-600 hover:underline" href="/inquiries/{{ item.id }}">{{ item.subject }}</a></td>
+          <td>{{ item.effective_decision.inquiry_intent or "-" }}</td>
+          <td><span class="badge badge-{{ item.current_priority or 'low' }}">{{ item.current_lead_score if item.current_lead_score is not none else "-" }}</span></td>
+          <td><span class="badge badge-{{ item.review_status }}">{{ item.review_status }}</span></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="py-6 text-center text-slate-400">暂无询盘，请先导入测试询盘。</td></tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+  <div class="card space-y-4">
+    <h2 class="text-base font-semibold">最近处理动态</h2>
+    <div><div class="text-xs font-semibold text-slate-500 mb-1">最近人工复核</div>
+      <ul class="space-y-2 text-xs">
+        {% for r in recent_reviews %}
+        <li class="border-b pb-1"><a href="/inquiries/{{ r.inquiry_id }}" class="text-blue-600">#{{ r.inquiry_id }}</a> · {{ r.reviewer_name }} · <strong>{{ r.action }}</strong> ({{ r.created_at | utc8 }})</li>
+        {% else %}<li class="text-slate-400">暂无复核记录</li>{% endfor %}
+      </ul>
+    </div>
+    <div><div class="text-xs font-semibold text-slate-500 mb-1">最近 HubSpot 同步</div>
+      <ul class="space-y-2 text-xs">
+        {% for s in recent_syncs %}
+        <li class="border-b pb-1"><a href="/inquiries/{{ s.inquiry_id }}" class="text-blue-600">#{{ s.inquiry_id }}</a> · {{ s.sync_mode }} · <span class="badge badge-{{ s.status }}">{{ s.status }}</span></li>
+        {% else %}<li class="text-slate-400">暂无同步日志</li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+</div>
+{% endblock %}

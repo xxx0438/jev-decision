@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Settings — Inquiry Intelligence{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold mb-4">Settings 类目与系统设置</h1>
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+  {% for kind, title, rows in [("industry", "行业类目管理 (industry)", industries), ("product_category", "产品大类管理 (product_category)", products)] %}
+  <div class="card">
+    <h2 class="text-base font-semibold mb-3">{{ title }}（共 {{ rows | length }} 项）</h2>
+    <div class="flex gap-2 mb-3 text-xs">
+      <input id="code-{{ kind }}" placeholder="code (小写英文)" class="border rounded px-2 py-1 w-32" />
+      <input id="label-{{ kind }}" placeholder="显示名称" class="border rounded px-2 py-1 w-28" />
+      <input id="desc-{{ kind }}" placeholder="AI 关键词说明" class="border rounded px-2 py-1 flex-1" />
+      <button type="button" onclick="addCategory('{{ kind }}')" class="px-3 py-1 bg-blue-600 text-white rounded">新增</button>
+    </div>
+    <div class="max-h-72 overflow-y-auto"><table class="w-full text-xs text-left">
+      <thead class="text-slate-500 border-b"><tr><th class="py-1">Code</th><th>名称</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody>
+        {% for c in rows %}
+        <tr class="border-b last:border-0">
+          <td class="py-1.5 font-mono">{{ c.code }}</td>
+          <td>{{ c.label }}</td>
+          <td><span class="badge {% if c.is_active %}badge-approved{% else %}badge-low{% endif %}">{{ "启用" if c.is_active else "停用" }}</span></td>
+          <td><button type="button" onclick="toggleCategory({{ c.id }}, {{ 'false' if c.is_active else 'true' }})" class="text-blue-600 hover:underline">{{ "停用" if c.is_active else "启用" }}</button></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+  {% endfor %}
+</div>
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="card">
+    <h2 class="text-base font-semibold mb-3">线索评分权重设置（总和须为 100）</h2>
+    <div class="grid grid-cols-2 gap-3 text-sm mb-3">
+      {% for key, label in [("intent", "询盘意图"), ("buying_stage", "采购阶段"), ("urgency", "紧急程度"), ("icp_and_business_email", "ICP与企业邮箱"), ("completeness", "信息完整度")] %}
+      <label class="block"><span class="text-xs text-slate-500">{{ label }}</span><input id="w-{{ key }}" type="number" min="0" max="100" value="{{ weights[key] }}" class="w-full border rounded px-2 py-1" /></label>
+      {% endfor %}
+    </div>
+    <button type="button" onclick="saveWeights()" class="px-3 py-1.5 bg-blue-600 text-white text-xs rounded">保存权重</button>
+    <span id="weights-msg" class="text-xs ml-2"></span>
+  </div>
+  <div class="card">
+    <h2 class="text-base font-semibold mb-3">运行模式与凭证状态（只读安全视图）</h2>
+    <dl class="space-y-2 text-sm">
+      <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">运行环境</dt><dd>{{ runtime.app_env }}</dd></div>
+      <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">DECISION_ENGINE_MODE</dt><dd><code>{{ runtime.decision_engine_mode }}</code></dd></div>
+      <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">HUBSPOT_SYNC_MODE</dt><dd><code>{{ runtime.hubspot_sync_mode }}</code>（仅 Mock / Dry-Run）</dd></div>
+      <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">TYPESAFE_API_KEY</dt><dd><span class="badge {% if runtime.has_typesafe_key %}badge-approved{% else %}badge-low{% endif %}">{{ "已配置" if runtime.has_typesafe_key else "未配置" }}</span></dd></div>
+      <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">HUBSPOT_ACCESS_TOKEN</dt><dd><span class="badge {% if runtime.has_hubspot_token %}badge-approved{% else %}badge-low{% endif %}">{{ "已配置" if runtime.has_hubspot_token else "未配置" }}</span></dd></div>
+    </dl>
+    <div class="text-xs text-slate-500 mt-3">安全说明：所有密钥仅通过服务器 .env 配置，前端页面与日志绝不展示任何密钥原文。</div>
+  </div>
+</div>
+<script>
+async function addCategory(kind) {
+  const body = { category_type: kind, code: document.getElementById("code-"+kind).value, label: document.getElementById("label-"+kind).value, description: document.getElementById("desc-"+kind).value };
+  const r = await fetch("/api/v1/settings/categories", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) });
+  if (r.ok) window.location.reload(); else alert((await r.json()).error.message);
+}
+async function toggleCategory(id, active) {
+  const r = await fetch("/api/v1/settings/categories/" + id, { method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({is_active: active}) });
+  if (r.ok) window.location.reload(); else alert((await r.json()).error.message);
+}
+async function saveWeights() {
+  const keys = ["intent", "buying_stage", "urgency", "icp_and_business_email", "completeness"];
+  const body = {}; for (const k of keys) body[k] = parseInt(document.getElementById('w-'+k).value, 10) || 0;
+  const r = await fetch("/api/v1/settings/scoring-weights", { method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) });
+  const d = await r.json();
+  document.getElementById("weights-msg").textContent = r.ok ? "已保存" : (d.error ? d.error.message : "保存失败");
+}
+</script>
+{% endblock %}

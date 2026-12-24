@@ -1,0 +1,11 @@
+<div class="card border-blue-200 bg-blue-50/40">
+  <h3 class="text-sm font-semibold mb-2">{% if dry_run %}Dry-Run 演练预览结果（未写入外部 CRM）{% else %}HubSpot 同步执行结果{% endif %}</h3>
+  {% for r in results %}
+  <div class="mb-3 bg-white border rounded p-3 text-xs">
+    <div class="flex items-center gap-2 mb-2"><strong>询盘 #{{ r.inquiry_id }}</strong> <span class="badge badge-{{ r.status }}">{{ r.status }}</span> <span>模式: {{ r.sync_mode }}</span> {% if r.idempotent_replay %}<span class="badge badge-approved">幂等复用</span>{% endif %}</div>
+    <div>Company ID: <code>{{ r.hubspot_company_id or "-" }}</code> · Contact ID: <code>{{ r.hubspot_contact_id or "-" }}</code> · Association: {{ r.association_created }}</div>
+    {% if r.error_message %}<div class="text-red-600 mt-1">错误: {{ r.error_message }}</div>{% endif %}
+    <details class="mt-2"><summary class="text-blue-600 cursor-pointer">查看脱敏 Payload</summary><pre class="raw-box mt-1">{{ r.request_payload_sanitized | tojson(indent=2) }}</pre></details>
+  </div>
+  {% endfor %}
+</div>

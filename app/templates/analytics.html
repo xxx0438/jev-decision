@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Analytics — Inquiry Intelligence{% endblock %}
+{% block content %}
+<div class="flex items-center justify-between mb-4">
+  <h1 class="text-2xl font-bold">Analytics 数据统计分析</h1>
+  <div class="flex gap-2 text-xs">
+    {% for d, label in [(7, "近 7 天"), (30, "近 30 天"), (90, "近 90 天"), (0, "全部")] %}
+    <button hx-get="/partials/analytics-body?days={{ d }}" hx-target="#analytics-body" class="px-3 py-1.5 border rounded bg-white hover:bg-slate-100">{{ label }}</button>
+    {% endfor %}
+  </div>
+</div>
+<div id="analytics-body">{% include "partials/analytics_body.html" %}</div>
+{% endblock %}

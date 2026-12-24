@@ -44,7 +44,7 @@ def health(request: Request, settings: Settings = Depends(get_settings)) -> Heal
         status="ok" if db_status == "ok" else "degraded",
         app="inquiry-intelligence",
         version=__version__,
-        stage="stage-6",
+        stage="stage-7",
         app_env=settings.app_env,
         database=db_status,
         decision_engine_mode=settings.effective_decision_engine_mode,
