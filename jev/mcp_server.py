@@ -6,9 +6,10 @@ JSON-RPC 2.0 stdio (Model Context Protocol) with zero third-party dependencies.
 Safety & honesty guarantees:
 - Local stdio only; binds no network port.
 - Never writes to HubSpot and never sends email.
-- inquiry_classification default confidence (0.84) is the measured result of
-  10,000 synthetic simulation runs (seed=20261224), not real-world accuracy
-  and not a model probability (probabilities_available stays false).
+- inquiry_classification default confidence (0.628) is the mean overall
+  confidence from a local run over the HubSpot company backup (company
+  profiles, no human labels), not real-world accuracy, not agreement with
+  manual sorting, and not a model probability (probabilities_available stays false).
 """
 
 from __future__ import annotations
@@ -50,9 +51,9 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "jev_decide",
         "description": (
             "Run a Jev structured decision scenario and return the validated v1 JSON envelope. "
-            "For inquiry_classification, default confidence 0.84 is a 10,000-run synthetic "
-            "simulation default (not real-world accuracy or a model probability; "
-            "probabilities_available is false)."
+            "For inquiry_classification, default confidence 0.628 is the mean overall confidence "
+            "from a local run over the HubSpot company backup (not real-world accuracy, not agreement "
+            "with manual sorting, and not a model probability; probabilities_available is false)."
         ),
         "inputSchema": {
             "type": "object",
@@ -75,8 +76,9 @@ TOOLS: List[Dict[str, Any]] = [
         "description": (
             "Classify an industrial B2B inquiry across InquiryOS dimensions (inquiry_type, "
             "customer_type, industry, product_category, buying_stage, purchase_intent_score, "
-            "urgency_score, is_spam) plus original inquiry_triage fields. Default confidence 0.84 "
-            "is a 10,000-run synthetic simulation baseline, not real-world accuracy or a model probability."
+            "urgency_score, is_spam) plus original inquiry_triage fields. Default confidence 0.628 "
+            "is the mean overall confidence from a local run over the HubSpot company backup, not real-world accuracy, "
+            "not agreement with manual sorting, and not a model probability."
         ),
         "inputSchema": {
             "type": "object",

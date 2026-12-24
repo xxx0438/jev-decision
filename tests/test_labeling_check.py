@@ -110,7 +110,7 @@ class TestLabelingCheck(Base):
         self.assertFalse(res["evaluated"])
         self.assertEqual(res["evaluation_status"], "未评测")
         self.assertIsNone(res["labeled_accuracy_on_caller_claimed_source"])
-        self.assertEqual(res["default_confidence"], 0.84)
+        self.assertEqual(res["default_confidence"], 0.628)
 
     def test_duplicate_record_id(self):
         data = {"records": [row("X", labels={"inquiry_type": "rfq"}), row("X", labels={"inquiry_type": "rfq"})]}

@@ -96,7 +96,10 @@ class JevEngine:
                 scenario, validated_payload, actual_backend
             ),
             "decision": result.decision,
-            "confidence": round(float(result.confidence), 2),
+            # inquiry_classification default is 0.628 (3 decimals); other scenarios keep 2 decimals.
+            "confidence": round(
+                float(result.confidence), 3 if scenario == "inquiry_classification" else 2
+            ),
             "reason_codes": result.reason_codes,
             "engine": {
                 "backend": actual_backend,

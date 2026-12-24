@@ -33,8 +33,9 @@
     "dependencies": "Python 3.10+ standard library only"
   },
   "confidence_disclosure": {
-    "inquiry_classification_default": 0.84,
-    "basis": "10,000-run synthetic simulation (seed=20261224, 50,519/60,000 exact dimension matches = 0.8420)",
+    "inquiry_classification_default": 0.628,
+    "basis": "mean overall confidence (0.6278, shown as 0.628) from a local read-only run over the HubSpot company backup: 1611 classified records, which are company profiles, not labeled inquiries, with no human labels; not real-world accuracy, not agreement with manual sorting, and not a model probability. Earlier default 0.84 came from a 10,000-run synthetic simulation (seed=20261224, 0.8420).",
+    "evaluation_status": "未评测",
     "probabilities_available": false,
     "is_real_world_accuracy": false
   },

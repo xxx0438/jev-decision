@@ -370,8 +370,9 @@ def check_labeling_file(
         "labeled_accuracy_on_caller_claimed_source": None,
         "default_confidence": SIMULATION_DEFAULT_CONFIDENCE,
         "default_confidence_note": (
-            "0.84 is the default from a 10,000-run synthetic simulation; it is not real-world accuracy "
-            "and not a model probability."
+            "0.628 is the default: the mean overall confidence from a local run over the HubSpot company "
+            "backup (company profiles, not labeled inquiries, no human labels); it is not real-world accuracy, "
+            "not agreement with manual sorting, and not a model probability."
         ),
     }
     if eligible:

@@ -191,7 +191,7 @@ class TestTaxonomy(Base):
 
     def test_default_outputs_unchanged_without_config(self):
         env = JevEngine().decide("inquiry_classification", {"email": {"body": "injection molding quote"}})
-        self.assertEqual(env["confidence"], 0.84)
+        self.assertEqual(env["confidence"], 0.628)
         self.assertFalse(env["evaluated"])
         self.assertEqual(env["evaluation_status"], "未评测")
         self.load_demo(2)

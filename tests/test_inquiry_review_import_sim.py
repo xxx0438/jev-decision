@@ -82,7 +82,7 @@ class TestHumanReviewAndWebImport(unittest.TestCase):
             {"email": {"subject": "RFQ", "body": "Please quote 100 pcs CNC housings."}},
         )
         self.assertEqual(env["confidence"], SIMULATION_DEFAULT_CONFIDENCE)
-        self.assertEqual(env["confidence"], 0.84)
+        self.assertEqual(env["confidence"], 0.628)
         self.assertFalse(env["decision"]["probabilities_available"])
         self.assertFalse(env["evaluated"])
 
@@ -289,7 +289,7 @@ class TestHumanReviewAndWebImport(unittest.TestCase):
             st, _, body = req("GET", "/inquiries/1?saved=1")
             self.assertEqual(st, 200)
             self.assertIn("Original Jev prediction was preserved unchanged", body)
-            self.assertIn("0.84 (simulation default)", body)
+            self.assertIn("0.628 (default)", body)
             self.assertIn("Verified high-intent buyer", body)
 
             # 7. POST /api/inquiries/2/reviews (JSON API)
@@ -308,7 +308,7 @@ class TestHumanReviewAndWebImport(unittest.TestCase):
             # 8. List page shows simulation default label and DEMO badge
             st, _, body = req("GET", "/inquiries")
             self.assertEqual(st, 200)
-            self.assertIn("0.84 (simulation default)", body)
+            self.assertIn("0.628 (default)", body)
             self.assertIn("DEMO", body)
         finally:
             server.shutdown()

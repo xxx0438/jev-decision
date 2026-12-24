@@ -43,10 +43,18 @@ InquiryOS uses Jev as the structured decision engine for industrial inquiry clas
 Rules: English and Chinese keywords are supported. A dimension the text does not support is `unknown`; missing RFQ
 facts are not invented.
 
-## Default confidence from 10,000-run synthetic simulation
+## Default confidence
 
 The envelope `confidence` for `inquiry_classification` (offline `heuristic` backend) uses a default numeric value
-of **`0.84`**, derived from a reproducible 10,000-run synthetic simulation (`jev/simulation.py`):
+of **`0.628`**. This is the mean overall confidence (`0.6278`, shown as `0.628`) from a local read-only run over the
+HubSpot company backup: `1611` classified records. Those records are company profiles, not labeled inquiries, and
+there are no human labels. It is **not** real-world accuracy, **not** agreement with manual sorting, and **not** a
+model probability.
+
+### Earlier default: 10,000-run synthetic simulation (historical)
+
+The earlier default **`0.84`** (no longer the current default) was derived from a reproducible 10,000-run synthetic
+simulation (`jev/simulation.py`):
 
 - **Command**: `python3 -m jev simulate --count 10000 --seed 20261224`
 - **Seed**: `20261224`
@@ -56,13 +64,13 @@ of **`0.84`**, derived from a reproducible 10,000-run synthetic simulation (`jev
   (`inquiry_type`, `customer_type`, `industry`, `product_category`, `buying_stage`, `is_spam`)
   over `10,000 × 6 = 60,000` total dimension predictions.
 - **Measured result**:
-  - `mean_dimension_accuracy`: **`0.8420`** (`50,519 / 60,000`) -> envelope default **`0.84`**
+  - `mean_dimension_accuracy`: **`0.8420`** (`50,519 / 60,000`) -> earlier envelope default **`0.84`**
   - `exact_all_dimensions_match_rate`: `0.3816` (all 6 dimensions matched simultaneously)
   - Per dimension: `inquiry_type` `0.8977`, `customer_type` `0.7415`, `industry` `0.8094`,
     `product_category` `0.7979`, `buying_stage` `0.8054`, `is_spam` `1.0000`
   - By language: EN `0.8333` (`inquiry_type` `0.9123`), ZH `0.8504` (`inquiry_type` `0.8836`)
 
-**Important**: This `0.84` is a **synthetic simulation default** — it is **not** real-world accuracy and **not** a
+**Important**: Neither the current `0.628` nor the earlier simulation default `0.84` is real-world accuracy or a
 calibrated model probability. `probabilities_available` stays `false`, `PROBABILITIES_UNAVAILABLE` is still emitted
 in `reason_codes`, and `evaluated` stays `false` (`未评测`).
 

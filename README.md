@@ -52,7 +52,7 @@ jev-decision/
 │   ├── inquiry_classification.py # inquiry_classification 场景规则
 │   ├── evaluation.py          # 用人工标注离线评分；只有确认来源的真实脱敏 RFQ 才算真实评测
 │   ├── labeling.py            # labeling-check：检查脱敏 RFQ 标注文件
-│   ├── simulation.py          # 合成模拟（默认 confidence 0.84 的来源，不是真实评测）
+│   ├── simulation.py          # 合成模拟（此前默认 confidence 0.84 的来源，不是真实评测）
 │   ├── demo_data.py           # 内置虚构演示询盘
 │   ├── taxonomy.py            # 可配置分类与自定义字段
 │   ├── access_control.py      # 命名操作员、角色与操作记录
@@ -264,7 +264,7 @@ python3 -m unittest discover -s tests -v      # 原有 Jev 测试（系统 Pytho
 
 InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`](docs/INQUIRYOS.md)。
 
-- 新场景 `inquiry_classification`：输出询盘类型、客户类型、行业、产品大类、采购阶段、采购意向分 1–5、紧急度分 1–5、是否垃圾邮件，并保留原 `inquiry_triage` 结论。当前后端不提供模型概率，`probabilities_available` 固定为 `false`；默认 `confidence` 为 `0.84`，来自可复现的 10,000 次合成模拟测试（`python3 -m jev simulate --count 10000 --seed 20261224`，6 个维度 60,000 次判断命中 50,519 次 = `0.8420`），**不是真实世界准确率，也不是模型概率**。后续计划增加独立 Agent 按任务实时调整置信度（本轮未实现）。
+- 新场景 `inquiry_classification`：输出询盘类型、客户类型、行业、产品大类、采购阶段、采购意向分 1–5、紧急度分 1–5、是否垃圾邮件，并保留原 `inquiry_triage` 结论。当前后端不提供模型概率，`probabilities_available` 固定为 `false`；默认 `confidence` 为 `0.628`，是本地对 HubSpot 公司备份做只读运行得到的平均 overall confidence（0.6278，记为 0.628；共 1611 条已分类记录，这些是公司资料，不是已标注的询盘，也没有人工标注），**不是真实世界准确率，不是与人工分拣的一致率，也不是模型概率**。此前的默认值 `0.84` 来自可复现的 10,000 次合成模拟测试（`python3 -m jev simulate --count 10000 --seed 20261224`，6 个维度 60,000 次判断命中 50,519 次 = `0.8420`）。后续计划增加独立 Agent 按任务实时调整置信度（本轮未实现）。
 - Phase 1 询盘库（SQLite）：`python3 -m jev inquiries load-demo --db data/inquiryos.db` 导入 100 条标注为 DEMO 的虚构询盘；支持 JSON / JSONL / CSV / EML 导入、`inquiries list` / `show`、追加写入的人工审核纠偏记录（`inquiries review`，永不覆盖原始 Jev 预测）；`python3 -m jev serve --db data/inquiryos.db` 后可访问 `/inquiries`（列表与筛选）、`/inquiries/import`（粘贴 / EML / CSV 网页导入）和 `/inquiries/<id>`（详情与人工审核历史）。
 
 ## MCP 服务与本地插件（纯标准库，接入外部 Agent）
@@ -301,17 +301,17 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - `python3 -m jev evaluate --input <带人工标注文件>` 或 `python3 -m jev evaluate --db data/inquiryos.db`：只用人工提供的标注评分；没有可用标注时输出 `未评测`，`accuracy` 为 `null`，不推断标注。详见 [`docs/INQUIRYOS.md`](docs/INQUIRYOS.md)。
 - `python3 -m jev inquiries taxonomy --config <配置.json>`：可选地增加分类取值和自定义字段，原 Jev 预测及其固定输出结构不变；示例见 `examples/taxonomy_example.json`。
 - 不像邮件的 EML、空的粘贴/CSV/文件导入会明确报错；导入有无效行时退出码为 2；`approved`/`rejected` 审核不能同时修改分类字段。
-- `inquiry_classification` 默认 confidence 仍为 0.84，来自 10,000 次合成模拟，是模拟默认值，不是真实准确率，也不是模型概率。
+- `inquiry_classification` 默认 confidence 为 0.628，是本地对 HubSpot 公司备份做只读运行得到的平均 overall confidence（0.6278，记为 0.628；共 1611 条已分类记录，这些是公司资料，不是已标注的询盘，也没有人工标注），不是真实准确率，不是与人工分拣的一致率，也不是模型概率。
 
 ### 网页上的可配置分类、自定义字段与定时本地备份
 - 本地网页 `/inquiries/taxonomy` 可以查看和修改分类配置（JSON）；询盘详情页显示并可修改该询盘的可配置分类和自定义字段；列表页为每个已配置字段增加一列。这些修改只写入单独保存的配置值，不改变原始 Jev 预测和审核历史。
 - `python3 -m jev inquiries backup-scheduled --db data/inquiryos.db --dir backups --keep 7`：每次写入一个已校验的本地快照，并只保留最近 N 份由该命令生成的快照；可由 cron 或 systemd timer 定时调用。备份只保存在本机，不会复制到其他机器。
-- `inquiry_classification` 默认 confidence 仍为 0.84，来自 10,000 次合成模拟，是模拟默认值，不是真实准确率。
+- `inquiry_classification` 默认 confidence 为 0.628，是本地对 HubSpot 公司备份做只读运行得到的平均 overall confidence（0.6278，记为 0.628；共 1611 条已分类记录，这些是公司资料，不是已标注的询盘，也没有人工标注），不是真实准确率，不是与人工分拣的一致率。
 
 ### 真实 RFQ 脱敏与人工标注规范（Week 1）
 - 规范见 [`docs/RFQ_LABELING_SPEC.md`](docs/RFQ_LABELING_SPEC.md)：必须删除或替换的信息、8 个标注字段及允许值、标注文件格式。模板见 `examples/labeling/`（空模板，不含询盘）。
 - `python3 -m jev labeling-check --input <标注文件> [--db data/inquiryos.db] [--strict]`：逐行检查标注文件。未标注、合成、演示、示例、来源不明、未确认脱敏、残留明显标识信息、缺少标注人或待裁定的行都不计入真实评测。命令不写入标注文件或数据库，`--db` 只读核对原始预测未改变。
-- 目前没有真实客户 RFQ 和真实标注集，`labeling-check` 的 `evaluation_status` 始终为 `未评测`。默认 confidence 0.84 仍是 10,000 次合成模拟的默认值，不是真实准确率。
+- 目前没有真实客户 RFQ 和真实标注集，`labeling-check` 的 `evaluation_status` 始终为 `未评测`。`inquiry_classification` 默认 confidence 0.628 是本地对 HubSpot 公司备份做只读运行得到的平均 overall confidence（0.6278，记为 0.628；共 1611 条已分类记录，这些是公司资料，不是已标注的询盘，也没有人工标注），不是真实准确率。
 
 ## License
 
@@ -333,7 +333,7 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - 配置操作员文件后，CLI `inquiries import`、`inquiries load-demo` 和 `evaluate` 也要求操作员认证并按角色授权（导入和评测允许 admin、reviewer），结果写入操作记录，拒绝时退出码为 3。未配置操作员文件时行为不变。
 - stdio MCP 服务的 jev_import_inquiry 此前没有接入操作员认证，现已接入，见下文“来源证据文件、MCP 导入访问控制与哈希链”。
 - SQLite 触发器阻止直接 `UPDATE`/`DELETE` `reviews`，并阻止直接 `DELETE` `classifications`；`classifications` 只允许在追加新版本时把旧版本的 `is_latest` 从 1 改为 0。旧数据库在下次打开时会自动加上这些触发器。能直接修改数据库文件的人仍可删除触发器或替换文件，所以这不是密码学意义上的不可篡改；备份和文件权限仍需要保护。
-- `inquiry_classification` 默认 confidence 仍为 0.84，来自 10,000 次合成模拟，是模拟默认值，不是真实准确率，也不是模型概率。目前仍没有真实客户 RFQ 和真实标注集，评测状态保持 `未评测`，Jev 尚未达到商用标准。
+- `inquiry_classification` 默认 confidence 为 0.628，是本地对 HubSpot 公司备份做只读运行得到的平均 overall confidence（0.6278，记为 0.628；共 1611 条已分类记录，这些是公司资料，不是已标注的询盘，也没有人工标注），不是真实准确率，不是与人工分拣的一致率，也不是模型概率。目前仍没有真实客户 RFQ 和真实标注集，评测状态保持 `未评测`，Jev 尚未达到商用标准。
 
 ### REPLACE 绕过修复、触发器检查与来源确认说明
 - 之前 SQLite 默认关闭 recursive_triggers，直接对数据库执行 INSERT OR REPLACE / REPLACE INTO 可以用相同 id 改写已保存的分类或审核记录。现在应用打开的每个连接都设置 recursive_triggers = ON，并新增 BEFORE INSERT 触发器：新行如果与已有主键相同，或与 classifications 的唯一键 (inquiry_id, scenario, version) 相同，就中止写入。即使外部工具以默认设置（recursive_triggers 关闭）打开数据库，这类 REPLACE 也会被拒绝。正常追加、再次审核、追加新版本、备份和恢复不受影响。
@@ -397,4 +397,4 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - 导出文件不覆盖已有文件，也不能指向数据库或同意记录。MCP 导出只返回文件路径和数量，不把记录内容返回给客户端。
 - 导出内容：脱敏后的主题和正文、国家或大区、CRM 行业和阶段、时间、全部 Jev 分类版本（含 confidence 与评测状态）、人工审核状态、纠偏字段、生效分类和自定义分类值。发件人、公司、联系方式、来源文件名、内容哈希、数据库 id、附件和原始内容不导出；审核人姓名替换为 `[PERSON]`。
 - 自动脱敏不能证明已完全去除姓名、公司名和地址。导出文件带有残留标识检查结果，分享前仍需人工复查。演示数据是虚构的，不是真实客户数据。
-- 本功能不改变许可证（Personal Use, Noncommercial）、HubSpot 同步保持关闭、不自动读取 Gmail、不自动发送邮件；`inquiry_classification` 默认 confidence `0.84` 仍是模拟值，评测状态仍为未评测。
+- 本功能不改变许可证（Personal Use, Noncommercial）、HubSpot 同步保持关闭、不自动读取 Gmail、不自动发送邮件；`inquiry_classification` 默认 confidence `0.628` 是本地对 HubSpot 公司备份做只读运行得到的平均 overall confidence（0.6278，记为 0.628；共 1611 条已分类记录，这些是公司资料，不是已标注的询盘，也没有人工标注），不是真实准确率，评测状态仍为未评测。
