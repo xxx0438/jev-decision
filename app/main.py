@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -41,11 +43,26 @@ async def lifespan(app: FastAPI):
     app.state.db_engine = engine
     app.state.session_factory = make_session_factory(engine)
     logger.info("Inquiry Intelligence starting: %s", settings.public_summary())
+    # Optional automatic mailbox collection. The thread only acts when the user turned the
+    # interval on and the IMAP mailbox is authorized; both are off/absent by default.
+    app.state.mailbox_scheduler = None
+    if os.environ.get("JEV_MAILBOX_SCHEDULER", "1") != "0":
+        from app.services.consented_export import consent_db_key
+        from app.services.mailbox_fetch import AutoFetchScheduler
+
+        app.state.mailbox_scheduler = AutoFetchScheduler(
+            lambda: consent_db_key(engine),
+            lambda: app.state.session_factory,
+            get_settings,
+        )
+        app.state.mailbox_scheduler.start()
     for warning in settings.degradation_warnings():
         logger.warning(warning)
     try:
         yield
     finally:
+        if app.state.mailbox_scheduler is not None:
+            app.state.mailbox_scheduler.stop()
         engine.dispose()
         app.state.db_engine = None
         app.state.session_factory = None

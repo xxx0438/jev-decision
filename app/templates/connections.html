@@ -82,5 +82,69 @@
     </div>
     {% endfor %}
   </div>
+
+  <div class="card mt-6" id="mailbox-fetch">
+    {% set fo = fetch_mailboxes %}
+    <h2 class="text-base font-semibold">自动收取询盘（只读）</h2>
+    <p class="text-xs text-slate-500 mt-1 mb-3">连接并授权邮箱后，可以从该邮箱只读收取新邮件，导入为询盘并用现有 Jev 流程分类。收取时以只读方式打开收件箱，不会把邮件标为已读，也不会移动、删除、回复或发送邮件。同一封邮件不会重复导入。第一次收取导入最近 {{ fo.initial_lookback_days }} 天的邮件。人工导入仍然可用。定时自动收取默认关闭，只有你打开后才会运行。</p>
+    {% set fm = fetch_msg %}
+    {% if fm %}
+      {% if fm.startswith("not_authorized:") %}<div class="conn-alert conn-warn">{{ fm[15:] }}</div>
+      {% elif fm.startswith("error:") %}<div class="conn-alert conn-warn">{{ fm[6:] }}</div>
+      {% elif fm == "fetched" %}<div class="conn-alert">收取完成，结果见下方。</div>
+      {% elif fm == "failed" %}<div class="conn-alert conn-warn">收取失败，原因见下方记录。</div>
+      {% elif fm == "busy" %}<div class="conn-alert conn-warn">上一次收取还在进行中。</div>
+      {% elif fm == "auto_on" %}<div class="conn-alert">已打开定时自动收取。</div>
+      {% elif fm == "auto_off" %}<div class="conn-alert">已关闭定时自动收取。</div>
+      {% endif %}
+    {% endif %}
+    <div class="conn-grid">
+      {% for f in fo.mailboxes %}
+      <div class="card conn-card" id="fetch-{{ f.id }}">
+        <div class="conn-head">
+          <div class="conn-title">{{ f.name }}</div>
+          <span class="conn-status {{ 'connected' if f.can_fetch else 'needs_authorization' }}">{{ "已授权" if f.can_fetch else "未授权" }}</span>
+        </div>
+        {% if f.account %}<div class="conn-meta"><div>账号：{{ f.account }}</div></div>{% endif %}
+        {% if not f.can_fetch %}<div class="conn-note">{{ f.reason }}</div>{% endif %}
+        {% if f.id == "imap" %}
+        <div class="conn-meta">
+          <div>上次收取（UTC）：{{ fo.last_fetch_at or "尚未收取" }}{% if fo.last_trigger %}（{{ "定时" if fo.last_trigger == "auto" else "手动" }}）{% endif %}</div>
+          {% if fo.last_result %}
+          <div>上次结果：{{ {"ok": "成功", "partial": "部分失败", "error": "失败"}.get(fo.last_result, fo.last_result) }} · 读取 {{ fo.last_seen }} 封 · 新增导入 {{ fo.last_imported }} · 重复跳过 {{ fo.last_duplicates }} · 失败 {{ fo.last_failed }}{% if fo.last_remaining %} · 还有 {{ fo.last_remaining }} 封下次收取{% endif %}</div>
+          {% endif %}
+          {% if fo.last_error %}<div>失败原因：{{ fo.last_error }}</div>{% endif %}
+          {% if fo.last_failures %}<ul class="list-disc ml-4">{% for e in fo.last_failures %}<li>{% if e.uid is defined %}UID {{ e.uid }}：{% endif %}{{ e.error }}</li>{% endfor %}</ul>{% endif %}
+          <div>累计新增导入：{{ fo.total_imported }}</div>
+          <div>定时自动收取：{{ ("已打开，每 " ~ fo.interval_minutes ~ " 分钟") if fo.auto_enabled else "关闭（默认）" }}</div>
+        </div>
+        {% endif %}
+        <div class="conn-actions">
+          <form method="post" action="/connections/fetch/{{ f.id }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <button type="submit" class="btn-primary" {% if not f.can_fetch %}disabled title="邮箱未授权"{% endif %}>立即收取</button>
+          </form>
+        </div>
+        {% if f.id == "imap" %}
+        <form method="post" action="/connections/fetch-auto/imap" class="conn-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          {% if fo.auto_enabled %}
+          <input type="hidden" name="enabled" value="no" />
+          <div class="conn-actions"><button type="submit" class="btn-secondary">关闭定时自动收取</button></div>
+          {% else %}
+          <input type="hidden" name="enabled" value="yes" />
+          <label>收取间隔
+            <select name="interval_minutes" {% if not f.can_fetch %}disabled{% endif %}>
+              {% for i in fo.allowed_intervals %}<option value="{{ i }}" {% if i == fo.interval_minutes %}selected{% endif %}>{% if i < 60 %}每 {{ i }} 分钟{% elif i < 1440 %}每 {{ i // 60 }} 小时{% else %}每天{% endif %}</option>{% endfor %}
+            </select>
+          </label>
+          <div class="conn-actions"><button type="submit" class="btn-secondary" {% if not f.can_fetch %}disabled{% endif %}>打开定时自动收取</button></div>
+          {% endif %}
+        </form>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
 </div>
 {% endblock %}

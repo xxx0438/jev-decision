@@ -9,13 +9,13 @@
     </div>
     <div class="border rounded-lg p-3">
       <div class="text-sm font-medium mb-2">2. 上传 .eml 文件</div>
-      <input id="eml-file" type="file" accept=".eml" class="text-xs w-full" />
+      <div class="file-picker"><input id="eml-file" type="file" accept=".eml" class="file-picker-input" onchange="document.getElementById('eml-file-name').textContent = this.files[0] ? this.files[0].name : '未选择文件'" /><label for="eml-file" class="btn-secondary file-picker-btn">选择文件</label><span id="eml-file-name" class="file-picker-name">未选择文件</span></div>
       <button type="button" onclick="submitFile('/api/v1/inquiries/ingest/eml', 'eml-file', 'eml-result')" class="mt-2 px-3 py-1.5 bg-blue-600 text-white text-xs rounded">上传 EML</button>
       <div id="eml-result" class="text-xs mt-2"></div>
     </div>
     <div class="border rounded-lg p-3">
       <div class="text-sm font-medium mb-2">3. 批量导入 .csv</div>
-      <input id="csv-file" type="file" accept=".csv" class="text-xs w-full" />
+      <div class="file-picker"><input id="csv-file" type="file" accept=".csv" class="file-picker-input" onchange="document.getElementById('csv-file-name').textContent = this.files[0] ? this.files[0].name : '未选择文件'" /><label for="csv-file" class="btn-secondary file-picker-btn">选择文件</label><span id="csv-file-name" class="file-picker-name">未选择文件</span></div>
       <button type="button" onclick="submitFile('/api/v1/inquiries/ingest/csv', 'csv-file', 'csv-result')" class="mt-2 px-3 py-1.5 bg-blue-600 text-white text-xs rounded">上传 CSV</button>
       <div id="csv-result" class="text-xs mt-2"></div>
     </div>

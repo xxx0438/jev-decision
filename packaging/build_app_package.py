@@ -46,7 +46,7 @@ def _skip(rel: Path) -> bool:
         return True
     if rel.name.endswith(("-wal", "-shm")) or ".label-return-consent" in rel.name or ".export-consent" in rel.name:
         return True
-    if ".connections." in rel.name:
+    if ".connections." in rel.name or rel.name.endswith(".mailbox-fetch.json"):
         return True
     return False
 

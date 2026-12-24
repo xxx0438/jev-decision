@@ -30,3 +30,4 @@ backups/
 # 本机连接凭据（加密文件与密钥）
 *.connections.enc
 *.connections.key
+*.mailbox-fetch.json

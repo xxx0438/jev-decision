@@ -105,3 +105,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .conn-alert { border: 1px solid var(--border); border-left: 3px solid var(--teal); background: #fff; border-radius: var(--radius); padding: 10px 14px; font-size: 13px; margin-bottom: 16px; }
 .conn-warn { border-left-color: #d9a300; }
 .empty-state { text-align: center; padding: 36px 16px; color: var(--muted-foreground); font-size: 13px; }
+
+/* File inputs: Chinese labels instead of the browser's default English button */
+.file-picker { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.file-picker-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.file-picker-btn { cursor: pointer; padding: 5px 10px; font-size: 12px; white-space: nowrap; }
+.file-picker-input:focus + .file-picker-btn { outline: 2px solid var(--teal); outline-offset: 1px; }
+.file-picker-name { font-size: 12px; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

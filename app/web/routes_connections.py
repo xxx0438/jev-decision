@@ -6,6 +6,8 @@
 - POST /connections/{gmail|outlook}/authorize  start OAuth if a client id is configured
 - GET  /connections/{gmail|outlook}/callback   OAuth callback (state checked; never marks connected here)
 - POST /connections/{provider}/disconnect   delete locally stored credentials
+- POST /connections/fetch/{provider}        fetch new mail now (only an authorized IMAP mailbox)
+- POST /connections/fetch-auto/imap         turn the optional automatic interval on or off
 
 Every POST must come from the app's own page (same form-token and origin checks as consent forms).
 Responses never include stored secrets.
@@ -67,6 +69,15 @@ def connections_page(request: Request):
     ctx["csrf_token"] = token
     ctx["msg"] = request.query_params.get("msg")
     ctx["msg_provider"] = request.query_params.get("provider")
+    from app.services import mailbox_fetch as mf
+
+    ctx["fetch"] = mf.fetch_overview(_key(request))
+    ctx["fetch_msg"] = request.query_params.get("fetch_msg")
+    from app.services import mailbox_fetch as mf
+
+    ctx["fetch_mailboxes"] = mf.fetch_overview(_key(request))
+    ctx["fetch_msg"] = request.query_params.get("fetch_msg")
+    ctx["fetch_mailbox"] = request.query_params.get("mailbox")
     response = _templates().TemplateResponse(request, "connections.html", ctx)
     response.set_cookie(CSRF_COOKIE, token, httponly=True, samesite="strict")
     return response
@@ -132,6 +143,55 @@ def oauth_callback(request: Request, provider: str, state: str = "", code: str =
     return _back("oauth_callback", provider)
 
 
+def _fetch_back(msg: str) -> RedirectResponse:
+    return RedirectResponse("/connections?fetch_msg=" + quote(msg) + "#mailbox-fetch", status_code=303)
+
+
+@router.post("/connections/fetch/{provider}")
+def fetch_now(request: Request, provider: str, csrf_token: str = Form("")):
+    from app.api.deps import get_app_settings
+    from app.services import mailbox_fetch as mf
+
+    rejected = _guard(request, csrf_token)
+    if rejected:
+        return rejected
+    if provider in ("gmail", "outlook"):
+        return _fetch_back("error:" + mf.refuse_oauth_fetch(provider).message)
+    if provider != "imap":
+        return _fetch_back("error:不支持的邮箱类型，没有读取任何邮件。")
+    try:
+        result = mf.fetch_imap(_key(request), request.app.state.session_factory, trigger="manual",
+                               settings=get_app_settings())
+    except mf.FetchRefused as exc:
+        return _fetch_back("error:" + exc.message)
+    if not result.get("ok"):
+        return _fetch_back("error:收取失败：" + str(result.get("error")))
+    return _fetch_back("fetched")
+
+
+@router.post("/connections/fetch-auto/imap")
+def fetch_auto(request: Request, enabled: str = Form(""), interval_minutes: int = Form(30),
+               csrf_token: str = Form("")):
+    from app.services import mailbox_fetch as mf
+
+    rejected = _guard(request, csrf_token)
+    if rejected:
+        return rejected
+    turn_on = _confirmed(enabled)
+    try:
+        mf.set_auto(_key(request), enabled=turn_on, interval_minutes=interval_minutes)
+    except mf.FetchRefused as exc:
+        return _fetch_back("error:" + exc.message)
+    return _fetch_back("auto_on" if turn_on else "auto_off")
+
+
+@router.get("/connections/fetch-status")
+def fetch_status(request: Request):
+    from app.services import mailbox_fetch as mf
+
+    return mf.fetch_overview(_key(request))
+
+
 @router.post("/connections/{provider}/disconnect")
 def disconnect(request: Request, provider: str, csrf_token: str = Form("")):
     rejected = _guard(request, csrf_token)
@@ -141,4 +201,8 @@ def disconnect(request: Request, provider: str, csrf_token: str = Form("")):
         cn.disconnect(_key(request), provider)
     except cn.ConnectionError_ as exc:
         return _back("error:" + str(exc), provider)
+    if provider == "imap":
+        from app.services import mailbox_fetch as mf
+
+        mf.disable_auto(_key(request))
     return _back("disconnected", provider)
