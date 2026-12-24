@@ -204,6 +204,8 @@ python3 -m jev inquiries audit  --db data/inquiryos.db [--id 1] [--format json|j
   verified before it is reported. An existing backup file is not replaced unless `--overwrite` is given.
 - Restore refuses an invalid or damaged backup. If the target database exists, `--force` is required, and the current
   database is first saved as `<db>.pre-restore-<UTC timestamp>`. Stop `serve` before restoring.
+  If `--db` is a symbolic link (including a dangling one), restore refuses with an error and changes neither the
+  link nor its target; pass the real database file path instead.
 - `check`, `backup`, and `restore` never create the database as a side effect; a missing file is an error.
 - A database file that is not SQLite, or cannot be written, fails with a JSON `InquiryStoreError` and exit code 2
   on the CLI (no traceback). The local web/API returns HTTP 503 `database_unavailable` instead of dropping the connection.

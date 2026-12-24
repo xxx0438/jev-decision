@@ -543,6 +543,23 @@ def restore_database(backup: str | Path, db_path: str | Path, *, force: bool = F
             f"Refusing to restore from {src}: it is not a valid InquiryOS backup "
             f"(integrity={check['integrity_check'][:3]}, missing_tables={check['missing_tables']})."
         )
+    if dest.is_symlink():
+        # Replacing a symlink path would replace the link itself with a new regular file
+        # while the real database stays unchanged, yet the command would report success.
+        # Refuse instead, and leave both the link and its target untouched.
+        try:
+            link_target = os.readlink(dest)
+        except OSError:
+            link_target = "?"
+        try:
+            resolved = str(dest.resolve())
+        except (OSError, RuntimeError):
+            resolved = "?"
+        raise InquiryStoreError(
+            f"Refusing to restore {dest}: the target database path is a symbolic link (-> {link_target}; "
+            f"resolves to {resolved}). Restore does not follow or replace symbolic links. Run restore again "
+            "with --db set to the real database file. The symbolic link and its target were not modified."
+        )
     if dest.resolve() == src.resolve():
         raise InquiryStoreError("Backup and target database are the same file.")
     if dest.is_dir():

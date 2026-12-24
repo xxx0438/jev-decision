@@ -18,6 +18,26 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Build old SQLite shared libraries (3.40.1 and 3.41.0) for compatibility tests
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/jev-old-sqlite"
+          mkdir -p "$dir"
+          cd "$dir"
+          curl -fsSL --retry 3 -o sqlite-amalgamation-3400100.zip https://www.sqlite.org/2022/sqlite-amalgamation-3400100.zip
+          curl -fsSL --retry 3 -o sqlite-amalgamation-3410000.zip https://www.sqlite.org/2023/sqlite-amalgamation-3410000.zip
+          echo "49112cc7328392aa4e3e5dae0b2f6736d0153430143d21f69327788ff4efe734  sqlite-amalgamation-3400100.zip" | sha256sum -c -
+          echo "146ce189b67fdbefbf2d72cdc81e198d07ff643614cc9102e9bf063255e8e7e1  sqlite-amalgamation-3410000.zip" | sha256sum -c -
+          unzip -q sqlite-amalgamation-3400100.zip
+          unzip -q sqlite-amalgamation-3410000.zip
+          gcc -shared -fPIC -O2 -o libsqlite3-3.40.1.so sqlite-amalgamation-3400100/sqlite3.c -lpthread -ldl -lm
+          gcc -shared -fPIC -O2 -o libsqlite3-3.41.0.so sqlite-amalgamation-3410000/sqlite3.c -lpthread -ldl -lm
+          v3401="$(LD_PRELOAD="$dir/libsqlite3-3.40.1.so" python -c 'import sqlite3; print(sqlite3.sqlite_version)')"
+          v3410="$(LD_PRELOAD="$dir/libsqlite3-3.41.0.so" python -c 'import sqlite3; print(sqlite3.sqlite_version)')"
+          test "$v3401" = "3.40.1"
+          test "$v3410" = "3.41.0"
+          echo "JEV_TEST_SQLITE_3401_LIB=$dir/libsqlite3-3.40.1.so" >> "$GITHUB_ENV"
+          echo "JEV_TEST_SQLITE_3410_LIB=$dir/libsqlite3-3.41.0.so" >> "$GITHUB_ENV"
       - name: Run Jev unittest suite without third-party packages
         run: python -m unittest discover -s tests -v
 
@@ -29,6 +49,26 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+      - name: Build old SQLite shared libraries (3.40.1 and 3.41.0) for compatibility tests
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/jev-old-sqlite"
+          mkdir -p "$dir"
+          cd "$dir"
+          curl -fsSL --retry 3 -o sqlite-amalgamation-3400100.zip https://www.sqlite.org/2022/sqlite-amalgamation-3400100.zip
+          curl -fsSL --retry 3 -o sqlite-amalgamation-3410000.zip https://www.sqlite.org/2023/sqlite-amalgamation-3410000.zip
+          echo "49112cc7328392aa4e3e5dae0b2f6736d0153430143d21f69327788ff4efe734  sqlite-amalgamation-3400100.zip" | sha256sum -c -
+          echo "146ce189b67fdbefbf2d72cdc81e198d07ff643614cc9102e9bf063255e8e7e1  sqlite-amalgamation-3410000.zip" | sha256sum -c -
+          unzip -q sqlite-amalgamation-3400100.zip
+          unzip -q sqlite-amalgamation-3410000.zip
+          gcc -shared -fPIC -O2 -o libsqlite3-3.40.1.so sqlite-amalgamation-3400100/sqlite3.c -lpthread -ldl -lm
+          gcc -shared -fPIC -O2 -o libsqlite3-3.41.0.so sqlite-amalgamation-3410000/sqlite3.c -lpthread -ldl -lm
+          v3401="$(LD_PRELOAD="$dir/libsqlite3-3.40.1.so" python -c 'import sqlite3; print(sqlite3.sqlite_version)')"
+          v3410="$(LD_PRELOAD="$dir/libsqlite3-3.41.0.so" python -c 'import sqlite3; print(sqlite3.sqlite_version)')"
+          test "$v3401" = "3.40.1"
+          test "$v3410" = "3.41.0"
+          echo "JEV_TEST_SQLITE_3401_LIB=$dir/libsqlite3-3.40.1.so" >> "$GITHUB_ENV"
+          echo "JEV_TEST_SQLITE_3410_LIB=$dir/libsqlite3-3.41.0.so" >> "$GITHUB_ENV"
       - name: Install locked dependencies
         run: python -m pip install -r requirements.lock.txt
       - name: Run pytest
