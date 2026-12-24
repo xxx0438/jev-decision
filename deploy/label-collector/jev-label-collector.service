@@ -16,7 +16,7 @@ WorkingDirectory=/opt/jev-label-collector
 Environment=JEV_COLLECTOR_STORE=/var/lib/jev-label-collector
 Environment=JEV_COLLECTOR_HOST=127.0.0.1
 Environment=JEV_COLLECTOR_PORT=8765
-EnvironmentFile=-/etc/jev-label-collector.env
+EnvironmentFile=/etc/jev-label-collector.env
 ExecStart=/usr/bin/python3 -m jev label-collector
 Restart=on-failure
 RestartSec=5

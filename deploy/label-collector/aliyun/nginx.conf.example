@@ -1,0 +1,46 @@
+# /etc/nginx/conf.d/jev-label-collector.conf  (alternative to Caddy)
+# Replace labels.example.org with the collector's own hostname. Do not use machineryaeo.com.
+# Certificates: e.g. certbot --nginx -d <hostname>, or an Aliyun SSL certificate.
+limit_req_zone $binary_remote_addr zone=jev_labels:10m rate=30r/m;
+
+server {
+    listen 80;
+    server_name labels.example.org;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name labels.example.org;
+
+    ssl_certificate     /etc/nginx/ssl/labels.example.org.pem;
+    ssl_certificate_key /etc/nginx/ssl/labels.example.org.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    client_max_body_size 20m;
+
+    # Access logs would record client IPs; keep them off for this endpoint.
+    access_log off;
+
+    location = /v1/label-packages {
+        limit_req zone=jev_labels burst=10 nodelay;
+        proxy_pass http://127.0.0.1:8765;
+        proxy_set_header Host $host;
+        proxy_read_timeout 60s;
+    }
+
+    location = /health {
+        proxy_pass http://127.0.0.1:8765;
+    }
+
+    # Admin listing/download: restrict further (e.g. allow only office IPs) before enabling.
+    location /v1/admin/ {
+        # allow <admin-ip>;
+        # deny all;
+        proxy_pass http://127.0.0.1:8765;
+    }
+
+    location / {
+        return 404;
+    }
+}

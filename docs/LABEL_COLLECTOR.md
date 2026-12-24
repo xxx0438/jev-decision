@@ -28,7 +28,8 @@ python3 -m jev label-collector
 | `JEV_COLLECTOR_PORT` / `PORT` | `8765` | 监听端口。`JEV_COLLECTOR_PORT` 优先于平台提供的 `PORT`。 |
 | `JEV_COLLECTOR_MAX_BYTES` | `20971520`（20 MiB） | 请求体上限，超过返回 413，且不读取请求体。 |
 | `JEV_COLLECTOR_ADMIN_TOKEN` | 未设置 | 至少 16 个字符。设置后才能用管理令牌列出和下载已存标签包；未设置时管理接口一律返回 404。 |
-| `JEV_COLLECTOR_INGEST_TOKEN` | 未设置 | 可选共享写入令牌，至少 16 个字符。**默认不要求。** |
+| `JEV_COLLECTOR_INGEST_TOKEN` | 未设置 | 共享写入令牌，至少 16 个字符。**启动时必须设置**，否则拒绝启动（退出码 2）。 |
+| `JEV_COLLECTOR_ALLOW_OPEN_INGEST` | 未设置 | 只用于本机回环测试：设为 `true` 且没有写入令牌时允许不带令牌写入。监听地址不是回环地址时拒绝启动。服务器上不要设置。 |
 | `JEV_COLLECTOR_READ_TIMEOUT_SEC` | `30` | 单个连接的读取超时。 |
 | `JEV_COLLECTOR_DEPLOYED` | 未设置 | 只有在运维确认部署并验证后才设为 `true`，健康检查才会报告 `deployed_cloud_service: true`。 |
 
@@ -51,6 +52,11 @@ python3 -m jev label-collector
 - 400：空请求体、JSON 无法解析或请求体不完整。
 - 403 `package_without_recorded_consent`：`consent.agreed` 或 `consent.enabled` 不是 `true`，或 `consent.agreed_at` 缺失、不是有效时间。
 - 422：`package_format` 不对、`package_id` 不是 32 位十六进制、`source` 未知、`records` 为空或格式不对、`record_count` 与 `records` 数量不一致。
+- 422 `package_not_marked_deidentified`：`deidentified` 不是 `true`（包括缺失）。
+- 422 `residual_identifier_check_missing`：没有 `residual_identifier_check` 对象。
+- 422 `residual_identifiers_reported`：`residual_count` 不是整数 0，或 `residuals` 非空。
+
+注意：发送端的残留检查可能在仍有人名、公司名残留时报告 `residual_count: 0`。收集服务只能读取发送端的报告，不能自己发现这类残留。通过这项检查**不代表**已完全脱敏。
 - 401：配置了写入令牌但请求没有带正确的 `Authorization: Bearer`。
 - 409：同一个 `package_id` 但内容不同。
 
@@ -64,9 +70,9 @@ python3 -m jev label-collector
 
 因此：
 
-- 收集服务默认不要求写入令牌，现有发送端可以直接发送。
-- 只有在所有发送端（app、MCP/插件、命令行）都配置了同一个 `JEV_LABEL_RETURN_TOKEN` 时，才在收集服务上设置 `JEV_COLLECTOR_INGEST_TOKEN`。
-- 没有写入令牌时，任何知道地址的人都可以提交格式正确、声称已同意的标签包。同意记录在包里，收集服务无法核实发送者是否真的同意。可以在反向代理上加速率限制。
+- 收集服务启动时必须设置 `JEV_COLLECTOR_INGEST_TOKEN`。每个发送端（app、MCP/插件、命令行）都必须设置相同的 `JEV_LABEL_RETURN_TOKEN`，否则发送返回 401。
+- 写入令牌是所有发送端共享的，只能挡住不知道令牌的人。同意记录仍在包里，收集服务无法核实发送者是否真的同意。建议在反向代理上加速率限制。
+- 阿里云 ECS 部署步骤见 `docs/ALIYUN_ECS_LABEL_COLLECTOR.md`（尚未部署）。
 
 ## 部署方式（不需要 Docker）
 

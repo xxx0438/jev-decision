@@ -34,6 +34,8 @@ def fictional_package(**overrides):
         "record_count": 1,
         "records_with_customer_label": 1,
         "fully_deidentified_claimed": False,
+        "deidentified": True,
+        "residual_identifier_check": {"residual_count": 0, "residuals": [], "proves_full_deidentification": False},
         "records": [{"record_id": "r1", "structured_input": {"body": "please quote 10 pcs"},
                      "original_prediction": {"inquiry_type": "other"},
                      "customer_label": {"inquiry_type": "product_inquiry"}}],
@@ -221,7 +223,9 @@ class AdminTokenTests(CollectorCase):
                     f"{lc.ADMIN_LIST_PATH}/../received.jsonl"):
             self.assertEqual(self.request("GET", bad, headers=ok)[0], 404, bad)
 
-    def test_ingest_still_open_without_ingest_token(self):
+    def test_direct_config_without_ingest_token_is_open_only_for_in_process_tests(self):
+        # CollectorConfig(...) built directly is used by in-process tests; startup via
+        # from_env / the CLI requires an ingest token (see StartupTokenTests).
         self.assertEqual(self.post()[0], 201)
 
 
@@ -239,15 +243,19 @@ class IngestTokenTests(CollectorCase):
 
 class ConfigTests(unittest.TestCase):
     def test_env_bind_port_store_and_limits(self):
-        c = lc.CollectorConfig.from_env({"JEV_COLLECTOR_STORE": "/data/x", "JEV_COLLECTOR_HOST": "0.0.0.0", "PORT": "10000"})
+        c = lc.CollectorConfig.from_env({"JEV_COLLECTOR_STORE": "/data/x", "JEV_COLLECTOR_HOST": "0.0.0.0", "PORT": "10000",
+                                         "JEV_COLLECTOR_INGEST_TOKEN": INGEST})
         self.assertEqual((c.host, c.port, str(c.store_dir)), ("0.0.0.0", 10000, "/data/x"))
-        c = lc.CollectorConfig.from_env({"JEV_COLLECTOR_STORE": "/data/x", "JEV_COLLECTOR_PORT": "9000", "PORT": "10000"})
+        c = lc.CollectorConfig.from_env({"JEV_COLLECTOR_STORE": "/data/x", "JEV_COLLECTOR_PORT": "9000", "PORT": "10000",
+                                         "JEV_COLLECTOR_INGEST_TOKEN": INGEST})
         self.assertEqual(c.port, 9000)
-        c = lc.CollectorConfig.from_env({"JEV_COLLECTOR_STORE": "/data/x"})
+        c = lc.CollectorConfig.from_env({"JEV_COLLECTOR_STORE": "/data/x", "JEV_COLLECTOR_INGEST_TOKEN": INGEST})
         self.assertEqual((c.host, c.port), ("127.0.0.1", 8765))
-        c = lc.CollectorConfig.from_env({"JEV_COLLECTOR_STORE": "/x", "JEV_COLLECTOR_MAX_BYTES": "1024"})
+        self.assertEqual(c.ingest_token, INGEST)
+        self.assertFalse(c.allow_open_ingest)
+        c = lc.CollectorConfig.from_env({"JEV_COLLECTOR_STORE": "/x", "JEV_COLLECTOR_MAX_BYTES": "1024",
+                                         "JEV_COLLECTOR_INGEST_TOKEN": INGEST})
         self.assertEqual(c.max_bytes, 1024)
-        self.assertIsNone(c.ingest_token)
         self.assertFalse(c.deployed)
         with self.assertRaises(lc.CollectorConfigError):
             lc.CollectorConfig.from_env({})
@@ -256,7 +264,8 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(lc.CollectorConfigError):
             lc.CollectorConfig.from_env({"JEV_COLLECTOR_STORE": "/x", "JEV_COLLECTOR_INGEST_TOKEN": INGEST,
                                          "JEV_COLLECTOR_ADMIN_TOKEN": INGEST})
-        c = lc.CollectorConfig.from_env({"JEV_COLLECTOR_STORE": "/x", "JEV_COLLECTOR_DEPLOYED": "true"})
+        c = lc.CollectorConfig.from_env({"JEV_COLLECTOR_STORE": "/x", "JEV_COLLECTOR_DEPLOYED": "true",
+                                         "JEV_COLLECTOR_INGEST_TOKEN": INGEST})
         self.assertTrue(c.deployed)
 
     def test_cli_requires_store_and_serves_from_env(self):
@@ -270,21 +279,33 @@ class ConfigTests(unittest.TestCase):
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
             s.close()
+            # No ingest token and no explicit local opt-out: refuse to start.
+            refused_env = dict(env, JEV_COLLECTOR_STORE=str(Path(tmp) / "refused"))
+            run = subprocess.run([sys.executable, "-m", "jev", "label-collector"], cwd=ROOT, env=refused_env,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 2)
+            self.assertIn("JEV_COLLECTOR_INGEST_TOKEN is required", run.stderr)
             env.update({"JEV_COLLECTOR_STORE": str(Path(tmp) / "store"), "PORT": str(port),
-                        "JEV_COLLECTOR_HOST": "127.0.0.1"})
+                        "JEV_COLLECTOR_HOST": "127.0.0.1", "JEV_COLLECTOR_INGEST_TOKEN": INGEST})
             proc = subprocess.Popen([sys.executable, "-m", "jev", "label-collector"], cwd=ROOT, env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             try:
                 line = proc.stdout.readline()
                 info = json.loads(line)
                 self.assertEqual(info["listening"], f"http://127.0.0.1:{port}")
-                self.assertFalse(info["ingest_token_required"])
+                self.assertTrue(info["ingest_token_required"])
+                self.assertFalse(info["open_ingest_local_only"])
                 self.assertFalse(info["admin_endpoints_enabled"])
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
                 req = urllib.request.Request(f"http://127.0.0.1:{port}{lr.RECEIVER_PATH}",
                                              data=json.dumps(fictional_package()).encode(), method="POST",
                                              headers={"Content-Type": "application/json"})
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=5)
+                self.assertEqual(ctx.exception.code, 401)
+                self.assertEqual(index(Path(tmp) / "store"), [])
+                req.add_header("Authorization", f"Bearer {INGEST}")
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     self.assertEqual(resp.status, 201)
                 self.assertEqual(len(index(Path(tmp) / "store")), 1)
