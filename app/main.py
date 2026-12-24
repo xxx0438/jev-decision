@@ -68,6 +68,9 @@ def create_app() -> FastAPI:
     app.include_router(settings_router, prefix="/api/v1")
     app.include_router(web_router)
     app.include_router(export_consent_router)
+    from app.web.routes_label_return import router as label_return_router
+
+    app.include_router(label_return_router)
     from app.web.routes_feedback import router as feedback_router
 
     app.include_router(feedback_router)

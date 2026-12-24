@@ -318,6 +318,34 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--output", "-o", required=True, help="本地输出文件（必须不存在）")
     p_exp.add_argument("--db", default=None, help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）")
 
+    # consented label return (off by default, separate consent from local export)
+    p_lr = sub.add_parser(
+        "label-return",
+        help="经同意的标签回传：查看用途说明和同意状态、同意开启、关闭、发送（默认关闭；状态/同意/关闭不打开询盘库）",
+    )
+    lr_sub = p_lr.add_subparsers(dest="label_return_command", required=True)
+    for name, h in (
+        ("explain", "显示标签回传的用途说明（默认关闭）"),
+        ("status", "显示是否同意回传、何时同意、是否已关闭、收集地址是否已配置，以及历史记录"),
+        ("agree", "同意开启标签回传（必须同时加 --i-agree）"),
+        ("disable", "关闭标签回传，并记录关闭时间"),
+        ("send", "把脱敏后的客户标注和结构化询盘数据发送到收集地址（仅在已同意且开启时）"),
+        ("preview", "在本地查看将要发送的脱敏标签包，不发送（仅在已同意且开启时）"),
+    ):
+        sp = lr_sub.add_parser(name, help=h)
+        sp.add_argument("--db", default=None, help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）")
+        if name == "agree":
+            sp.add_argument("--i-agree", action="store_true", help="明确确认已阅读用途说明并同意")
+        if name in ("send", "status"):
+            sp.add_argument("--destination", default=None, help="收集地址（默认 $JEV_LABEL_RETURN_URL）")
+    p_recv = sub.add_parser(
+        "label-return-receiver",
+        help="本地收集接收端：保存收到的脱敏标签包，用于端到端测试；不是已部署的云服务",
+    )
+    p_recv.add_argument("--store", required=True, help="保存收到的标签包的本地目录")
+    p_recv.add_argument("--host", default="127.0.0.1")
+    p_recv.add_argument("--port", type=int, default=8765)
+
     return parser
 
 
@@ -821,6 +849,44 @@ def main(argv: Optional[List[str]] = None) -> int:
             elif cmd == "disable":
                 ce.disable(db, channel="cli")
             print(json.dumps(ce.status(db), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "label-return":
+            from . import label_return as lr
+            from . import inquiry_store as store
+
+            db = args.db or store.DEFAULT_DB_PATH
+            cmd = args.label_return_command
+            if cmd == "explain":
+                print(json.dumps({"purpose": lr.PURPOSE, "default": "off"}, ensure_ascii=False, indent=2))
+                return 0
+            try:
+                if cmd == "agree":
+                    lr.agree(db, confirmed=bool(args.i_agree), channel="cli")
+                elif cmd == "disable":
+                    lr.disable(db, channel="cli")
+                elif cmd == "send":
+                    result = lr.send_labels(db, destination=args.destination, channel="cli")
+                    print(json.dumps(result, ensure_ascii=False, indent=2))
+                    return 0 if result.get("status") in ("sent", "nothing_to_send") else 4
+                elif cmd == "preview":
+                    package = lr.build_package_if_consented(db)
+                    print(json.dumps(package, ensure_ascii=False, indent=2))
+                    return 0
+            except lr.ReturnConsentRequired as exc:
+                print(json.dumps({"error": "label_return_consent_required", "message": str(exc), "sent": False}, ensure_ascii=False), file=sys.stderr)
+                return 3
+            except lr.LabelReturnError as exc:
+                print(json.dumps({"error": "label_return_error", "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+                return 2
+            dest = getattr(args, "destination", None)
+            print(json.dumps(lr.status(db, dest), ensure_ascii=False, indent=2))
+            return 0
+
+        if args.command == "label-return-receiver":
+            from . import label_return as lr
+
+            lr.serve_receiver(args.store, args.host, args.port)
             return 0
 
         if args.command == "export-consented":

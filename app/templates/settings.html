@@ -88,6 +88,52 @@
   </details>
   {% endif %}
 </div>
+<div class="card mt-6" id="label-return">
+  <h2 class="text-base font-semibold mb-2">经同意的标签回传（默认关闭）/ Consented label return (off by default)</h2>
+  <p class="text-sm mb-1">{{ label_return.purpose.summary_zh }}</p>
+  <p class="text-xs text-slate-500 mb-1">{{ label_return.purpose.summary_en }}</p>
+  <p class="text-xs text-slate-500 mb-1">{{ label_return.purpose.deidentification }}</p>
+  <p class="text-xs text-slate-500 mb-3">这与上面的本地脱敏导出是两项独立的同意：同意本地导出不会开启回传。回传与本地导出的同意互不影响。</p>
+  {% set lc = label_return.consent %}
+  <dl class="space-y-1 text-sm mb-3">
+    <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">当前状态</dt><dd><span class="badge {% if label_return.label_return_enabled %}badge-approved{% else %}badge-low{% endif %}">{{ "已开启" if label_return.label_return_enabled else "关闭" }}</span></dd></div>
+    <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">是否曾同意</dt><dd>{{ "是" if lc.agreed else "否" }}</dd></div>
+    <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">最近同意时间（UTC）</dt><dd>{{ lc.agreed_at or "-" }}</dd></div>
+    <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">最近关闭时间（UTC）</dt><dd>{{ lc.disabled_at or "-" }}</dd></div>
+    <div class="flex justify-between border-b pb-1"><dt class="text-slate-500">收集地址</dt><dd>{{ label_return.destination if label_return.destination_configured else "未配置（JEV_LABEL_RETURN_URL）" }}</dd></div>
+  </dl>
+  {% set m = label_return_msg %}
+  {% if m == "not_confirmed" %}<p class="text-xs text-red-600 mb-2">未勾选确认，标签回传保持关闭。</p>
+  {% elif m == "sent" %}<p class="text-xs text-green-700 mb-2">已发送脱敏标签包，接收端已确认保存。</p>
+  {% elif m == "blocked" %}<p class="text-xs text-red-600 mb-2">残留标识检查发现问题，未发送。</p>
+  {% elif m == "nothing_to_send" %}<p class="text-xs text-amber-700 mb-2">还没有人工复核记录，没有可回传的标签，未发送。</p>
+  {% elif m == "failed" %}<p class="text-xs text-red-600 mb-2">发送失败，接收端未确认保存。</p>
+  {% elif m == "error" %}<p class="text-xs text-red-600 mb-2">未发送：请检查收集地址是否已配置。</p>
+  {% endif %}
+  <div class="flex flex-wrap gap-3 items-center text-sm">
+    {% if not label_return.label_return_enabled %}
+    <form method="post" action="/settings/label-return/agree" class="flex items-center gap-2">
+      <input type="hidden" name="csrf_token" value="{{ export_csrf_token }}" />
+      <label class="text-xs"><input type="checkbox" name="confirm" value="yes" /> 我已阅读上述说明，同意把我的脱敏标注和结构化数据回传给 MachineryAEO，用于之后的训练</label>
+      <button type="submit" class="px-3 py-1 bg-blue-600 text-white text-xs rounded">同意并开启回传</button>
+    </form>
+    {% else %}
+    <form method="post" action="/settings/label-return/send">
+      <input type="hidden" name="csrf_token" value="{{ export_csrf_token }}" />
+      <button type="submit" class="px-3 py-1 bg-blue-600 text-white text-xs rounded">发送脱敏标签包</button>
+    </form>
+    <form method="post" action="/settings/label-return/disable">
+      <input type="hidden" name="csrf_token" value="{{ export_csrf_token }}" />
+      <button type="submit" class="px-3 py-1 border text-xs rounded">关闭回传</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if label_return.history %}
+  <details class="mt-3 text-xs text-slate-500"><summary>回传同意与发送记录（{{ label_return.history | length }}）</summary>
+    <ul>{% for e in label_return.history %}<li>{{ e.at }} · {{ e.event }} · {{ e.channel }}{% if e.record_count is defined %} · {{ e.record_count }} 条{% endif %}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+</div>
 <script>
 async function addCategory(kind) {
   const body = { category_type: kind, code: document.getElementById("code-"+kind).value, label: document.getElementById("label-"+kind).value, description: document.getElementById("desc-"+kind).value };

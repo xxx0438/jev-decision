@@ -1,0 +1,50 @@
+# 经同意的标签回传（默认关闭）
+
+方向（Connie，2026-12-24）：MCP 和插件可以免费给使用者用，但使用者在使用中产生的标注数据和结构化数据需要统一回到 MachineryAEO，用于之后的训练。人工标注由真实客户在使用中完成。
+
+> **当前状态：没有部署任何云端收集服务。** 本仓库只包含发送端（app、MCP/插件、命令行）和一个用于端到端测试的本地接收端。收集地址通过 `JEV_LABEL_RETURN_URL` 配置，没有默认地址。
+
+## 规则
+
+- 默认关闭。标签回传有自己的同意记录：`<数据库文件>.label-return-consent.json`，以及只追加的历史 `<数据库文件>.label-return-consent.jsonl`。同意本地脱敏导出**不会**开启回传。
+- 同意前先展示用途说明（回传什么、给谁、用于之后的训练、可以关闭）。同意必须明确确认。
+- 只有在已同意且开启、并且使用者主动发送（app 按钮、MCP 工具调用、命令行）时，才以只读方式打开询盘库并发送。状态、说明、同意、关闭都不打开询盘库。
+- 发送的是脱敏后的结构化标签和结构化询盘数据：模型原始预测（`original_prediction`）与客户标注（`customer_label`）分开保存。不包含复核人姓名、复核备注、数据库 id、发件人和公司信息。
+- 残留标识检查发现问题，或无法确认已脱敏时，不发送。
+- 自动脱敏不能证明已完全脱敏。标签包写明 `fully_deidentified_claimed: false`。
+- 预测与客户标注一致不等于准确率。标签包写明 `agreement_is_accuracy: false`、`accuracy: null`、评测状态「未评测」。
+- 关闭后不再发送；已经发送的数据无法撤回。
+
+## 使用
+
+Inquiry Intelligence app：设置页「经同意的标签回传」区域，勾选确认后开启，点击「发送脱敏标签包」，或关闭回传。
+
+MCP / 插件：
+
+```json
+{"name": "jev_label_return_consent", "arguments": {"action": "explain"}}
+{"name": "jev_label_return_consent", "arguments": {"action": "agree", "agree": true}}
+{"name": "jev_label_return_send", "arguments": {}}
+{"name": "jev_label_return_consent", "arguments": {"action": "disable"}}
+```
+
+命令行：
+
+```bash
+python3 -m jev label-return explain
+python3 -m jev label-return agree --i-agree --db data/inquiryos.db
+JEV_LABEL_RETURN_URL=http://127.0.0.1:8765/v1/label-packages python3 -m jev label-return send --db data/inquiryos.db
+python3 -m jev label-return disable --db data/inquiryos.db
+```
+
+本地接收端（仅测试，不是云服务）：
+
+```bash
+python3 -m jev label-return-receiver --store /path/to/collected --port 8765
+```
+
+接收端默认只监听 127.0.0.1，把每个标签包保存为目录中的 JSON 文件，并在 `received.jsonl` 记录接收时间、sha256、条数和同意时间。它拒绝格式不对或没有记录同意的标签包。
+
+## 标签包格式 `jev-consented-label-return-v1`
+
+`source` 为 `inquiry_intelligence`（app）或 `inquiryos`（MCP/插件）。每条记录包含 `record_id`、脱敏后的 `structured_input`、`original_prediction`、`customer_label`（没有可用人工标签时为 null，并给出 `no_label_reason`）、`customer_corrections`、`customer_review_status`、`label_source`、`reviewed_at`。

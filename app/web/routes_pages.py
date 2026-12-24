@@ -467,6 +467,18 @@ def partial_analytics_body(
     return templates.TemplateResponse(request, "partials/analytics_body.html", {"request": request, "overview": overview})
 
 
+def _label_return_context(request: Request) -> dict:
+    """Label-return consent status for the settings page. Reads the consent file only, not inquiries."""
+    from app.services.consented_export import consent_db_key
+    from jev import label_return as lr
+
+    try:
+        return lr.status(consent_db_key(request.app.state.db_engine))
+    except Exception:  # pragma: no cover - settings page must still render
+        return {"consent": {"enabled": False, "agreed": False}, "label_return_enabled": False,
+                "purpose": lr.PURPOSE, "history": [], "destination_configured": False, "destination": None}
+
+
 def _export_consent_context(request: Request) -> dict:
     """Consent status for the settings page. Reads the consent file only, not inquiries."""
     from app.services.consented_export import consent_db_key
@@ -495,6 +507,8 @@ def page_settings(
             "default_weights": DEFAULT_SCORING_WEIGHTS,
             "export_consent": _export_consent_context(request),
             "export_msg": request.query_params.get("export_msg"),
+            "label_return": _label_return_context(request),
+            "label_return_msg": request.query_params.get("label_return_msg"),
             "runtime": {
                 "app_env": settings.app_env,
                 "decision_engine_mode": settings.effective_decision_engine_mode,

@@ -36,7 +36,9 @@ EXPORT_INSTRUCTIONS = (
     "Jev / InquiryOS runs locally over stdio. Consented de-identified export is OFF by default: "
     "nothing is exported unless the user agrees. Use jev_export_consent (action=explain) to read the "
     "purpose, action=agree with agree=true to turn it on, and action=disable to turn it off. "
-    "jev_export_deidentified writes a local file chosen by the user and uploads nothing."
+    "jev_export_deidentified writes a local file chosen by the user and uploads nothing. "
+    "Consented label return to MachineryAEO is also OFF by default and separate: use "
+    "jev_label_return_consent and jev_label_return_send."
 )
 
 SERVER_NAME = "jev-inquiryos"
@@ -204,6 +206,49 @@ TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "jev_label_return_consent",
+        "description": (
+            "Consented label return to MachineryAEO (for later training): show the purpose and consent status, "
+            "agree to turn it on, or turn it off. Label return is OFF by default and separate from the local "
+            "export consent. 'agree' requires agree=true as the user's explicit confirmation. Records whether "
+            "and when the user agreed or turned it off. Never opens the inquiry database and sends nothing."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["explain", "status", "agree", "disable"],
+                    "default": "status",
+                },
+                "agree": {
+                    "type": "boolean",
+                    "description": "Must be true for action='agree': the user's explicit confirmation.",
+                },
+            },
+        },
+    },
+    {
+        "name": "jev_label_return_send",
+        "description": (
+            "Send the de-identified customer labels and structured inquiry data to the configured collection "
+            "address (JEV_LABEL_RETURN_URL). Only works after the user agreed with jev_label_return_consent "
+            "action='agree', and only when the user asks. Opens the inquiry database read-only. Keeps the "
+            "original model prediction and the customer's label separately. Sends nothing if consent is off, "
+            "if no destination is configured, or if the residual identifier check finds anything. Automatic "
+            "de-identification cannot prove full de-identification. Returns counts, not the records."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "destination_url": {
+                    "type": "string",
+                    "description": "Optional override of JEV_LABEL_RETURN_URL (http or https).",
+                },
+            },
+        },
+    },
+    {
         "name": "jev_list_schemas",
         "description": "Return Jev decision envelope and scenario schemas (enums, ranges, and types).",
         "inputSchema": {
@@ -365,6 +410,43 @@ class JevMCPServer:
                     }
                 except ce.ConsentError as exc:
                     return True, {"error": "export_error", "message": str(exc)}
+
+            if name == "jev_label_return_consent":
+                from . import label_return as lr
+
+                action = args.get("action", "status")
+                if action not in ("explain", "status", "agree", "disable"):
+                    return True, {"error": "validation_error", "message": "'action' must be explain, status, agree, or disable."}
+                if action == "explain":
+                    return False, {"purpose": lr.PURPOSE, "default": "off"}
+                try:
+                    if action == "agree":
+                        lr.agree(self.db_path, confirmed=args.get("agree") is True, channel="mcp")
+                    elif action == "disable":
+                        lr.disable(self.db_path, channel="mcp")
+                except lr.LabelReturnError as exc:
+                    return True, {"error": "consent_not_confirmed", "message": str(exc), **lr.status(self.db_path)}
+                return False, lr.status(self.db_path)
+
+            if name == "jev_label_return_send":
+                from . import label_return as lr
+
+                dest = args.get("destination_url")
+                if dest is not None and (not isinstance(dest, str) or not dest.strip()):
+                    return True, {"error": "validation_error", "message": "'destination_url' must be a non-empty string."}
+                try:
+                    result = lr.send_labels(self.db_path, destination=dest, source="inquiryos", channel="mcp")
+                except lr.ReturnConsentRequired as exc:
+                    return True, {
+                        "error": "label_return_consent_required",
+                        "message": str(exc),
+                        "purpose": lr.PURPOSE,
+                        "label_return_enabled": False,
+                        "sent": False,
+                    }
+                except lr.LabelReturnError as exc:
+                    return True, {"error": "label_return_error", "message": str(exc), "sent": False}
+                return (result.get("status") == "failed"), result
 
             if name == "jev_list_schemas":
                 reg = get_schema_registry()

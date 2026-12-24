@@ -187,7 +187,7 @@ class TestMcpImportOperators(Base):
     def test_mcp_import_requires_operator_when_configured(self):
         base = {"JEV_OPERATORS_FILE": str(self.ops)}
         tools, res = self.call(base)
-        self.assertEqual(len(tools), 8)
+        self.assertEqual(len(tools), 10)
         self.assertEqual(res.get("error"), "access_denied")
         _, res = self.call({**base, "JEV_OPERATOR_NAME": "carol", "JEV_OPERATOR_TOKEN": "carol-token-0123456789"})
         self.assertEqual(res.get("error"), "access_denied")
