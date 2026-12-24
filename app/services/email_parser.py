@@ -62,7 +62,8 @@ _PHONE_RE = re.compile(
     r"(?P<label>" + _PHONE_LABEL + r"[:：\s]*)?"
     # 允许北美式空格/括号写法，如 "+1 555 0199"、"+1 (555) 123-4567"、"(555) 123 4567"；
     # 位数校验（7–16 位）与日期排除在 extract_phone 中完成。
-    r"(?P<num>(?:\+?\d{1,3}[\s\-.]?)?(?:\(\d{1,4}\)[\s\-.]?)?\d{2,4}(?:[\s\-.]?\d{2,4}){1,3})"
+    # 数字组之间的分隔符只允许同一行内的空白（不含换行），避免把上一行末尾的编号与下一行的电话拼成一个候选。
+    r"(?P<num>(?:\+?\d{1,3}(?:[^\S\r\n]|[-.])?)?(?:\(\d{1,4}\)(?:[^\S\r\n]|[-.])?)?\d{2,4}(?:(?:[^\S\r\n]|[-.])?\d{2,4}){1,3})"
 )
 _COMPANY_LINE_RE = re.compile(
     r"(?:^|\n)\s*(?:Company|Organization|Firm|公司(?:名称)?|单位)[:：]\s*([^\n]{2,120})",
@@ -183,39 +184,60 @@ def parse_timestamp_utc(value: str | datetime | None) -> datetime:
     return datetime.now(timezone.utc)
 
 
-# 数字前面紧邻的“非电话”标签：HS 编码、零件号、价格、订单号、数量、发票号等。
+# 数字前面紧邻的“非电话”标签：HS 编码、零件号、价格、订单号、数量、发票号、税号、DUNS、运单号、IBAN 等。
+# 允许 "H.S." / "H. S." 这类带点写法，以及标签与数字之间的国家/承运商前缀（如 "IBAN DE89"、"1Z 999"）。
 _NON_PHONE_CONTEXT_RE = re.compile(
     r"(?:"
-    r"hs[\s\-]*(?:codes?|编码)?|harmonized(?:\s+system)?|tariff|海关编码|商品编码|税号|"
-    r"parts?[\s\-]*(?:numbers?|no\.?|nr\.?|#)?|p/n|items?[\s\-]*(?:no\.?|numbers?|#)|"
+    r"h\.?\s*s\.?(?:[\s\-]*(?:codes?|编码))?|harmonized(?:\s+system)?|tariffs?(?:\s*codes?)?|customs(?:\s*codes?)?|"
+    r"海关编码|商品编码|税号|"
+    r"parts?[\s\-]*(?:numbers?|no\.?|nr\.?|#)?|p/n|items?[\s\-]*(?:no\.?|numbers?|#)|sku(?:\s*(?:no\.?|number|#))?|"
     r"drawings?[\s\-]*(?:no\.?|numbers?)?|图号|料号|件号|serial(?:\s*no\.?)?|s/n|models?|型号|"
     r"prices?|价格|单价|amounts?|total|budget|costs?|usd|eur|cny|rmb|[$€¥£]|"
     r"orders?(?:\s*(?:no\.?|number|#))?|订单|p\.?o\.?(?:\s*(?:no\.?|number|#))?|purchase\s+order|"
-    r"qty|quantity|数量|invoices?(?:\s*(?:no\.?|number|#))?|发票|ref(?:erence)?(?:\s*no\.?)?|batch|lot"
-    r")\s*(?:[:：#.\-]|no\.?|number)?\s*$",
+    r"qty|quantity|数量|invoices?(?:\s*(?:no\.?|number|#))?|发票|ref(?:erence)?(?:\s*no\.?)?|batch|lot|"
+    r"vat(?:\s*(?:reg\.?|registration))?(?:\s*(?:no\.?|number|id|#))?|duns(?:\s*(?:no\.?|number|#))?|"
+    r"eori(?:\s*(?:no\.?|number|#))?|tracking(?:\s*(?:no\.?|number|id|#))?|awb(?:\s*(?:no\.?|number|#))?|"
+    r"waybill(?:\s*(?:no\.?|number|#))?|iban|运单号|快递单号"
+    r")"
+    r"\s*(?:[:：#.\-]|no\.?|number)?"
+    # 标签与数字之间可夹一个短的字母/数字前缀，如国家代码 "DE"、UPS 前缀 "1Z"。
+    r"(?:\s+(?=[A-Za-z0-9]{1,3}(?![A-Za-z0-9]))(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{1,3})?"
+    r"\s*$",
     re.IGNORECASE,
 )
 
 
 def _looks_like_non_phone_grouping(candidate: str) -> bool:
-    """仅用空格分组、且分组形态不像电话号码时返回 True。
+    """仅用空格或点分组、且分组形态不像电话号码时返回 True。
 
+    空格分组：
     - 首组为 4 位及以上：如订单号/发票号/图号 "1234 5678"、"8466 93 9600"；
+      但以 0 开头、共 10–15 位的号码保留，如英国 "0207 946 0958"、深圳 "0755 1234 5678"、
+      "00" 开头的国际写法 "0044 20 7946 0958"（N1-b）；
     - 千位分隔写法：首组 1–3 位，其余各组均为 3 位，如 "1 250 000"；
     - 所有组都少于 3 位：如零件号 "12 34 56 78"。
+    点分组：
+    - 海关编码形态 4.2.4（"8466.93.9600"）或 2.2.2.2（"12.34.56.78"）。
     """
     groups = re.findall(r"\d+", candidate)
     if len(groups) < 2:
         return False
     separators = re.findall(r"[^\d+]+", candidate)
-    if not all(sep.strip() == "" for sep in separators):
+    if all(sep.strip() == "" for sep in separators):
+        if len(groups[0]) >= 4:
+            digits = "".join(groups)
+            if groups[0].startswith("0") and 10 <= len(digits) <= 15:
+                return False
+            return True
+        if all(len(g) == 3 for g in groups[1:]):
+            return True
+        if all(len(g) < 3 for g in groups):
+            return True
         return False
-    if len(groups[0]) >= 4:
-        return True
-    if all(len(g) == 3 for g in groups[1:]):
-        return True
-    if all(len(g) < 3 for g in groups):
-        return True
+    if all(sep == "." for sep in separators):
+        shape = tuple(len(g) for g in groups)
+        if shape in {(4, 2, 4), (2, 2, 2, 2)}:
+            return True
     return False
 
 
@@ -231,7 +253,7 @@ def extract_phone(text: str) -> str | None:
             if re.fullmatch(r"\d{1,2}[-/.]\d{1,2}[-/.]20\d{2}", candidate):
                 continue
             # 有电话标签、以 + 开头或含括号的，视为明确的电话写法；
-            # 其余候选若紧跟非电话标签，或空格分组形态不像电话，则跳过并继续找后面的号码。
+            # 其余候选若紧跟非电话标签，或分组形态不像电话，则跳过并继续找后面的号码。
             strong = bool(match.group("label")) or candidate.startswith("+") or "(" in candidate
             if not strong:
                 before = text[max(0, match.start("num") - 40) : match.start("num")]

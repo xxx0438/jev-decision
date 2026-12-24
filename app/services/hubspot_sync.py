@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import json
 import logging
 import time
@@ -41,6 +42,41 @@ def _inquiry_company_name_override(reviews: list[ReviewHistory]) -> str | None:
     return latest
 
 
+def _is_domain_style_name(name: str | None, domain: str | None) -> bool:
+    """名称是否只是由发件域名推导出来的占位名（如 sigmetals.com -> "Sigmetals"）。"""
+    if not name or not domain:
+        return False
+    stem = domain.split(".")[0]
+    candidates = {domain.lower(), stem.lower(), re.sub(r"[-_]+", " ", stem).strip().title().lower()}
+    return name.strip().lower() in candidates
+
+
+def _inquiry_company_name(
+    inq: Inquiry,
+    company: Company | None,
+    company_name_override: str | None,
+) -> str | None:
+    """同步载荷中的公司名。
+
+    优先级：该询盘自己的人工覆盖 > 共享公司名；但当该询盘自己解析出的公司名
+    （签名/正文中的公司名）不是域名占位名、且与共享名称不同时，使用该询盘自己的名称，
+    这样同一域名下另一封邮件带来的公司名不会改变本询盘已审核的载荷。
+    """
+    if company_name_override:
+        return company_name_override
+    parsed = inq.parsed_company_name
+    if company is None:
+        return parsed or inq.sender_domain
+    if (
+        parsed
+        and parsed.strip()
+        and parsed.strip() != (company.name or "").strip()
+        and not _is_domain_style_name(parsed, inq.sender_domain or company.domain)
+    ):
+        return parsed
+    return company.name or parsed or inq.sender_domain
+
+
 def _build_sanitized_payload(
     inq: Inquiry,
     company: Company | None,
@@ -51,9 +87,7 @@ def _build_sanitized_payload(
     company_payload = None
     if company is not None or inq.parsed_company_name or company_name_override:
         company_payload = {
-            "name": company_name_override
-            or (company.name if company else inq.parsed_company_name)
-            or inq.sender_domain,
+            "name": _inquiry_company_name(inq, company, company_name_override),
             "domain": company.domain if company else None,
             "industry": effective_values.get("industry"),
         }
