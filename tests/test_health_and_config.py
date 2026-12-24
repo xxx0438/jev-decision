@@ -63,7 +63,7 @@ def test_health_returns_200_and_expected_fields():
     assert data["status"] == "ok"
     assert data["decision_engine_mode"] == "mock"
     assert data["hubspot_sync_mode"] == "mock"
-    assert data["database"] == "not_configured"
+    assert data["database"] == "ok"
     assert "X-Request-ID" in resp.headers
 
 

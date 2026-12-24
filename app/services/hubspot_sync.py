@@ -1,0 +1,460 @@
+"""HubSpot CRM 安全同步服务（Stage 5）。
+
+核心安全约束：
+1. 审批门禁（Approval Gate）：仅 review_status == approved 的询盘可同步，否则 409 Conflict。
+2. Phase 1 仅运行 Mock 与 Dry-Run，禁止向真实 HubSpot API 写入或使用真实 Token。
+3. 幂等：Mock 与 HTTP 适配均按公司域名 / 联系人邮箱防重，重复触发不建重复记录。
+4. 重试策略：429 / 503 指数退避重试，400 / 401 快速失败；所有日志与载荷绝不含 Token。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+import httpx
+from sqlalchemy import desc, select
+from sqlalchemy.orm import Session
+
+from app.api.errors import AppError
+from app.config import Settings, get_settings
+from app.db.models import Classification, Company, Contact, HubSpotSyncLog, Inquiry, ReviewHistory
+from app.services.inquiry_pipeline import build_effective_decision
+
+logger = logging.getLogger("inquiry_intelligence.hubspot")
+
+RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
+
+
+def _build_sanitized_payload(
+    inq: Inquiry,
+    company: Company | None,
+    contact: Contact | None,
+    effective_values: dict[str, Any],
+) -> dict[str, Any]:
+    company_payload = None
+    if company is not None or inq.parsed_company_name:
+        company_payload = {
+            "name": (company.name if company else inq.parsed_company_name) or inq.sender_domain,
+            "domain": company.domain if company else None,
+            "industry": effective_values.get("industry"),
+        }
+    full_name = (contact.full_name if contact else inq.sender_name) or ""
+    parts = full_name.strip().split(None, 1) if full_name.strip() else []
+    firstname = parts[0] if parts else ""
+    lastname = parts[1] if len(parts) > 1 else ""
+    contact_payload = {
+        "email": contact.email if contact else inq.sender_email,
+        "firstname": firstname,
+        "lastname": lastname,
+        "phone": (contact.phone if contact else inq.parsed_phone) or "",
+        "company": company_payload["name"] if company_payload else "",
+        "inquiry_intent": effective_values.get("inquiry_intent"),
+        "product_category": effective_values.get("product_category"),
+        "buying_stage": effective_values.get("buying_stage"),
+        "lead_score": inq.current_lead_score,
+        "priority": inq.current_priority,
+    }
+    return {
+        "inquiry_id": inq.id,
+        "company": company_payload,
+        "contact": contact_payload,
+        "associate_contact_to_company": company_payload is not None,
+    }
+
+
+def _base_idempotency_key(inquiry_id: int, payload: dict[str, Any], sync_mode: str, is_dry_run: bool) -> str:
+    canonical = json.dumps(
+        {"inquiry_id": inquiry_id, "payload": payload, "sync_mode": sync_mode, "is_dry_run": is_dry_run},
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
+    tag = "dry" if is_dry_run else "sync"
+    return f"hs-{inquiry_id}-{sync_mode}-{tag}-{digest}"
+
+
+class HubSpotHttpAdapter:
+    """HubSpot CRM v3/v4 HTTP 适配层（仅在测试注入 MockTransport 时执行 HTTP 契约与重试测试）。"""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        access_token: str,
+        max_retries: int = 3,
+        timeout_seconds: float = 20.0,
+        transport: httpx.BaseTransport | None = None,
+        sleep_fn=time.sleep,
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._access_token = access_token
+        self._max_retries = max(0, int(max_retries))
+        self._timeout_seconds = timeout_seconds
+        self._transport = transport
+        self._sleep_fn = sleep_fn
+
+    def _request(self, client: httpx.Client, method: str, path: str, json_body: dict | None = None) -> tuple[httpx.Response, int]:
+        attempts = 0
+        headers = {
+            "Authorization": f"Bearer {self._access_token}",
+            "Content-Type": "application/json",
+        }
+        while True:
+            attempts += 1
+            resp = client.request(method, f"{self._base_url}{path}", headers=headers, json=json_body)
+            if resp.status_code in RETRYABLE_STATUS_CODES and attempts <= self._max_retries:
+                backoff = min(2.0 ** (attempts - 1), 8.0)
+                self._sleep_fn(backoff)
+                continue
+            return resp, attempts
+
+    def sync(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self._transport is None:
+            raise AppError(
+                403,
+                "LIVE_HUBSPOT_DISABLED",
+                "当前阶段仅支持 Mock 与 Dry-Run 演练，禁止向真实 HubSpot 写入。",
+            )
+        total_attempts = 0
+        company_id: str | None = None
+        contact_id: str | None = None
+        association_created = False
+
+        with httpx.Client(transport=self._transport, timeout=self._timeout_seconds) as client:
+            comp = payload.get("company")
+            if comp:
+                domain = comp.get("domain")
+                if domain:
+                    search_resp, att = self._request(
+                        client,
+                        "POST",
+                        "/crm/v3/objects/companies/search",
+                        {
+                            "filterGroups": [{"filters": [{"propertyName": "domain", "operator": "EQ", "value": domain}]}],
+                            "limit": 1,
+                        },
+                    )
+                    total_attempts = max(total_attempts, att)
+                    if search_resp.status_code >= 400:
+                        raise RuntimeError(f"HubSpot company search failed: HTTP {search_resp.status_code}")
+                    hits = (search_resp.json() or {}).get("results") or []
+                    if hits:
+                        company_id = str(hits[0]["id"])
+                        upd_resp, att = self._request(
+                            client,
+                            "PATCH",
+                            f"/crm/v3/objects/companies/{company_id}",
+                            {"properties": {k: v for k, v in comp.items() if v is not None}},
+                        )
+                        total_attempts = max(total_attempts, att)
+                        if upd_resp.status_code >= 400:
+                            raise RuntimeError(f"HubSpot company update failed: HTTP {upd_resp.status_code}")
+                if company_id is None:
+                    create_resp, att = self._request(
+                        client,
+                        "POST",
+                        "/crm/v3/objects/companies",
+                        {"properties": {k: v for k, v in comp.items() if v is not None}},
+                    )
+                    total_attempts = max(total_attempts, att)
+                    if create_resp.status_code >= 400:
+                        raise RuntimeError(f"HubSpot company create failed: HTTP {create_resp.status_code}")
+                    company_id = str((create_resp.json() or {})["id"])
+
+            ct = payload["contact"]
+            upsert_resp, att = self._request(
+                client,
+                "POST",
+                "/crm/v3/objects/contacts/batch/upsert",
+                {
+                    "inputs": [
+                        {
+                            "idProperty": "email",
+                            "id": ct["email"],
+                            "properties": {k: v for k, v in ct.items() if v is not None},
+                        }
+                    ]
+                },
+            )
+            total_attempts = max(total_attempts, att)
+            if upsert_resp.status_code >= 400:
+                raise RuntimeError(f"HubSpot contact upsert failed: HTTP {upsert_resp.status_code}")
+            ct_results = (upsert_resp.json() or {}).get("results") or []
+            if ct_results:
+                contact_id = str(ct_results[0]["id"])
+
+            if company_id and contact_id:
+                assoc_resp, att = self._request(
+                    client,
+                    "PUT",
+                    f"/crm/v4/objects/contacts/{contact_id}/associations/default/companies/{company_id}",
+                )
+                total_attempts = max(total_attempts, att)
+                if assoc_resp.status_code >= 400:
+                    raise RuntimeError(f"HubSpot association failed: HTTP {assoc_resp.status_code}")
+                association_created = True
+
+        return {
+            "hubspot_company_id": company_id,
+            "hubspot_contact_id": contact_id,
+            "association_created": association_created,
+            "attempt_count": max(1, total_attempts),
+            "response_summary": {
+                "company_id": company_id,
+                "contact_id": contact_id,
+                "association_created": association_created,
+            },
+        }
+
+
+def _mock_sync_ids(payload: dict[str, Any]) -> dict[str, Any]:
+    comp = payload.get("company")
+    company_id: str | None = None
+    if comp:
+        key = (comp.get("domain") or comp.get("name") or "").strip().lower()
+        company_id = f"mock-co-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:10]}"
+    email_key = str(payload["contact"]["email"]).strip().lower()
+    contact_id = f"mock-ct-{hashlib.sha256(email_key.encode('utf-8')).hexdigest()[:10]}"
+    return {
+        "hubspot_company_id": company_id,
+        "hubspot_contact_id": contact_id,
+        "association_created": bool(company_id and contact_id),
+        "attempt_count": 1,
+        "response_summary": {
+            "mode": "mock",
+            "company_id": company_id,
+            "contact_id": contact_id,
+            "association_created": bool(company_id and contact_id),
+        },
+    }
+
+
+def list_eligible_inquiries(session: Session) -> list[Inquiry]:
+    return list(
+        session.execute(
+            select(Inquiry)
+            .where(Inquiry.review_status == "approved")
+            .order_by(desc(Inquiry.current_lead_score), desc(Inquiry.received_at), desc(Inquiry.id))
+        ).scalars().all()
+    )
+
+
+def sync_inquiries_to_hubspot(
+    session: Session,
+    *,
+    inquiry_ids: list[int],
+    dry_run: bool = False,
+    settings: Settings | None = None,
+    transport: httpx.BaseTransport | None = None,
+    sleep_fn=time.sleep,
+) -> list[dict[str, Any]]:
+    if not inquiry_ids:
+        raise AppError(400, "EMPTY_INQUIRY_IDS", "请至少选择一条已批准的询盘。")
+
+    cfg = settings or get_settings()
+    inquiries: list[Inquiry] = []
+    missing_ids: list[int] = []
+    unapproved: list[dict[str, Any]] = []
+
+    for iid in inquiry_ids:
+        inq = session.get(Inquiry, iid)
+        if inq is None:
+            missing_ids.append(iid)
+            continue
+        if inq.review_status != "approved":
+            unapproved.append({"inquiry_id": inq.id, "current_review_status": inq.review_status})
+            continue
+        inquiries.append(inq)
+
+    if missing_ids:
+        raise AppError(404, "INQUIRY_NOT_FOUND", "部分询盘不存在。", {"missing_ids": missing_ids})
+
+    if unapproved:
+        raise AppError(
+            409,
+            "SYNC_REQUIRES_APPROVAL",
+            "仅已批准（approved）的询盘允许同步到 HubSpot。",
+            {"violating_inquiries": unapproved},
+        )
+
+    sync_mode = cfg.effective_hubspot_sync_mode
+    if sync_mode == "live" and not dry_run and transport is None:
+        raise AppError(
+            403,
+            "LIVE_HUBSPOT_DISABLED",
+            "当前阶段仅支持 Mock 与 Dry-Run 演练，禁止向真实 HubSpot 写入。",
+        )
+
+    results: list[dict[str, Any]] = []
+    for inq in inquiries:
+        company = session.get(Company, inq.company_id) if inq.company_id else None
+        contact = session.get(Contact, inq.contact_id) if inq.contact_id else None
+        latest_cls = session.execute(
+            select(Classification).where(Classification.inquiry_id == inq.id, Classification.is_latest.is_(True))
+        ).scalar_one_or_none()
+        reviews = session.execute(
+            select(ReviewHistory).where(ReviewHistory.inquiry_id == inq.id).order_by(ReviewHistory.created_at, ReviewHistory.id)
+        ).scalars().all()
+        eff = build_effective_decision(latest_cls, list(reviews))["effective_values"]
+        sanitized = _build_sanitized_payload(inq, company, contact, eff)
+        base_key = _base_idempotency_key(inq.id, sanitized, sync_mode, dry_run)
+
+        # 幂等保护：非 dry-run 且已存在相同载荷的成功日志时直接复用结果，不重复创建
+        if not dry_run:
+            existing_ok = session.execute(
+                select(HubSpotSyncLog).where(
+                    HubSpotSyncLog.idempotency_key == base_key,
+                    HubSpotSyncLog.status == "success",
+                )
+            ).scalar_one_or_none()
+            if existing_ok is not None:
+                results.append(
+                    {
+                        "inquiry_id": inq.id,
+                        "sync_log_id": existing_ok.id,
+                        "sync_mode": existing_ok.sync_mode,
+                        "is_dry_run": False,
+                        "status": existing_ok.status,
+                        "idempotent_replay": True,
+                        "attempt_count": existing_ok.attempt_count,
+                        "hubspot_company_id": existing_ok.hubspot_company_id,
+                        "hubspot_contact_id": existing_ok.hubspot_contact_id,
+                        "association_created": bool(existing_ok.association_created),
+                        "request_payload_sanitized": existing_ok.request_payload_sanitized,
+                        "error_message": None,
+                    }
+                )
+                continue
+
+        # 若该 base_key 已有失败/演练记录，追加短后缀以保留每次审计记录
+        existing_any = session.execute(
+            select(HubSpotSyncLog.id).where(HubSpotSyncLog.idempotency_key == base_key)
+        ).scalar_one_or_none()
+        idem_key = f"{base_key}-{uuid.uuid4().hex[:6]}" if existing_any is not None else base_key
+
+        started_at = datetime.now(timezone.utc)
+        if dry_run:
+            log = HubSpotSyncLog(
+                inquiry_id=inq.id,
+                idempotency_key=idem_key,
+                sync_mode=sync_mode,
+                is_dry_run=True,
+                status="dry_run_ok",
+                attempt_count=1,
+                hubspot_company_id=company.hubspot_company_id if company else None,
+                hubspot_contact_id=contact.hubspot_contact_id if contact else None,
+                association_created=False,
+                request_payload_sanitized=sanitized,
+                response_summary={"dry_run": True, "would_sync": True},
+                error_message=None,
+                started_at=started_at,
+                completed_at=datetime.now(timezone.utc),
+            )
+            session.add(log)
+            session.flush()
+            results.append(
+                {
+                    "inquiry_id": inq.id,
+                    "sync_log_id": log.id,
+                    "sync_mode": log.sync_mode,
+                    "is_dry_run": True,
+                    "status": log.status,
+                    "idempotent_replay": False,
+                    "attempt_count": 1,
+                    "hubspot_company_id": log.hubspot_company_id,
+                    "hubspot_contact_id": log.hubspot_contact_id,
+                    "association_created": False,
+                    "request_payload_sanitized": sanitized,
+                    "error_message": None,
+                }
+            )
+            continue
+
+        try:
+            if sync_mode == "live" and transport is not None:
+                token = cfg.hubspot_access_token.get_secret_value() if cfg.hubspot_access_token else ""
+                adapter = HubSpotHttpAdapter(
+                    base_url=cfg.hubspot_api_base_url,
+                    access_token=token,
+                    max_retries=cfg.hubspot_max_retries,
+                    timeout_seconds=cfg.hubspot_timeout_seconds,
+                    transport=transport,
+                    sleep_fn=sleep_fn,
+                )
+                out = adapter.sync(sanitized)
+            else:
+                out = _mock_sync_ids(sanitized)
+
+            if company is not None and out["hubspot_company_id"]:
+                company.hubspot_company_id = out["hubspot_company_id"]
+            if contact is not None and out["hubspot_contact_id"]:
+                contact.hubspot_contact_id = out["hubspot_contact_id"]
+            inq.sync_status = "synced"
+
+            log = HubSpotSyncLog(
+                inquiry_id=inq.id,
+                idempotency_key=idem_key,
+                sync_mode=sync_mode,
+                is_dry_run=False,
+                status="success",
+                attempt_count=out["attempt_count"],
+                hubspot_company_id=out["hubspot_company_id"],
+                hubspot_contact_id=out["hubspot_contact_id"],
+                association_created=bool(out["association_created"]),
+                request_payload_sanitized=sanitized,
+                response_summary=out["response_summary"],
+                error_message=None,
+                started_at=started_at,
+                completed_at=datetime.now(timezone.utc),
+            )
+            session.add(log)
+            session.flush()
+            logger.info("HubSpot sync success inquiry=%s mode=%s company=%s contact=%s", inq.id, sync_mode, log.hubspot_company_id, log.hubspot_contact_id)
+        except Exception as exc:
+            inq.sync_status = "failed"
+            err_msg = str(exc)
+            log = HubSpotSyncLog(
+                inquiry_id=inq.id,
+                idempotency_key=idem_key,
+                sync_mode=sync_mode,
+                is_dry_run=False,
+                status="failed",
+                attempt_count=cfg.hubspot_max_retries + 1 if any(str(c) in err_msg for c in RETRYABLE_STATUS_CODES) else 1,
+                hubspot_company_id=None,
+                hubspot_contact_id=None,
+                association_created=False,
+                request_payload_sanitized=sanitized,
+                response_summary={"error": err_msg},
+                error_message=err_msg,
+                started_at=started_at,
+                completed_at=datetime.now(timezone.utc),
+            )
+            session.add(log)
+            session.flush()
+            logger.warning("HubSpot sync failed inquiry=%s mode=%s error=%s", inq.id, sync_mode, err_msg)
+
+        results.append(
+            {
+                "inquiry_id": inq.id,
+                "sync_log_id": log.id,
+                "sync_mode": log.sync_mode,
+                "is_dry_run": False,
+                "status": log.status,
+                "idempotent_replay": False,
+                "attempt_count": log.attempt_count,
+                "hubspot_company_id": log.hubspot_company_id,
+                "hubspot_contact_id": log.hubspot_contact_id,
+                "association_created": bool(log.association_created),
+                "request_payload_sanitized": sanitized,
+                "error_message": log.error_message,
+            }
+        )
+
+    return results

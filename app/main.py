@@ -1,4 +1,4 @@
-"""FastAPI 应用入口（Stage 0）。
+"""FastAPI 应用入口（Inquiry Intelligence）。
 
 运行：
     uvicorn app.main:app --host 127.0.0.1 --port 8000
@@ -9,13 +9,22 @@ from __future__ import annotations
 import logging
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app import __version__
+from app.api.errors import register_exception_handlers
+from app.api.routes_analytics import router as analytics_router
 from app.api.routes_health import router as health_router
+from app.api.routes_inquiries import router as inquiries_router
+from app.api.routes_reviews import router as reviews_router
+from app.api.routes_settings import router as settings_router
+from app.api.routes_sync import router as sync_router
 from app.config import get_settings
+from app.db.session import create_db_engine, init_database, make_session_factory
 from app.logging_config import configure_logging
 
 logger = logging.getLogger("inquiry_intelligence")
@@ -25,21 +34,40 @@ logger = logging.getLogger("inquiry_intelligence")
 async def lifespan(app: FastAPI):
     settings = get_settings()
     configure_logging(settings.log_level, settings.secret_values())
+    engine = create_db_engine(settings.database_url)
+    init_database(engine, seed=True)
+    app.state.db_engine = engine
+    app.state.session_factory = make_session_factory(engine)
     logger.info("Inquiry Intelligence starting: %s", settings.public_summary())
     for warning in settings.degradation_warnings():
         logger.warning(warning)
-    yield
-    logger.info("Inquiry Intelligence stopped")
+    try:
+        yield
+    finally:
+        engine.dispose()
+        app.state.db_engine = None
+        app.state.session_factory = None
+        logger.info("Inquiry Intelligence stopped")
 
 
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Inquiry Intelligence",
         version=__version__,
-        description="工业询盘智能分拣与 CRM 情报平台（Stage 0 骨架）",
+        description="工业询盘智能分拣与 CRM 情报平台（个人使用、非商用）",
         lifespan=lifespan,
     )
+    register_exception_handlers(app)
     app.include_router(health_router, prefix="/api/v1")
+    app.include_router(inquiries_router, prefix="/api/v1")
+    app.include_router(reviews_router, prefix="/api/v1")
+    app.include_router(sync_router, prefix="/api/v1")
+    app.include_router(analytics_router, prefix="/api/v1")
+    app.include_router(settings_router, prefix="/api/v1")
+
+    static_dir = Path(__file__).resolve().parent / "static"
+    if static_dir.exists():
+        app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
     @app.middleware("http")
     async def add_request_id(request: Request, call_next):
