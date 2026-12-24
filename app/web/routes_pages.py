@@ -505,4 +505,17 @@ def page_settings(
             },
         }
     )
-    return templates.TemplateResponse(request, "settings.html", ctx)
+    from app.web.routes_export_consent import CSRF_COOKIE, new_form_token
+
+    token = request.cookies.get(CSRF_COOKIE) or ""
+    fresh = len(token) < 32
+    if fresh:
+        token = new_form_token()
+    ctx["export_csrf_token"] = token
+    response = templates.TemplateResponse(request, "settings.html", ctx)
+    if fresh:
+        response.set_cookie(
+            CSRF_COOKIE, token, httponly=True, samesite="strict", path="/settings",
+            secure=request.url.scheme == "https",
+        )
+    return response

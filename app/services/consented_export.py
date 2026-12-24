@@ -128,7 +128,7 @@ def build_app_document(conn) -> dict[str, Any]:
                 "reviews": reviews,
             }
         )
-    return make_document("inquiry_intelligence", records, red.counts)
+    return make_document("inquiry_intelligence", records, red.counts, red.known)
 
 
 def build_app_document_if_consented(db_key: str) -> dict[str, Any]:

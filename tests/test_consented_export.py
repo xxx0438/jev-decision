@@ -331,16 +331,20 @@ class AppConsentedExportTest(unittest.TestCase):
             self.assertEqual(page.status_code, 200)
             self.assertIn("默认关闭", page.text)
             self.assertFalse(c.get("/settings/export-consent").json()["export_enabled"])
-            self.assertEqual(c.post("/settings/export-consented").status_code, 403)
-            r = c.post("/settings/export-consent/agree", data={}, follow_redirects=False)
+            # The settings page issues the per-browser form token used by its own forms.
+            token = c.cookies.get("jev_export_form_token")
+            self.assertTrue(token)
+            self.assertIn(f'name="csrf_token" value="{token}"', page.text)
+            self.assertEqual(c.post("/settings/export-consented", data={"csrf_token": token}).status_code, 403)
+            r = c.post("/settings/export-consent/agree", data={"csrf_token": token}, follow_redirects=False)
             self.assertEqual(r.headers.get("location"), "/settings?export_msg=not_confirmed")
             self.assertFalse(c.get("/settings/export-consent").json()["export_enabled"])
-            r = c.post("/settings/export-consent/agree", data={"confirm": "yes"}, follow_redirects=False)
+            r = c.post("/settings/export-consent/agree", data={"confirm": "yes", "csrf_token": token}, follow_redirects=False)
             self.assertEqual(r.status_code, 303)
             st = c.get("/settings/export-consent").json()
             self.assertTrue(st["export_enabled"])
             self.assertIsNotNone(st["consent"]["agreed_at"])
-            r = c.post("/settings/export-consented")
+            r = c.post("/settings/export-consented", data={"csrf_token": token})
             self.assertEqual(r.status_code, 200, r.text)
             self.assertIn("attachment", r.headers["content-disposition"])
             doc = r.json()
@@ -352,16 +356,189 @@ class AppConsentedExportTest(unittest.TestCase):
             self.assertTrue(rec["classifications"])
             self.assertTrue(rec["reviews"])
             self.assertEqual(rec["reviews"][0]["overridden_fields"], {"urgency": "high"})
-            r = c.post("/settings/export-consented", headers={"sec-fetch-site": "cross-site"})
+            r = c.post("/settings/export-consented", data={"csrf_token": token}, headers={"sec-fetch-site": "cross-site"})
             self.assertEqual(r.status_code, 403)
-            c.post("/settings/export-consent/disable", follow_redirects=False)
+            c.post("/settings/export-consent/disable", data={"csrf_token": token}, follow_redirects=False)
             st = c.get("/settings/export-consent").json()
             self.assertFalse(st["export_enabled"])
             self.assertEqual([e["event"] for e in st["history"]], ["agreed", "disabled"])
-            self.assertEqual(c.post("/settings/export-consented").status_code, 403)
+            self.assertEqual(c.post("/settings/export-consented", data={"csrf_token": token}).status_code, 403)
             # Existing pages still work.
             self.assertEqual(c.get("/inquiries").status_code, 200)
 
+
+REVIEW_CASES = (
+    ("My colleague Anja Weiss will follow up.", ("Anja", "Weiss")),
+    ("Please contact Priya Sharma for drawings", ("Priya", "Sharma")),
+    ("Please ask Greta Hoffmann about tolerances.", ("Greta", "Hoffmann")),
+    ("Contact: tobias.krueger (at) nordwind-maschinenbau (dot) de", ("krueger", "nordwind")),
+    ("Deliver to Industriestr. 7, 70565 Stuttgart please.", ("Industriestr", "70565")),
+    ("联系人：王强，需要 20 件法兰报价。", ("王强",)),
+    ("收货地址 苏州市工业园区星湖街 218 号", ("星湖街", "218")),
+    ("Ship to 45 King Street, Manchester M1 2AB", ("King Street", "M1 2AB")),
+    ("VAT GB123456789, please quote 10 pcs.", ("GB123456789",)),
+    ("Thanks for the earlier mail. Best,\nSARAH CONNOR\nCYBERDYNE SYSTEMS", ("CONNOR", "CYBERDYNE")),
+    ("Attn: Peter Novak. peter[at]example[dot]com", ("Peter", "Novak", "example")),
+    ("Contact person: Peter Novak", ("Novak",)),
+    ("reach me on 0171 2345678", ("2345678",)),
+    ("Hauptstrasse 12, Berlin", ("Hauptstrasse",)),
+    ("您好，我是苏州明辉精密机械的李娜，需要报价 1000 件。", ("明辉", "李娜")),
+)
+
+
+class ConsentedExportReviewFixesTest(unittest.TestCase):
+    """Fixes for the dafef1e challenge review and final verification (all data fictional)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.db = self.dir / "inquiryos.db"
+        conn = store.connect(str(self.db))
+        try:
+            for i, (body, _) in enumerate(REVIEW_CASES):
+                sender = "sarah <sarah@fictional-h.test>" if "SARAH" in body else f"x{i}@fictional-{i}.test"
+                store.import_paste(conn, subject=f"Case {i}", body=body, sender=sender, company="", source_name="fictional_review")
+        finally:
+            conn.close()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_review_identifiers_are_removed(self):
+        ce.agree(str(self.db), confirmed=True)
+        out = self.dir / "review.json"
+        ce.export_inquiryos(str(self.db), out)
+        doc = json.loads(out.read_text(encoding="utf-8"))
+        for (body, idents), rec in zip(REVIEW_CASES, doc["records"]):
+            text = rec["input"]["subject"] + "\n" + rec["input"]["body"]
+            for ident in idents:
+                self.assertNotIn(ident, text, f"{ident!r} left in {text!r}")
+        self.assertEqual(doc["residual_identifier_check"]["residual_count"], 0, doc["residual_identifier_check"])
+        self.assertIs(doc["deidentified"], True)
+        # Business content is kept.
+        blob = "\n".join(_all_strings(doc["records"]))
+        self.assertIn("20 件法兰报价", blob)
+        self.assertIn("please quote 10 pcs", blob)
+
+    def test_residual_check_reports_leftovers(self):
+        for body, idents in REVIEW_CASES:
+            self.assertTrue(ce.residual_scan([body]), body)
+        self.assertTrue(ce.residual_scan(["call 021 5555 1234"]))
+        known = [("Nordwind Maschinenbau", "[COMPANY]")]
+        self.assertTrue(ce.residual_scan(["quote for nordwind maschinenbau"], known))
+        self.assertEqual(ce.residual_scan(["Quantity 1,000 pcs, tolerance 0.05 mm", "[PERSON] [ADDRESS] [EMAIL]"]), [])
+        doc = ce.make_document("inquiryos", [{"input": {"body": "My colleague Anja Weiss will follow up."}}], {})
+        self.assertGreater(doc["residual_identifier_check"]["residual_count"], 0)
+        self.assertIs(doc["deidentified"], False)
+
+    def test_ip_address_is_labeled_ip(self):
+        self.assertEqual(ce.Redactor().text("server 10.20.30.40 replied"), "server [IP] replied")
+
+    def test_symlinked_consent_file_is_off(self):
+        other = self.dir / "other-consent.json"
+        other.write_text(json.dumps({"schema": ce.CONSENT_SCHEMA, "enabled": True, "agreed": True}), encoding="utf-8")
+        ce.consent_path(self.db).symlink_to(other)
+        self.assertFalse(ce.status(str(self.db))["export_enabled"])
+        with self.assertRaises(ce.ConsentRequired):
+            ce.export_inquiryos(str(self.db), self.dir / "sym.json")
+        self.assertFalse((self.dir / "sym.json").exists())
+        # Agreeing replaces the link itself and does not write through it.
+        before = other.read_text(encoding="utf-8")
+        ce.agree(str(self.db), confirmed=True)
+        self.assertFalse(ce.consent_path(self.db).is_symlink())
+        self.assertEqual(other.read_text(encoding="utf-8"), before)
+        self.assertTrue(ce.status(str(self.db))["export_enabled"])
+
+    def test_dangling_symlink_output_is_a_clear_error(self):
+        ce.agree(str(self.db), confirmed=True)
+        target = self.dir / "through.json"
+        link = self.dir / "dangling.json"
+        link.symlink_to(target)
+        with self.assertRaises(ce.ConsentError) as ctx:
+            ce.export_inquiryos(str(self.db), link)
+        self.assertIn("symbolic link", str(ctx.exception))
+        self.assertFalse(target.exists())
+        r = subprocess.run(
+            [sys.executable, "-m", "jev", "export-consented", "--output", str(link), "--db", str(self.db)],
+            cwd=ROOT, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("ConsentError", r.stderr)
+        self.assertNotIn("FileExistsError", r.stderr)
+        server = JevMCPServer(db_path=str(self.db))
+        resp = server.handle_message(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+             "params": {"name": "jev_export_deidentified", "arguments": {"output_path": str(link)}}}
+        )
+        self.assertTrue(resp["result"]["isError"])
+        self.assertEqual(resp["result"]["structuredContent"]["error"], "export_error")
+        self.assertFalse(target.exists())
+
+
+@unittest.skipIf(importlib.util.find_spec("fastapi") is None, "fastapi not installed")
+class AppConsentOriginTest(unittest.TestCase):
+    def setUp(self):
+        from app import config
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.db = self.dir / "ii.db"
+        self._old = {k: os.environ.get(k) for k in ("DATABASE_URL", "DECISION_ENGINE_MODE", "HUBSPOT_SYNC_MODE")}
+        os.environ["DATABASE_URL"] = f"sqlite:///{self.db}"
+        os.environ["DECISION_ENGINE_MODE"] = "mock"
+        os.environ["HUBSPOT_SYNC_MODE"] = "mock"
+        config.get_settings.cache_clear()
+
+    def tearDown(self):
+        from app import config
+
+        for k, v in self._old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        config.get_settings.cache_clear()
+        self.tmp.cleanup()
+
+    def test_consent_cannot_be_switched_on_from_another_site(self):
+        from fastapi.testclient import TestClient
+        from app.main import create_app
+
+        with TestClient(create_app()) as c:
+            page = c.get("/settings")
+            token = c.cookies.get("jev_export_form_token")
+            self.assertTrue(token)
+            self.assertIn('name="csrf_token"', page.text)
+            enabled = lambda: c.get("/settings/export-consent").json()["export_enabled"]
+            attacks = [
+                ({"confirm": "yes"}, {"origin": "https://evil.example", "referer": "https://evil.example/"}),
+                ({"confirm": "yes", "csrf_token": token}, {"origin": "https://evil.example"}),
+                ({"confirm": "yes", "csrf_token": token}, {"sec-fetch-site": "same-site", "origin": "http://other.testserver"}),
+                ({"confirm": "yes", "csrf_token": token}, {"sec-fetch-site": "same-site"}),
+                ({"confirm": "yes", "csrf_token": token}, {"sec-fetch-site": "cross-site"}),
+                ({"confirm": "yes", "csrf_token": token}, {"referer": "https://evil.example/form"}),
+                ({"confirm": "yes"}, {"sec-fetch-site": "same-origin", "origin": "http://testserver"}),
+                ({"confirm": "yes", "csrf_token": "guessed"}, {}),
+                ({"confirm": "yes"}, {}),
+            ]
+            for data, headers in attacks:
+                r = c.post("/settings/export-consent/agree", data=data, headers=headers, follow_redirects=False)
+                self.assertEqual(r.status_code, 403, (data, headers, r.status_code))
+                self.assertFalse(enabled(), (data, headers))
+            self.assertEqual(ce.consent_history(str(self.db)), [])
+            # The app's own settings form, with its token, turns export on.
+            r = c.post(
+                "/settings/export-consent/agree",
+                data={"confirm": "yes", "csrf_token": token},
+                headers={"sec-fetch-site": "same-origin", "origin": "http://testserver"},
+                follow_redirects=False,
+            )
+            self.assertEqual(r.status_code, 303)
+            self.assertTrue(enabled())
+            # Another site cannot download or turn it off either.
+            self.assertEqual(c.post("/settings/export-consented", headers={"origin": "https://evil.example"}).status_code, 403)
+            self.assertEqual(c.post("/settings/export-consent/disable", headers={"origin": "https://evil.example"}).status_code, 403)
+            self.assertTrue(enabled())
 
 if __name__ == "__main__":
     unittest.main()
