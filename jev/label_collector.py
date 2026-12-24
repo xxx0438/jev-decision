@@ -9,9 +9,14 @@ so it can run on a public host behind an HTTPS reverse proxy or a platform route
 - Persistent storage directory: JEV_COLLECTOR_STORE (required unless --store is given).
 - Oversized bodies are rejected (413) before reading, JEV_COLLECTOR_MAX_BYTES (default 20 MiB).
 - Packages without recorded consent, or with the wrong format, are rejected.
-- Optional shared ingest token: JEV_COLLECTOR_INGEST_TOKEN. Off by default, because the
-  626e727 sender does not send any token. When set, POST must carry
-  `Authorization: Bearer <token>`.
+- Shared ingest token: JEV_COLLECTOR_INGEST_TOKEN is required to start. POST must carry
+  `Authorization: Bearer <token>` and senders must set the same value in
+  JEV_LABEL_RETURN_TOKEN. Open ingest (no token) exists only for local loopback tests and
+  must be requested explicitly with JEV_COLLECTOR_ALLOW_OPEN_INGEST=true; it is refused
+  when the bind address is not loopback.
+- Packages whose sender reported deidentified != true, or a residual identifier check
+  that is missing or not zero, are rejected. This does not prove de-identification:
+  the sender's residual check can report 0 while names remain.
 - Stored packages are never listed or served without the admin token
   (JEV_COLLECTOR_ADMIN_TOKEN). If no admin token is configured, the admin endpoints are off.
 - GET /health and GET /healthz.
@@ -32,6 +37,7 @@ import os
 import re
 import signal
 import socket
+import stat
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +54,7 @@ PLATFORM_PORT_ENV = "PORT"
 STORE_ENV = "JEV_COLLECTOR_STORE"
 MAX_BYTES_ENV = "JEV_COLLECTOR_MAX_BYTES"
 INGEST_TOKEN_ENV = "JEV_COLLECTOR_INGEST_TOKEN"
+ALLOW_OPEN_INGEST_ENV = "JEV_COLLECTOR_ALLOW_OPEN_INGEST"
 ADMIN_TOKEN_ENV = "JEV_COLLECTOR_ADMIN_TOKEN"
 DEPLOYED_ENV = "JEV_COLLECTOR_DEPLOYED"
 TIMEOUT_ENV = "JEV_COLLECTOR_READ_TIMEOUT_SEC"
@@ -88,9 +95,32 @@ def _token(env: Mapping[str, str], name: str) -> Optional[str]:
     value = (env.get(name) or "").strip()
     if not value:
         return None
+    if is_placeholder_token(value):
+        raise CollectorConfigError(
+            f"{name} is still an example placeholder (starts with 'replace-with', 'replace_with' or 'changeme'). "
+            "Replace it with a random token before starting."
+        )
     if len(value) < MIN_TOKEN_LENGTH:
         raise CollectorConfigError(f"{name} must be at least {MIN_TOKEN_LENGTH} characters.")
     return value
+
+
+# Placeholder prefixes refused at startup (compared case-insensitively after removing
+# surrounding whitespace and quote characters). replace-with is what the env examples ship.
+PLACEHOLDER_TOKEN_PREFIXES = ("replace-with", "replace_with", "replace with", "changeme", "change-me", "change_me")
+_QUOTE_CHARS = "\"'\u201c\u201d\u2018\u2019"
+
+
+def is_placeholder_token(value: str) -> bool:
+    """True for the placeholder values shipped in env examples, e.g. replace-with-a-random-token-...,
+    and for common placeholder spellings such as replace_with-... or changeme-....
+
+    Surrounding whitespace and quote characters are ignored, so a value that literally begins
+    with a quote (for example when quotes are passed as part of the value) is checked the same
+    way systemd would see it after it strips matching surrounding quotes from EnvironmentFile.
+    """
+    text = value.strip().strip(_QUOTE_CHARS).strip().lower()
+    return text.startswith(PLACEHOLDER_TOKEN_PREFIXES)
 
 
 class CollectorConfig:
@@ -104,6 +134,7 @@ class CollectorConfig:
         ingest_token: Optional[str] = None,
         admin_token: Optional[str] = None,
         deployed: bool = False,
+        allow_open_ingest: bool = False,
         read_timeout_sec: float = 30.0,
     ) -> None:
         self.store_dir = Path(store_dir)
@@ -113,6 +144,7 @@ class CollectorConfig:
         self.ingest_token = ingest_token
         self.admin_token = admin_token
         self.deployed = bool(deployed)
+        self.allow_open_ingest = bool(allow_open_ingest)
         self.read_timeout_sec = float(read_timeout_sec)
         if not 1 <= self.port <= 65535 and self.port != 0:
             raise CollectorConfigError("Port must be between 1 and 65535.")
@@ -154,16 +186,34 @@ class CollectorConfig:
             timeout = float(raw_timeout) if raw_timeout else 30.0
         except ValueError:
             raise CollectorConfigError(f"{TIMEOUT_ENV} must be a number.") from None
+        ingest_token = _token(env, INGEST_TOKEN_ENV)
+        allow_open = (env.get(ALLOW_OPEN_INGEST_ENV) or "").strip().lower() == "true"
+        if ingest_token is None:
+            if not allow_open:
+                raise CollectorConfigError(
+                    f"{INGEST_TOKEN_ENV} is required (at least {MIN_TOKEN_LENGTH} characters). "
+                    f"For local loopback tests only, set {ALLOW_OPEN_INGEST_ENV}=true."
+                )
+            if not is_loopback_bind(bind_host):
+                raise CollectorConfigError(
+                    f"{ALLOW_OPEN_INGEST_ENV}=true is only allowed when binding to a loopback address, "
+                    f"not {bind_host!r}."
+                )
         return cls(
             store_dir,
             host=bind_host,
             port=port,
             max_bytes=max_bytes,
-            ingest_token=_token(env, INGEST_TOKEN_ENV),
+            ingest_token=ingest_token,
             admin_token=_token(env, ADMIN_TOKEN_ENV),
             deployed=(env.get(DEPLOYED_ENV) or "").strip().lower() == "true",
             read_timeout_sec=timeout,
+            allow_open_ingest=ingest_token is None and allow_open,
         )
+
+
+def is_loopback_bind(host: str) -> bool:
+    return host.strip().lower() in ("127.0.0.1", "localhost", "::1")
 
 
 # ---------------------------------------------------------------------------
@@ -192,6 +242,20 @@ def validate_package(package: Any) -> Tuple[int, Optional[str]]:
     count = package.get("record_count")
     if not isinstance(count, int) or isinstance(count, bool) or count != len(records):
         return 422, "record_count_mismatch"
+    # The sender's own de-identification report. A package the sender marked as not
+    # de-identified, or whose residual check is missing or nonzero, is not stored.
+    # residual_count == 0 is not proof that no identifier remains.
+    if package.get("deidentified") is not True:
+        return 422, "package_not_marked_deidentified"
+    check = package.get("residual_identifier_check")
+    if not isinstance(check, dict):
+        return 422, "residual_identifier_check_missing"
+    residual_count = check.get("residual_count")
+    if not isinstance(residual_count, int) or isinstance(residual_count, bool) or residual_count != 0:
+        return 422, "residual_identifiers_reported"
+    residuals = check.get("residuals")
+    if residuals is not None and (not isinstance(residuals, list) or residuals):
+        return 422, "residual_identifiers_reported"
     return 0, None
 
 
@@ -279,8 +343,34 @@ class _CollectorServer(ThreadingHTTPServer):
         super().__init__(address, handler)
 
 
+def tighten_store_dir(store_dir: Path) -> bool:
+    """Restrict an existing store directory owned by this process to 0700.
+
+    mkdir_private only sets 0700 on directories it creates, so a store directory created
+    earlier (for example with mkdir, mode 0755) would stay readable by other local users.
+    Only the directory itself is changed, only when this process owns it, and never through
+    a symlink. Returns True if the mode was changed.
+    """
+    if os.name != "posix":
+        return False
+    try:
+        st = os.lstat(store_dir)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
+        return False
+    if stat.S_IMODE(st.st_mode) & 0o077 == 0:
+        return False
+    try:
+        os.chmod(store_dir, 0o700)
+    except OSError:
+        return False
+    return True
+
+
 def make_collector(config: CollectorConfig) -> ThreadingHTTPServer:
     mkdir_private(config.store_dir)
+    tighten_store_dir(config.store_dir)
     probe = config.store_dir / ".write-check"
     try:
         probe.write_bytes(b"")
@@ -492,6 +582,7 @@ def serve_collector(config: CollectorConfig) -> None:
         "store_dir": str(config.store_dir),
         "max_bytes": config.max_bytes,
         "ingest_token_required": bool(config.ingest_token),
+        "open_ingest_local_only": bool(config.allow_open_ingest),
         "admin_endpoints_enabled": bool(config.admin_token),
         "deployed_cloud_service": config.deployed,
     }, ensure_ascii=False), flush=True)

@@ -19,7 +19,8 @@ VOLUME ["/data"]
 EXPOSE 8765
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD python -c "import os,urllib.request,sys; p=os.environ.get('PORT') or os.environ.get('JEV_COLLECTOR_PORT','8765'); sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:%s/health' % p, timeout=3).status == 200 else 1)"
+  CMD python -c "import os,urllib.request,sys; p=os.environ.get('JEV_COLLECTOR_PORT') or os.environ.get('PORT') or '8765'; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:%s/health' % p, timeout=3).status == 200 else 1)"
 
-# Secrets (JEV_COLLECTOR_ADMIN_TOKEN, optional JEV_COLLECTOR_INGEST_TOKEN) come from runtime env only.
+# Secrets come from runtime env only: JEV_COLLECTOR_INGEST_TOKEN is required (the container refuses
+# to start without it, and refuses replace-with placeholders); JEV_COLLECTOR_ADMIN_TOKEN is optional.
 CMD ["python", "-m", "jev", "label-collector"]

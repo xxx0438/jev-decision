@@ -1,1 +1,1 @@
-web: sh deploy/label-collector/start.sh
+web: env JEV_COLLECTOR_HOST="${JEV_COLLECTOR_HOST:-0.0.0.0}" sh deploy/label-collector/start.sh

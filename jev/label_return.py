@@ -275,10 +275,13 @@ def check_destination(url: str) -> str:
 
 
 def is_loopback_host(host: Optional[str]) -> bool:
-    """True for localhost, 127.0.0.0/8 and ::1 (local test receivers)."""
+    """True for localhost (without a trailing dot), 127.0.0.0/8 and ::1 (local test receivers)."""
     if not host:
         return False
-    h = host.strip().lower().rstrip(".")
+    # A trailing dot makes an absolute DNS name ("localhost."). It is not matched by the
+    # localhost entry in /etc/hosts and may resolve off-host, so it is not treated as loopback.
+    # Only surrounding whitespace and case are normalized.
+    h = host.strip().lower()
     if h == "localhost":
         return True
     try:
