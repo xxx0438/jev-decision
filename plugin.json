@@ -1,0 +1,12 @@
+{
+  "name": "jev-inquiryos",
+  "version": "1.0.0",
+  "description": "Local stdio MCP for Jev structured decisions and InquiryOS industrial inquiry classification, browsing, and local import.",
+  "author": {
+    "name": "MachineryAEO",
+    "email": "hello@machineryaeo.com"
+  },
+  "homepage": "https://machineryaeo.com",
+  "repository": "https://github.com/xxx0438/jev-decision",
+  "license": "LicenseRef-Personal-Use-Noncommercial"
+}
