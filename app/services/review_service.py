@@ -12,7 +12,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.api.errors import AppError
-from app.db.models import Classification, Company, Contact, Inquiry, ReviewHistory, TaxonomyCategory
+from app.db.models import Classification, Contact, Inquiry, ReviewHistory, TaxonomyCategory
 from app.schemas.classification import BuyingStage, CustomerType, InquiryIntent, IsIcp, Urgency
 from app.services.email_parser import is_free_email_domain
 from app.services.inquiry_pipeline import build_effective_decision
@@ -187,11 +187,10 @@ def submit_review(
             final_values[k] = new_val
 
     if "company_name" in actual_overrides:
+        # 公司名覆盖只作用于当前询盘（N2）：不改写按域名共享的 companies.name，
+        # 否则同域名下其他已批准询盘显示的公司名和同步载荷会在未经重新批准的情况下改变。
+        # 该询盘的同步载荷通过 review_history 中的 company_name 覆盖取到新名称。
         inq.parsed_company_name = actual_overrides["company_name"]
-        if inq.company_id:
-            comp = session.get(Company, inq.company_id)
-            if comp is not None:
-                comp.name = actual_overrides["company_name"]
 
     is_free = is_free_email_domain(inq.sender_domain)
     if inq.contact_id:

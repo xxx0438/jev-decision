@@ -31,16 +31,29 @@ logger = logging.getLogger("inquiry_intelligence.hubspot")
 RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
 
 
+def _inquiry_company_name_override(reviews: list[ReviewHistory]) -> str | None:
+    """返回该询盘最近一次人工覆盖的公司名（按询盘范围生效，N2）；没有则返回 None。"""
+    latest: str | None = None
+    for rev in reviews:
+        overridden = rev.overridden_fields or {}
+        if isinstance(overridden, dict) and overridden.get("company_name"):
+            latest = str(overridden["company_name"])
+    return latest
+
+
 def _build_sanitized_payload(
     inq: Inquiry,
     company: Company | None,
     contact: Contact | None,
     effective_values: dict[str, Any],
+    company_name_override: str | None = None,
 ) -> dict[str, Any]:
     company_payload = None
-    if company is not None or inq.parsed_company_name:
+    if company is not None or inq.parsed_company_name or company_name_override:
         company_payload = {
-            "name": (company.name if company else inq.parsed_company_name) or inq.sender_domain,
+            "name": company_name_override
+            or (company.name if company else inq.parsed_company_name)
+            or inq.sender_domain,
             "domain": company.domain if company else None,
             "industry": effective_values.get("industry"),
         }
@@ -303,7 +316,9 @@ def sync_inquiries_to_hubspot(
             select(ReviewHistory).where(ReviewHistory.inquiry_id == inq.id).order_by(ReviewHistory.created_at, ReviewHistory.id)
         ).scalars().all()
         eff = build_effective_decision(latest_cls, list(reviews))["effective_values"]
-        sanitized = _build_sanitized_payload(inq, company, contact, eff)
+        sanitized = _build_sanitized_payload(
+            inq, company, contact, eff, _inquiry_company_name_override(list(reviews))
+        )
         base_key = _base_idempotency_key(inq.id, sanitized, sync_mode, dry_run)
 
         # 幂等保护：非 dry-run 且已存在相同载荷的成功日志时直接复用结果，不重复创建

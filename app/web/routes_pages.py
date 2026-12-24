@@ -129,6 +129,10 @@ def _query_inquiries(
             continue
         items.append(summary)
     total = len(items)
+    # 超出最后一页时回到最后一页，避免显示“第 9 / 3 页”和空表。
+    total_pages = max(1, (total + page_size - 1) // page_size) if page_size else 1
+    if page > total_pages:
+        page = total_pages
     start = (page - 1) * page_size
     return {"items": items[start : start + page_size], "total": total, "page": page, "page_size": page_size}
 
