@@ -364,9 +364,9 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 
 ### 本地团队部署与多客户隔离的最小做法
 
-- 详见 [`docs/LOCAL_TEAM_DEPLOYMENT.md`](docs/LOCAL_TEAM_DEPLOYMENT.md)：每个客户一个独立数据库文件和操作员文件、操作员文件及所在目录权限检查（若对同组或其他用户可写，程序将拒绝将其作为访问控制文件；这不能阻止文件属主或 root）、新建数据库默认 `0600` 与新建私有目录默认 `0700`（不擅自修改已有客户文件权限）、以及把备份复制到其他机器是部署方的责任。这是最小做法，不是多租户托管。
-- 并发恢复保护：应用连接（`inquiry_store.connect`）会在 `<db>.lock` 上持有共享锁（`flock LOCK_SH`），`inquiries restore` 需要独占锁（`LOCK_EX`）；若仍有其他应用连接未关闭，恢复会被拒绝且不会删除或替换原数据库。
-- 只读检查与备份：`inquiries check`、`backup`、`backup-scheduled` 对没有 `-shm` 的 WAL 数据库（以及只读文件/只读目录场景）会先把主文件和 `-wal` 复制到私有临时目录再检查或快照，不在源库旁边新建 `-wal`/`-shm`，也不使用 `immutable=1`（不会漏读 WAL 中已提交但未合并的记录）。因权限导致无法读取时返回明确的权限错误，而不是“不是可读 SQLite 数据库”。
+- 详见 [`docs/LOCAL_TEAM_DEPLOYMENT.md`](docs/LOCAL_TEAM_DEPLOYMENT.md)：每个客户一个独立数据库文件和操作员文件、操作员文件及所在目录权限检查（若对同组或其他用户可写，程序将拒绝将其作为访问控制文件；这不能阻止文件属主或 root）、新建数据库默认 `0600` 与新建私有目录默认 `0700`（不擅自修改已有客户文件权限；应用打开已有数据库时新生成的 `-wal`/`-shm` 设为 `0600`）、以及把备份复制到其他机器是部署方的责任。这是最小做法，不是多租户托管。
+- 并发恢复保护：应用连接（`inquiry_store.connect`）会在 `<db>.lock` 上持有共享锁（`flock LOCK_SH`），`inquiries restore` 需要独占锁（`LOCK_EX`）；若仍有其他应用连接未关闭，恢复会被拒绝且不会删除或替换原数据库。此外，Linux 上恢复会扫描 `/proc/<pid>/fd`，若其他进程（包括普通 `sqlite3` 连接、`sqlite3` 命令行或其他工具）仍打开该数据库或其 `-wal`/`-shm`，恢复会被拒绝；若 SQLite `EXCLUSIVE` 锁因其他连接持有锁而无法取得，也会拒绝。`jev serve` 在运行期间保持一个应用连接，因此服务空闲时恢复也会被拒绝。限制：`/proc` 扫描看不到无权查看的其他用户进程，没有 `/proc` 的系统不做该扫描；检查与替换之间仍有很短的时间窗口。恢复前请停止服务并关闭所有打开该数据库的程序。
+- 只读检查与备份：`inquiries check`、`backup`、`backup-scheduled` 对没有 `-shm` 的 WAL 数据库（以及只读文件/只读目录场景）会先把主文件和 `-wal` 复制到私有临时目录再检查或快照，不在源库旁边新建 `-wal`/`-shm`，也不使用 `immutable=1`（不会漏读 WAL 中已提交但未合并的记录）。复制前后会核对主文件和 `-wal` 是否变化并比对副本内容，变化时重试，持续变化时返回错误，避免使用不一致的副本。因权限导致无法读取时返回明确的权限错误，而不是“不是可读 SQLite 数据库”。
 - 旧版 `unhex()` 链触发器：`inquiries check`、`backup`、`backup-scheduled` 和 `restore` 都会报告 `legacy_unhex_chain_triggers` 与 `needs_trigger_upgrade`。`check` 的 `ok` 保持为 `true`（以免阻止对旧库先备份再升级）；可用 `python3 -m jev inquiries upgrade-triggers --db <path>` 显式重建并校验（配置操作员时需要 `admin` 角色）。
 - 已知限制（未改动 MCP）：配置操作员文件后，HTTP 读取接口需要认证，但本机 stdio MCP 的 `jev_list_inquiries` / `jev_get_inquiry` 以及 CLI 的 `list` / `show` / `summary` / `check` 仍不要求操作员凭据（调用者本身与本机进程同属一个系统用户）。
 

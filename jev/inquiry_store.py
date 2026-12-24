@@ -562,20 +562,17 @@ def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
         conn.executescript(SCHEMA)
         _ensure_chain_baseline(conn)
         if not is_memory and os.name == "posix":
-            private_main = not existed
-            if not private_main:
-                try:
-                    private_main = (path.stat().st_mode & 0o077) == 0
-                except OSError:
-                    private_main = False
-            if private_main:
-                for suffix in ("-wal", "-shm"):
-                    side = path.with_name(path.name + suffix)
-                    if not side_existed.get(suffix, False) and side.exists():
-                        try:
-                            os.chmod(side, 0o600)
-                        except OSError:
-                            pass
+            # Newly created -wal/-shm files are private (0600) even when an existing
+            # database file has wider permissions (for example 0644). Sidecar files that
+            # already existed keep their permissions, and the main database file is never
+            # chmodded here unless this call created it.
+            for suffix in ("-wal", "-shm"):
+                side = path.with_name(path.name + suffix)
+                if not side_existed.get(suffix, False) and side.exists():
+                    try:
+                        os.chmod(side, 0o600)
+                    except OSError:
+                        pass
     except sqlite3.DatabaseError as exc:
         if conn is not None:
             conn.close()

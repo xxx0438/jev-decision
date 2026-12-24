@@ -126,18 +126,64 @@ def _readonly_sqlite_target(path: Path) -> Iterator[Path]:
             except OSError:
                 pass
         staged = Path(tmp_dir) / path.name
+        staged_wal = Path(tmp_dir) / wal_file.name
         try:
-            shutil.copyfile(path, staged)
-            _chmod_private_file(staged)
-            if wal_file.exists():
-                staged_wal = Path(tmp_dir) / wal_file.name
-                shutil.copyfile(wal_file, staged_wal)
-                _chmod_private_file(staged_wal)
+            _stage_consistent_copy(path, wal_file, staged, staged_wal)
         except PermissionError as exc:
             raise _format_open_error(path, exc) from exc
         except OSError as exc:
             raise InquiryStoreError(f"Cannot stage read-only copy of {path}: {exc}") from exc
         yield staged
+
+
+def _file_state(path: Path) -> Optional[tuple]:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _stage_consistent_copy(
+    path: Path, wal_file: Path, staged: Path, staged_wal: Path, *, attempts: int = 20
+) -> None:
+    """Copy ``path`` and its ``-wal`` into the staging area as one consistent state.
+
+    Copying the main file and the WAL separately is not atomic: a concurrent writer or
+    checkpoint could change one of them between the two copies. Each attempt records the
+    identity, size, mtime and ctime of both files, copies the WAL first and then the main
+    file, and accepts the copy only if neither file changed meanwhile and the copies are
+    byte-identical to a second read of the sources. Otherwise it retries, and fails with an
+    error instead of returning a copy that may be inconsistent.
+    """
+    for _ in range(attempts):
+        before = (_file_state(path), _file_state(wal_file))
+        wal_bytes: Optional[bytes] = None
+        if before[1] is not None:
+            wal_bytes = wal_file.read_bytes()
+        main_bytes = path.read_bytes()
+        after = (_file_state(path), _file_state(wal_file))
+        if before != after:
+            continue
+        # Second read catches in-place writes that did not change the recorded metadata.
+        if path.read_bytes() != main_bytes:
+            continue
+        if wal_bytes is not None and wal_file.read_bytes() != wal_bytes:
+            continue
+        if (_file_state(path), _file_state(wal_file)) != before:
+            continue
+        staged.write_bytes(main_bytes)
+        _chmod_private_file(staged)
+        if staged_wal.exists():
+            staged_wal.unlink()
+        if wal_bytes is not None:
+            staged_wal.write_bytes(wal_bytes)
+            _chmod_private_file(staged_wal)
+        return
+    raise InquiryStoreError(
+        f"Cannot stage a consistent read-only copy of {path}: the database or its WAL file kept "
+        f"changing while it was being copied. Retry when no other process is writing to it."
+    )
 
 
 def _open_existing(path: Path, *, display_path: Optional[Path] = None) -> sqlite3.Connection:
@@ -401,11 +447,87 @@ def backup_database(db_path: str | Path, output: str | Path, *, overwrite: bool 
     return result
 
 
+def _other_open_handles(dest: Path) -> List[str]:
+    """Return descriptions of other processes that have ``dest`` or its -wal/-shm open.
+
+    Linux only: scans ``/proc/<pid>/fd`` and compares device and inode numbers, so an open
+    handle is found even if the database is reached through another path or hard link.
+    Only processes whose file descriptors this user may inspect are visible; handles held by
+    other users cannot be seen this way (the SQLite exclusive-lock check covers connections
+    that are in a transaction). Returns an empty list when /proc is unavailable.
+    """
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return []
+    targets = set()
+    for candidate in (dest, dest.with_name(dest.name + "-wal"), dest.with_name(dest.name + "-shm")):
+        try:
+            st = candidate.stat()
+        except OSError:
+            continue
+        targets.add((st.st_dev, st.st_ino))
+    if not targets:
+        return []
+    me = os.getpid()
+    found: List[str] = []
+    try:
+        entries = list(proc.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        if not entry.name.isdigit() or int(entry.name) == me:
+            continue
+        try:
+            fds = list((entry / "fd").iterdir())
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                st = fd.stat()
+            except OSError:
+                continue
+            if (st.st_dev, st.st_ino) in targets:
+                found.append(f"pid {entry.name}")
+                break
+    return sorted(set(found), key=lambda t: int(t.split()[1]))
+
+
+def _sqlite_exclusive_busy(dest: Path) -> bool:
+    """Return True if a SQLite EXCLUSIVE lock on ``dest`` fails because another connection holds a lock.
+
+    The probe connection is closed (rolling back, changing no content) before returning, so the
+    later snapshot of the current database is not blocked by this process's own exclusive lock.
+    Connections that are open but idle hold no SQLite lock and are not detected this way; the
+    /proc scan covers them on Linux for processes whose descriptors this user can inspect.
+    """
+    try:
+        conn = sqlite3.connect(str(dest), timeout=0, isolation_level=None)
+    except sqlite3.Error:
+        return False
+    busy = False
+    try:
+        conn.execute("PRAGMA locking_mode = EXCLUSIVE")
+        conn.execute("BEGIN EXCLUSIVE")
+        conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+        conn.execute("ROLLBACK")
+    except sqlite3.OperationalError as exc:
+        msg = str(exc).lower()
+        busy = "locked" in msg or "busy" in msg
+    except sqlite3.DatabaseError:
+        busy = False
+    finally:
+        conn.close()
+    return busy
+
+
 def restore_database(backup: str | Path, db_path: str | Path, *, force: bool = False) -> Dict[str, Any]:
     """Restore the inquiry database from a verified backup.
 
     Acquires an exclusive flock on ``<db>.lock`` so a restore is refused if any
-    application connection still has the target database open. A refused restore
+    application connection still has the target database open. It also refuses when
+    another process has the database (or its ``-wal``/``-shm``) open according to
+    ``/proc`` (Linux), or when a SQLite EXCLUSIVE lock cannot be taken because another
+    connection holds a conflicting lock. A refused restore
     never deletes or replaces the target database.
 
     If the target database already exists, ``force`` is required, and the current
@@ -451,6 +573,20 @@ def restore_database(backup: str | Path, db_path: str | Path, *, force: bool = F
 
     saved_previous: Optional[str] = None
     try:
+        if dest.exists():
+            others = _other_open_handles(dest)
+            sqlite_busy = _sqlite_exclusive_busy(dest)
+            if others or sqlite_busy:
+                detail = (
+                    "other processes have this database open: " + ", ".join(others)
+                    if others
+                    else "another SQLite connection holds a lock on this database"
+                )
+                raise InquiryStoreError(
+                    f"Refusing to restore {dest}: {detail}. Close every program that has this database "
+                    "open (including sqlite3 shells, other tools, and any running Jev service) before "
+                    "restoring; the database was not modified."
+                )
         if dest.exists():
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             prev = dest.with_name(f"{dest.name}.pre-restore-{stamp}")

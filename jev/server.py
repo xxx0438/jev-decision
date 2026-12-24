@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX
+    fcntl = None  # type: ignore[assignment]
 import hmac
 import ipaddress
 import json
 import os
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -54,6 +59,70 @@ def _e_html(value: str) -> str:
     import html
 
     return html.escape(value)
+
+
+class _JevHTTPServer(ThreadingHTTPServer):
+    """HTTP server that keeps the inquiry database held open for its lifetime."""
+
+    jev_db_hold: Any = None
+
+    def server_close(self) -> None:
+        try:
+            super().server_close()
+        finally:
+            hold = self.jev_db_hold
+            self.jev_db_hold = None
+            if hold is not None:
+                hold.close()
+
+
+def _hold_database_for_lifetime(db_path: Optional[str]) -> Any:
+    """Keep the inquiry database open while ``jev serve`` runs.
+
+    Request handlers open and close their own connections, so an idle server would
+    otherwise hold neither the ``<db>.lock`` shared lock nor an open SQLite handle, and
+    ``inquiries restore --force`` could replace the database under a running server.
+    Holding one application connection for the server lifetime makes restore refuse.
+    If the database cannot be opened now (for example it is corrupt), the server still
+    starts and requests report the database error as before; in that case only the
+    shared lock on ``<db>.lock`` is held when possible.
+    """
+    from . import inquiry_store as store
+
+    path = Path(db_path or store.DEFAULT_DB_PATH)
+    try:
+        return store.connect(path)
+    except (store_errors() + (OSError,)):
+        pass
+    if fcntl is None or path.is_dir():
+        return None
+    try:
+        store.mkdir_private(path.parent)
+        fd = os.open(str(store.db_lock_path(path)), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except OSError:
+        return None
+    return _LockFileHold(fd)
+
+
+def store_errors() -> tuple:
+    from .inquiry_maintenance import InquiryStoreError
+
+    return (InquiryStoreError, ValueError)
+
+
+class _LockFileHold:
+    def __init__(self, fd: int) -> None:
+        self._fd: Optional[int] = fd
+
+    def close(self) -> None:
+        fd, self._fd = self._fd, None
+        if fd is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
 
 
 def create_server(
@@ -806,7 +875,8 @@ def create_server(
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
 
-    server = ThreadingHTTPServer((host, port), JevRequestHandler)
+    server = _JevHTTPServer((host, port), JevRequestHandler)
+    server.jev_db_hold = _hold_database_for_lifetime(inquiry_db_path)  # type: ignore[attr-defined]
     server.jev_auth_required = expected_auth is not None or registry is not None  # type: ignore[attr-defined]
     server.jev_operators_enabled = registry is not None  # type: ignore[attr-defined]
     return server
