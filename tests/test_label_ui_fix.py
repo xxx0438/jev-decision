@@ -5,6 +5,13 @@
 
 from __future__ import annotations
 
+import importlib.util
+import unittest
+
+if importlib.util.find_spec("pytest") is None:  # pragma: no cover
+    raise unittest.SkipTest("pytest 未安装：请在 .venv 中运行 pytest")
+
+
 import re
 import sqlite3
 
