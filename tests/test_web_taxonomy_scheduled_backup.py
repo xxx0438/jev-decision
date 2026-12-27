@@ -240,9 +240,10 @@ class TestWebTaxonomy(Base):
         self.assertEqual(status, 404)
 
     def test_default_confidence_still_simulation(self):
-        self.assertEqual(DEFAULT_CONFIDENCE, 0.84)
+        self.assertEqual(DEFAULT_CONFIDENCE, 0.628)
         _, body = self.get("/inquiries")
-        self.assertIn("simulation default 0.84", body)
+        self.assertIn("default 0.628", body)
+        self.assertNotIn("simulation default", body)
 
 
 if __name__ == "__main__":

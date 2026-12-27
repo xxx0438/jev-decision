@@ -93,7 +93,7 @@ def _format_confidence(confidence: Any, probabilities_available: Any) -> str:
     if confidence is None:
         return "unavailable"
     if not probabilities_available:
-        return f"{confidence} (simulation default)"
+        return f"{confidence} (default)"
     return str(confidence)
 
 
@@ -174,7 +174,7 @@ def render_list(conn, params: Dict[str, List[str]]) -> bytes:
         "<h1>InquiryOS inquiries (Jev)</h1>",
         f"<div class='muted'>{stats['total']} inquiries stored, {stats['demo']} labeled demo, "
         f"{stats['reviewed']} human-reviewed. "
-        "Classification: offline Jev rules, not evaluated; confidence uses 10,000-run simulation default 0.84 (probabilities_available=false; not real-world accuracy or a model probability).</div>",
+        "Classification: offline Jev rules, not evaluated; confidence uses default 0.628, the mean overall confidence from a local run over the HubSpot company backup (probabilities_available=false; not real-world accuracy, not agreement with manual sorting, and not a model probability).</div>",
         "<form class='filters' method='get' action='/inquiries'>",
         f"<label>search<br><input type='text' name='q' value='{_e(query['q'] or '')}' placeholder='subject, body, company'></label>",
     ]

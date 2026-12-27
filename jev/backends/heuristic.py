@@ -813,9 +813,10 @@ class HeuristicBackend(DecisionBackend):
         decision = classify_inquiry(payload)
         from ..simulation import SIMULATION_DEFAULT_CONFIDENCE
 
-        # Default confidence derived from 10,000 synthetic simulation runs (seed=20261224,
-        # 50,519/60,000 = 0.8420 -> 0.84). This is a simulation default, not real-world
-        # accuracy or a model probability (probabilities_available stays False). A later
+        # Default confidence 0.628: mean overall confidence (0.6278) from a local read-only run
+        # over the HubSpot company backup (1611 classified records; company profiles, not labeled
+        # inquiries, no human labels). Not real-world accuracy, not agreement with manual sorting,
+        # and not a model probability (probabilities_available stays False). A later
         # agent will adjust confidence in real time based on the task.
         return BackendResult(
             decision=decision,

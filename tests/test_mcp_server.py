@@ -196,7 +196,7 @@ class TestMCPServer(unittest.TestCase):
         mcp_cfg = json.loads((ROOT / "plugin" / "mcp.json").read_text(encoding="utf-8"))
         self.assertFalse(manifest["published_to_marketplace"])
         self.assertEqual(tuple(manifest["tools"]), TOOL_NAMES)
-        self.assertEqual(manifest["confidence_disclosure"]["inquiry_classification_default"], 0.84)
+        self.assertEqual(manifest["confidence_disclosure"]["inquiry_classification_default"], 0.628)
         self.assertFalse(manifest["confidence_disclosure"]["probabilities_available"])
         self.assertIn("jev-inquiryos", mcp_cfg["mcpServers"])
 

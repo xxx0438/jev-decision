@@ -18,9 +18,15 @@ SIMULATION_LABEL = (
 )
 DEFAULT_SIMULATION_SEED = 20261224
 DEFAULT_SIMULATION_COUNT = 10000
-# Measured from 10,000 synthetic runs (seed=20261224, 50,519 / 60,000 exact dimension matches = 0.8420).
-# Synthetic simulation default only -- NOT real-world accuracy and NOT a model probability.
-SIMULATION_DEFAULT_CONFIDENCE = 0.84
+# inquiry_classification default confidence: 0.628.
+# Basis: the mean overall confidence (0.6278, shown as 0.628) from a local read-only run over the
+# HubSpot company backup (1611 classified records). Those records are company profiles, not labeled
+# inquiries, and there are no human labels. So this is NOT real-world accuracy, NOT agreement with
+# manual sorting, and NOT a model probability; evaluation status stays unevaluated (未评测).
+# Earlier default 0.84 came from 10,000 synthetic runs (seed=20261224, 50,519 / 60,000 exact
+# dimension matches = 0.8420); that simulation result is historical and no longer the default.
+# (Name kept for compatibility.)
+SIMULATION_DEFAULT_CONFIDENCE = 0.628
 
 SCORED_DIMENSIONS: Tuple[str, ...] = (
     "inquiry_type",

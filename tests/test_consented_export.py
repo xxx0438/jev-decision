@@ -188,7 +188,7 @@ class ConsentedExportTest(unittest.TestCase):
         scenarios = {c["scenario"] for c in first["classifications"]}
         self.assertIn("inquiry_classification", scenarios)
         cls = next(c for c in first["classifications"] if c["scenario"] == "inquiry_classification")
-        self.assertEqual(cls["confidence"], 0.84)
+        self.assertEqual(cls["confidence"], 0.628)
         self.assertIs(cls["evaluated"], False)
         self.assertTrue(first["reviews"])
         self.assertEqual(first["reviews"][0]["reviewer"], "[PERSON]")
