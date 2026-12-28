@@ -129,6 +129,13 @@ CASES = (
     ("Inform Novak about the delay.", "Inform [PERSON] about the delay."),
     ("Notify Novak.", "Notify [PERSON]."),
     ("Attached is the PO from Novak.", "Attached is the PO from [PERSON]."),
+    ("给王强发邮件。", "给[PERSON]发邮件。"),
+    ("客户要求王强打样。", "客户要求[PERSON]打样。"),
+    ("Loop in Novak.", "Loop in [PERSON]."),
+    ("工程设备王强已回复。", "工程设备[PERSON]已回复。"),
+    ("Remind Novak about the delay.", "Remind [PERSON] about the delay."),
+    ("Advise Novak of the delay.", "Advise [PERSON] of the delay."),
+    ("Ping Novak.", "Ping [PERSON]."),
 )
 
 INDUSTRIES = ("重型机械", "机械设备", "工程设备", "交通运输设备", "工程车")
@@ -192,6 +199,8 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(ce.Redactor().text(text), "[COMPANY]")
         self.assertEqual(ce.Redactor().text("from Acme Precision"), "from [COMPANY]")
+        self.assertEqual(ce.Redactor().text("Attached is the PO from Novak Ltd."), "Attached is the PO from [COMPANY].")
+        self.assertEqual(ce.Redactor().text("from Novak Ltd."), "from [COMPANY].")
         self.assertEqual(ce.Redactor().text("We are Acme Precision"), "We are [COMPANY]")
         self.assertEqual(ce.Redactor().text("This is Acme Precision"), "This is [COMPANY]")
         self.assertEqual(ce.Redactor().text("Company: Acme Precision"), "Company: [COMPANY]")
@@ -290,6 +299,12 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             "采购已回复。",
             "给采购打电话。",
             "麻烦问下什么时候发货。",
+            "工程设备已回复。",
+            "给采购发邮件。",
+            "Loop in purchasing.",
+            "Remind purchasing about the delay.",
+            "Advise purchasing of the delay.",
+            "Ping purchasing.",
             "Contact [PERSON].", "[PERSON]",
         ):
             with self.subTest(text=text):
