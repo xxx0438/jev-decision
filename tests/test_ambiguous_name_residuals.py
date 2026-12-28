@@ -29,6 +29,10 @@ CASES = (
     ("王强和李娜都看过图纸。", "[PERSON]和[PERSON]都看过图纸。"),
     ("图纸是王强画的。", "图纸是[PERSON]画的。"),
     ("We received drawings, courtesy of Novak.", "We received drawings, courtesy of [PERSON]."),
+    ("NOVAK", "[PERSON]"),
+    ("THE DOCUMENT MENTIONS ZORBAK QELVIN SOMEWHERE.", "THE DOCUMENT MENTIONS [PERSON] SOMEWHERE."),
+    ("THE DOCUMENT MENTIONS NOVAK SOMEWHERE.", "THE DOCUMENT MENTIONS [PERSON] SOMEWHERE."),
+    ("王强、李娜都看过图纸。", "[PERSON]、[PERSON]都看过图纸。"),
 )
 
 UNCERTAIN = (
@@ -38,6 +42,8 @@ UNCERTAIN = (
     "novak",
     "yesterday zorbak qelvin sent the drawing.",
     "We received drawings, courtesy of novak.",
+    "novak sent the drawing yesterday.",
+    "zorbak qelvin, please send the quote.",
 )
 
 INDUSTRIES = ("重型机械", "机械设备", "工程设备", "交通运输设备", "工程车")
@@ -53,6 +59,21 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
                 self.assertGreater(red.counts.get("[PERSON]", 0), 0)
                 self.assertEqual(ce.residual_scan([redacted]), [])
 
+    def test_lowercase_names_in_subject_are_flagged(self):
+        for subject in ("novak", "zorbak qelvin"):
+            with self.subTest(subject=subject):
+                self.assertTrue(ce.residual_scan([{"subject": subject}]))
+                doc = ce.make_document(
+                    "inquiryos",
+                    [{"input": {"subject": subject, "body": "Please quote 500 pcs of steel brackets."}}],
+                    {},
+                )
+                self.assertIs(doc["deidentified"], False)
+                self.assertGreater(doc["residual_identifier_check"]["residual_count"], 0)
+        for clean_subject in ("rfq", "steel brackets", "heavy equipment"):
+            with self.subTest(clean_subject=clean_subject):
+                self.assertEqual(ce.residual_scan([{"subject": clean_subject}]), [])
+
     def test_unredacted_names_are_still_flagged(self):
         for text in [c[0] for c in CASES] + list(UNCERTAIN):
             with self.subTest(text=text):
@@ -66,7 +87,14 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             with self.subTest(term=term):
                 self.assertEqual(ce.Redactor().text(term), term)
                 self.assertEqual(ce.residual_scan([term]), [])
-        self.assertEqual(ce.Redactor().text("我们需要重型机械。"), "我们需要重型机械。")
+        for sentence in (
+            "我们需要重型机械。",
+            "我们需要重型机械和工程设备。",
+            "请问工程车和交通运输设备的交期？",
+        ):
+            with self.subTest(sentence=sentence):
+                self.assertEqual(ce.Redactor().text(sentence), sentence)
+                self.assertEqual(ce.residual_scan([sentence]), [])
         self.assertEqual(ce.Redactor().text("王强需要重型机械。"), "[PERSON]需要重型机械。")
 
     def test_named_companies_and_known_identifiers_are_still_removed(self):
@@ -89,6 +117,7 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             "HEAVY EQUIPMENT", "SPARE PARTS", "RFQ", "steel brackets",
             "We received drawings, courtesy of engineering.",
             "our engineering team reviewed the specs.",
+            "however, please send the quote.",
             "Contact [PERSON].", "[PERSON]",
         ):
             with self.subTest(text=text):
@@ -137,6 +166,28 @@ class AmbiguousNameUploadTest(unittest.TestCase):
         for text in UNCERTAIN:
             with self.subTest(text=text):
                 db = self._db(text)
+                lr.agree(str(db), confirmed=True)
+                result = lr.send_usage(str(db))
+                self.assertEqual(result["status"], "blocked", result)
+                self.assertFalse(result["sent"])
+                self.assertEqual(self._stored(), [])
+
+    def test_lowercase_name_in_subject_blocks_usage_upload(self):
+        for subject in ("novak", "zorbak qelvin"):
+            with self.subTest(subject=subject):
+                db = self.dir / f"subject-{len(list(self.dir.glob('subject-*')))}.db"
+                conn = store.connect(str(db))
+                try:
+                    store.import_paste(
+                        conn,
+                        subject=subject,
+                        body="Please quote 500 pcs of steel brackets.",
+                        sender="",
+                        company="",
+                        source_name="fictional_subject",
+                    )
+                finally:
+                    conn.close()
                 lr.agree(str(db), confirmed=True)
                 result = lr.send_usage(str(db))
                 self.assertEqual(result["status"], "blocked", result)

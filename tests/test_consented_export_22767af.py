@@ -116,7 +116,7 @@ class ConsentedExport22767afFixesTest(unittest.TestCase):
     def test_each_case_exported_alone_is_clean(self):
         for label, body, sender, company, idents, expected in CASES:
             with self.subTest(label):
-                doc = self._export_one(label, body, sender, company)
+                doc = self._export_one("RFQ", body, sender, company)
                 got = doc["records"][0]["input"]["body"]
                 for ident in idents:
                     self.assertNotIn(ident, got, f"{label}: {ident!r} left in {got!r}")

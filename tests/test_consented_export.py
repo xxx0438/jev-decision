@@ -625,11 +625,12 @@ class ConsentedExportFollowupFixesTest(unittest.TestCase):
         return json.loads(out.read_text(encoding="utf-8"))
 
     def test_followup_variants_are_removed_and_export_reports_zero_only_when_clean(self):
-        doc = self._export([(c[0], c[1], c[2], c[3]) for c in FOLLOWUP_CASES])
+        doc = self._export([(f"RFQ {i}", c[1], c[2], c[3]) for i, c in enumerate(FOLLOWUP_CASES)])
         by = {rec["input"]["subject"]: rec["input"]["body"] for rec in doc["records"]}
-        for label, body, _, _, idents in FOLLOWUP_CASES:
+        for i, (label, body, _, _, idents) in enumerate(FOLLOWUP_CASES):
+            key = f"RFQ {i}"
             for ident in idents:
-                self.assertNotIn(ident, by[label], f"{label}: {ident!r} left in {by[label]!r}")
+                self.assertNotIn(ident, by[key], f"{label}: {ident!r} left in {by[key]!r}")
         self.assertEqual(doc["residual_identifier_check"]["residual_count"], 0, doc["residual_identifier_check"])
 
     def test_residual_check_flags_followup_variants_in_original_text(self):
@@ -829,7 +830,7 @@ class ConsentedExportEe4b7caFixesTest(unittest.TestCase):
     def test_each_case_exported_alone_is_clean(self):
         for label, body, sender, company, idents in EE4B7CA_CASES:
             with self.subTest(label):
-                doc = self._export_one(label, body, sender, company)
+                doc = self._export_one("RFQ", body, sender, company)
                 got = doc["records"][0]["input"]["body"]
                 for ident in idents:
                     self.assertNotIn(ident, got, f"{label}: {ident!r} left in {got!r}")

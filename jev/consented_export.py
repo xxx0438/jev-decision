@@ -593,6 +593,7 @@ _NOT_SURNAME_EXTRA = {
     "from", "here", "there", "gmbh", "ltd", "inc", "co", "company", "llc", "kg", "ag", "bv",
     "will", "shall", "would", "may", "might", "must", "has", "have", "had", "was", "were",
     "said", "says", "asked", "wrote", "sent", "called", "left", "joined", "works", "is",
+    "mentions", "mentioned", "emailed", "told", "met", "spoke", "talked",
     "dear", "hi", "hello", "hey", "thanks", "regards", "best", "attn", "attention", "contact",
     "colleague", "sender", "buyer", "name", "tel", "fax", "mobile", "phone", "email", "web",
     "fao", "cc", "attn.", "to", "by", "from:", "sincerely", "cheers", "ask", "call", "re",
@@ -1883,6 +1884,41 @@ _CN_GENERIC_INDUSTRY_PHRASES = {
     for prefix in _CN_GENERIC_INDUSTRY_PREFIXES
     for term in _CN_GENERIC_INDUSTRY_TERMS
 }
+_CN_GENERIC_INDUSTRY_NOUNS = set(_CN_GENERIC_INDUSTRY_TERMS) | {
+    "工程车", "重型车", "特种车", "商用车", "专用车", "矿用设备", "矿山机械",
+    "起重设备", "起重机械", "挖掘机", "装载机", "推土机", "叉车", "吊车",
+    "数控机床", "机床", "精密零件", "机械零件", "工业零件", "备件", "配件",
+    "钣金", "钣金件", "钣金加工", "注塑", "注塑件", "注塑加工", "机加工",
+    "数控加工", "精密加工", "铸件", "锻件", "冲压件", "模具", "五金", "五金件",
+    "液压件", "传动件", "自动化", "机械", "设备", "器材", "材料",
+}
+_CN_GENERIC_LEAD_PREFIXES = (
+    "我们需要", "我们采购", "我们生产", "我们提供", "我们寻找", "我们供应", "我们购买",
+    "我们想要", "我们想买", "我们咨询", "我们询问", "我们了解", "我们是", "我来自",
+    "需要购买", "需要采购", "想要采购", "想要购买", "请问一下", "请教一下",
+    "请问", "想问", "咨询", "询问", "了解", "需要", "想要", "希望", "采购", "购买",
+    "求购", "寻找", "供应", "提供", "生产", "制造", "加工", "定制", "来自", "这里是",
+    "我们", "你们", "他们", "们", "关于", "针对", "对于", "包括", "涉及", "主要", "以及",
+    "还有", "或者", "和", "与", "及", "跟",
+)
+_CN_CONJ_SPLIT_RE = re.compile(r"(?:以及|还有|或者|[和与及跟或、])")
+
+
+def _cn_company_tail_is_generic(value: str) -> bool:
+    """Return True when a _CN_COMPANY_TAIL_RE match is only generic industry phrasing."""
+    if value in _CN_GENERIC_INDUSTRY_PHRASES:
+        return True
+    rest = value
+    changed = True
+    while changed:
+        changed = False
+        for prefix in _CN_GENERIC_LEAD_PREFIXES:
+            if rest.startswith(prefix) and len(rest) > len(prefix):
+                rest = rest[len(prefix):]
+                changed = True
+                break
+    parts = [p for p in _CN_CONJ_SPLIT_RE.split(rest) if p]
+    return bool(parts) and all(p in _CN_GENERIC_INDUSTRY_NOUNS for p in parts)
 
 
 class Redactor:
@@ -2258,9 +2294,9 @@ class Redactor:
         text = _CN_COMPANY_INTRO_RE.sub(cn_intro, text)
 
         def cn_company_tail(m: "re.Match[str]") -> str:
-            # Preserve only exact generic industry phrases. Named companies still go.
+            # Preserve only generic industry phrases. Named companies still go.
             value = m.group(0)
-            if value in _CN_GENERIC_INDUSTRY_PHRASES:
+            if _cn_company_tail_is_generic(value):
                 return value
             for verb in ("需要", "采购", "生产", "提供", "寻找", "供应", "购买"):
                 if verb in value:
@@ -2802,8 +2838,44 @@ _INLINE_INITIAL_NAME_RE = re.compile(
 )
 _AMBIGUOUS_ALLCAPS_RE = re.compile(
     rf"(?:[{_CTX_UP}][.．]?|[{_CTX_UP}]{{2,}}(?:[-'’ʼ][{_CTX_UP}]+)*)"
-    rf"(?:{_HS}+(?:[{_CTX_UP}][.．]?|[{_CTX_UP}]{{2,}}(?:[-'’ʼ][{_CTX_UP}]+)*)){{1,3}}"
+    rf"(?:{_HS}+(?:[{_CTX_UP}][.．]?|[{_CTX_UP}]{{2,}}(?:[-'’ʼ][{_CTX_UP}]+)*)){{0,3}}"
 )
+_AMBIGUOUS_ALLCAPS_WORD = rf"[{_CTX_UP}]{{2,}}(?:[-'’ʼ][{_CTX_UP}]+)*"
+_AMBIGUOUS_ALLCAPS_INLINE_RE = re.compile(
+    rf"(?<![\w\[])(?=(?P<full>(?P<first>{_AMBIGUOUS_ALLCAPS_WORD}){_HS}+"
+    rf"(?:[{_CTX_UP}][.．]?{_HS}+)?(?P<last>{_AMBIGUOUS_ALLCAPS_WORD})(?![\w\]])))"
+)
+_SINGLE_CUED_ALLCAPS_RE = re.compile(
+    rf"(?<![\w])(?:MENTIONS|MENTIONED|SPOKE WITH|SPOKEN WITH|TALKED WITH|TALKED TO|"
+    rf"MET WITH|MET|ASKED|TOLD|EMAILED|CALLED|ACCORDING TO|THANKS TO|COURTESY OF|REGARDING)"
+    rf"{_HS}+(?P<name>[{_CTX_UP}]{{4,}}(?:[-'’ʼ][{_CTX_UP}]+)*)(?![\w\]])"
+)
+_ALLCAPS_VOWELS = set("AEIOUYÀÁÂÃÄÅÆÈÉÊËÌÍÎÏÒÓÔÕÖØÙÚÛÜÝ")
+_ALLCAPS_NON_NAME = {
+    "ANSI", "ASME", "ASTM", "ROHS", "REACH", "NEMA", "OSHA", "EPDM", "HDPE", "LDPE",
+    "UHMW", "PEEK", "PTFE", "DELRIN", "INCONEL", "MONEL", "HASTELLOY", "KOVAR", "INVAR",
+    "ALUMINUM", "ALUMINIUM", "STAINLESS", "TITANIUM", "CARBON", "ALLOY", "BRASS", "BRONZE",
+    "COPPER", "NICKEL", "CHROME", "STEEL", "IRON", "ZINC", "NYLON", "ACETAL", "TEFLON",
+    "HTTP", "HTTPS", "HTML", "JSON", "YAML", "TOML", "GRPC", "REST", "SOAP", "OAUTH",
+    "FIFO", "LIFO", "MOQ", "OEM", "ODM", "RFQ", "BOM", "CAD", "CAM", "CNC", "EDM", "CMM",
+    "ERP", "CRM", "API", "URL", "URI", "UUID", "UTF", "ASCII", "POSIX", "LINUX", "WINDOWS",
+    "MACOS", "IOS", "ANDROID", "EUR", "USD", "GBP", "CNY", "RMB", "JPY", "KRW", "AUD",
+    "CHF", "SGD", "HKD", "INR", "MXN", "BRL", "AED", "SAR", "TRY", "PLN", "SEK", "NOK", "DKK",
+    "CZK", "HUF", "RON", "ZAR", "THB", "VND", "IDR", "MYR", "PHP", "TWD",
+    "FOB", "CIF", "EXW", "DDP", "DDU", "DAP", "FCA", "CFR", "CPT", "CIP", "INCOTERMS",
+    "ISO", "DIN", "JIS", "BSI", "TUV", "SGS", "UL", "CSA", "CE", "FCC", "FDA", "GMP", "IATF",
+    "ASAP", "FYI", "EOD", "COB", "TBD", "TBA", "ETA", "ETD", "ATD", "ATA", "AWB", "BOL",
+    "HVAC", "PLC", "HMI", "SCADA", "VFD", "IGBT", "MOSFET", "LED", "OLED", "LCD", "PCB", "PCBA",
+    "SMT", "THT", "BGA", "QFN", "SOP", "DIP", "MCU", "CPU", "GPU", "FPGA", "ASIC", "MEMS",
+    "NVME", "SATA", "SCSI", "PCI", "PCIE", "USB", "HDMI", "VGA", "DVI", "RS485", "RS232",
+    "SAE", "NPT", "BSP", "BSPP", "BSPT", "UNC", "UNF", "METRIC", "IMPERIAL",
+    "MENTIONS", "MENTIONED", "SOMEWHERE", "ANYWHERE", "EVERYWHERE", "ELSEWHERE",
+    "YESTERDAY", "TODAY", "TOMORROW", "COURTESY", "ACCORDING", "REGARDING",
+    "URGENT", "IMPORTANT", "CONFIDENTIAL", "INTERNAL", "EXTERNAL", "PUBLIC", "PRIVATE",
+    "DOCUMENT", "DOCUMENTS", "INQUIRY", "ENQUIRY", "QUOTATION", "QUOTATIONS",
+    "HYDRAULIC", "PNEUMATIC", "INDUSTRIAL", "COMMERCIAL", "PRECISION", "MECHANICAL",
+    "ELECTRICAL", "ELECTRIC", "MACHINING", "MOLDING", "MOULDING", "INJECTION", "METAL", "METALS",
+}
 _SINGLE_CUED_SURNAME_RE = re.compile(
     rf"(?<![\w])(?i:mentions|mentioned|spoke with|spoken with|talked with|talked to|"
     rf"met with|met|asked|told|emailed|called|according to|thanks to|courtesy of|regarding)"
@@ -2816,14 +2888,14 @@ _LOWER_INLINE_NAME_RE = re.compile(
 _CN_INLINE_NAME_RE = re.compile(
     r"(?:(?P<cue>提到了|提到|提及|发给|转给|交给|寄给|告诉|通知了|通知|询问了|询问|"
     r"拜访了|拜访|邀请了|邀请|见到了|见到|找到了|介绍了|介绍|代表|关于|由|和|与|跟|同)"
-    r"|(?P<start>^|[\r\n，,。；;！!？?：:\s\]】）)]))"
+    r"|(?P<start>^|[\r\n，,、。；;！!？?：:\s\]】）)]))"
     rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
     rf"(?=的(?:要求|意见|邮件|电话|请求|报价|图纸|订单|建议|回复|信息|地址|签名|团队|同事|公司|问题)"
-    rf"|(?:和|与|跟|同)[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]"
+    rf"|(?:和|与|跟|同|、)[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]"
     r"|(?:都|也|已|已经|刚|刚刚|曾|曾经)?(?:看过|审过|审核过|确认过|签过|画过|做过|写过|发过|改过|"
     r"见过|聊过|谈过|问过|找过|联系过|对接过|跟进过|处理过|负责过|提过|说过|买过|订过)"
     r"|需要|负责|说明了|表示|要求|确认了|确认|回复了|回复|发送了|发来|寄来|提出|提到|说|"
-    r"已经|明天|今天|下周|先生|女士|经理|总|[\s，,。；;！!？?]|$)"
+    r"已经|明天|今天|下周|先生|女士|经理|总|[\s，,、。；;！!？?]|$)"
 )
 _CN_SHI_ACTION_NAME_RE = re.compile(
     rf"(?:是|由|被|让|请|叫|帮|替)"
@@ -2863,6 +2935,15 @@ document documents table list catalog catalogue brochure manual certificate cert
 cert certs test testing inspection quality warranty service services support
 maintenance repair repairs replacement replacements spare spares engineering
 logistics warehouse freight customs export import standard custom oem odm
+inquiry inquiries enquiry enquiries pasted paste machining molding moulding
+injection metal metals heavy hydraulic pneumatic electric electrical industrial
+commercial precision mechanical cnc rfqs followup follow-up quotation quotations
+our we they he she it you who whom whose which what that this these those
+client clients customer customers supplier suppliers vendor vendors buyer buyers
+factory factories plant plants shop shops team teams company companies
+engineer engineers manager managers director directors sales purchasing procurement
+system systems server servers email emails message messages machine machines
+equipment machinery vehicle vehicles part parts item items order orders
 """.split())
 
 
@@ -2911,6 +2992,18 @@ def _additional_name_candidates(text: str) -> List[str]:
     for m in _SINGLE_CUED_SURNAME_RE.finditer(masked):
         name = m.group("name")
         if name.casefold() not in _AMBIGUOUS_COMMON and name.casefold() not in _STANDALONE_PLACES:
+            found.append(name)
+
+    for m in _SINGLE_CUED_ALLCAPS_RE.finditer(masked):
+        name = m.group("name")
+        low = name.casefold()
+        if (
+            name not in _ALLCAPS_NON_NAME
+            and low not in _LOWER_NAME_STOP
+            and low not in _STANDALONE_PLACES
+            and any(ch in _ALLCAPS_VOWELS for ch in name)
+            and any(ch.isalpha() and ch not in _ALLCAPS_VOWELS for ch in name)
+        ):
             found.append(name)
 
     for m in re.finditer(
@@ -2966,6 +3059,27 @@ _LOWER_ACTION_PAIR_RE = re.compile(
     rf"(?={_HS}+(?:{_CTX_PAST}|{_CTX_PRESENT}|"
     rf"(?:will|would|can|could|should|may|might|has|have|had){_HS}+(?:{_CTX_ACTION}|{_CTX_PAST}))\b)"
 )
+_LOWER_ACTION_SINGLE_RE = re.compile(
+    rf"(?:^|[\r\n.!?]\s+|(?:yesterday|today|earlier|recently|then|also)\s+)"
+    rf"(?P<name>[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*)"
+    rf"(?={_HS}+(?:{_CTX_PAST}|{_CTX_PRESENT}|"
+    rf"(?:will|would|can|could|should|may|might|has|have|had){_HS}+(?:{_CTX_ACTION}|{_CTX_PAST}))\b)"
+)
+_LOWER_VOCATIVE_RE = re.compile(
+    rf"(?:^|[\r\n.!?]\s+)"
+    rf"(?P<name>[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*(?:{_HS}+[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*)?)"
+    rf"{_HS}*,{_HS}+(?=(?:please|kindly|can|could|would|will|do|did|have|thanks|thank|"
+    rf"let|we|i|our|the|attached|enclosed|here|fyi|sorry|hi|hello|hey)\b)"
+)
+_LOWER_VOCATIVE_STOP = set("""
+however meanwhile otherwise therefore furthermore additionally unfortunately fortunately
+actually basically generally normally usually currently recently finally initially
+originally previously subsequently consequently accordingly alternatively specifically
+especially particularly importantly interestingly surprisingly obviously clearly
+certainly definitely probably possibly perhaps maybe hopefully ideally overall
+anyway besides instead indeed moreover nonetheless nevertheless likewise similarly
+first firstly second secondly third thirdly lastly next then now well sure
+""".split())
 
 
 def _uncertain_case_names(text: str, *, include_standalone: bool = True) -> List[str]:
@@ -2994,6 +3108,33 @@ def _uncertain_case_names(text: str, *, include_standalone: bool = True) -> List
             and last not in _STANDALONE_PLACES
         ):
             found.append(first + " " + last)
+
+    for m in _LOWER_ACTION_SINGLE_RE.finditer(masked):
+        name = m.group("name")
+        pieces = re.split(r"[-'’ʼ]", name)
+        if (
+            name not in _LOWER_NAME_STOP
+            and name not in _STANDALONE_PLACES
+            and not all(p in _LOWER_NAME_STOP for p in pieces)
+        ):
+            found.append(name)
+
+    for m in _LOWER_VOCATIVE_RE.finditer(masked):
+        raw_name = " ".join(m.group("name").split())
+        if raw_name in _STANDALONE_PLACES or raw_name in _LOWER_NAME_STOP:
+            continue
+        words = raw_name.split()
+        unknown = [
+            w for w in words
+            if w not in _LOWER_NAME_STOP
+            and w not in _STANDALONE_PLACES
+            and not all(p in _LOWER_NAME_STOP for p in re.split(r"[-'’ʼ]", w))
+        ]
+        if len(words) == 1:
+            if unknown and words[0] not in _LOWER_VOCATIVE_STOP:
+                found.append(raw_name)
+        elif len(unknown) >= 2 or (words[0] in _STANDALONE_GIVEN_NAMES and unknown):
+            found.append(raw_name)
 
     if include_standalone:
         for raw in re.split(r"[\r\n]+", masked):
@@ -3078,16 +3219,21 @@ def _ambiguous_name_residuals(text: str) -> List[str]:
                 low = w.casefold()
                 if len(w) == 1:
                     continue
+                if w in _ALLCAPS_NON_NAME:
+                    continue
                 pieces = re.split(r"[-'’ʼ]", low)
-                if low in _AMBIGUOUS_COMMON or all(p in _AMBIGUOUS_COMMON for p in pieces):
+                if low in _LOWER_NAME_STOP or low in _STANDALONE_PLACES or all(p in _LOWER_NAME_STOP for p in pieces):
                     continue
                 unknown.append(w)
             has_wordlike = any(
-                len(w) >= 4 and any(ch in "AEIOUYÀÁÂÃÄÅÆÈÉÊËÌÍÎÏÒÓÔÕÖØÙÚÛÜÝ" for ch in w)
+                len(w) >= 4
+                and any(ch in _ALLCAPS_VOWELS for ch in w)
+                and any(ch.isalpha() and ch not in _ALLCAPS_VOWELS for ch in w)
                 for w in unknown
             )
             if has_wordlike and (
-                len(unknown) >= 2
+                len(words) == 1
+                or len(unknown) >= 2
                 or (len(words) == 2 and len(words[0]) == 1 and unknown)
                 or (len(words) >= 3 and any(len(w) == 1 for w in words[1:-1]) and unknown)
             ):
@@ -3104,6 +3250,31 @@ def _ambiguous_name_residuals(text: str) -> List[str]:
             continue
         if first.casefold() in _AMBIGUOUS_COMMON and first.casefold() not in _CTX_GIVEN_NAMES:
             continue
+        found.append(m.group("full"))
+
+    for m in _AMBIGUOUS_ALLCAPS_INLINE_RE.finditer(masked):
+        first, last = m.group("first"), m.group("last")
+        phrase = " ".join(m.group("full").casefold().split())
+        if phrase in _STANDALONE_PLACES:
+            continue
+        low_first, low_last = first.casefold(), last.casefold()
+        if last in _ALLCAPS_NON_NAME or low_last in _LOWER_NAME_STOP or low_last in _STANDALONE_PLACES:
+            continue
+        if not (
+            len(last) >= 3
+            and any(ch in _ALLCAPS_VOWELS for ch in last)
+            and any(ch.isalpha() and ch not in _ALLCAPS_VOWELS for ch in last)
+        ):
+            continue
+        if low_first not in _CTX_GIVEN_NAMES:
+            if first in _ALLCAPS_NON_NAME or low_first in _LOWER_NAME_STOP or low_first in _STANDALONE_PLACES:
+                continue
+            if not (
+                len(first) >= 3
+                and any(ch in _ALLCAPS_VOWELS for ch in first)
+                and any(ch.isalpha() and ch not in _ALLCAPS_VOWELS for ch in first)
+            ):
+                continue
         found.append(m.group("full"))
     found.extend(_additional_name_candidates(text))
     return found
@@ -3195,7 +3366,7 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                 ordinary_adverb = (
                     m.group(0) == "[PERSON]"
                     and len(surnames_after) == 1
-                    and surnames_after[0] in {
+                    and surnames_after[0].casefold() in {
                         "somewhere", "anywhere", "everywhere", "elsewhere",
                         "yesterday", "tomorrow", "today", "recently", "again",
                     }
@@ -3263,7 +3434,7 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                     continue
                 if pattern is _CN_COMPANY_RE and _cn_company_is_generic(m.group(0)):
                     continue
-                if pattern is _CN_COMPANY_TAIL_RE and m.group(0) in _CN_GENERIC_INDUSTRY_PHRASES:
+                if pattern is _CN_COMPANY_TAIL_RE and _cn_company_tail_is_generic(m.group(0)):
                     continue
                 if kind == "phone":
                     g = m.group(0)
@@ -3330,11 +3501,9 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
         elif isinstance(v, dict):
             for key, item in v.items():
                 if key in {"input", "structured_input"} and isinstance(item, dict):
-                    yield from content_strings(item.get("subject"), False)
+                    yield from content_strings(item.get("subject"), True)
                     yield from content_strings(item.get("body"), True)
-                elif key == "subject":
-                    yield from content_strings(item, False)
-                elif key in {"body", "note"}:
+                elif key in {"subject", "body", "note"}:
                     yield from content_strings(item, True)
                 elif isinstance(item, (dict, list)):
                     yield from content_strings(item, allow_standalone)

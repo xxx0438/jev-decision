@@ -91,7 +91,7 @@ class ContextualNameDeidentificationTest(unittest.TestCase):
         db = self.dir / f"inq-{len(list(self.dir.iterdir()))}.db"
         conn = store.connect(str(db))
         try:
-            store.import_paste(conn, subject="probe", body=body, sender=sender, company="",
+            store.import_paste(conn, subject="RFQ", body=body, sender=sender, company="",
                                source_name="fictional_probe")
         finally:
             conn.close()

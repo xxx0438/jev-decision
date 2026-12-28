@@ -183,7 +183,7 @@ class SurnameLeakFollowupTest(unittest.TestCase):
         db = self.dir / f"inq-{len(list(self.dir.iterdir()))}.db"
         conn = store.connect(str(db))
         try:
-            store.import_paste(conn, subject="probe", body=body, sender=sender, company="", source_name="fictional")
+            store.import_paste(conn, subject="RFQ", body=body, sender=sender, company="", source_name="fictional")
         finally:
             conn.close()
         ce.agree(str(db), confirmed=True)
