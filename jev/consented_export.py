@@ -1869,6 +1869,22 @@ def _cn_company_is_generic(g: str) -> bool:
     )
 
 
+_CN_GENERIC_INDUSTRY_TERMS = (
+    "重型机械", "重型设备", "机械设备", "工程设备", "工程机械", "交通运输设备",
+    "运输设备", "精密机械", "数控设备", "注塑设备", "农业机械", "工业设备",
+    "自动化设备", "液压设备", "电气设备",
+)
+_CN_GENERIC_INDUSTRY_PREFIXES = (
+    "", "我们是", "我来自", "来自", "这里是", "我们需要", "需要", "我们采购", "采购", "我们生产", "生产", "我们提供",
+    "提供", "寻找", "我们寻找", "供应", "我们供应", "购买", "需要购买",
+)
+_CN_GENERIC_INDUSTRY_PHRASES = {
+    prefix + term
+    for prefix in _CN_GENERIC_INDUSTRY_PREFIXES
+    for term in _CN_GENERIC_INDUSTRY_TERMS
+}
+
+
 class Redactor:
     """Replace identifiers in text with the placeholders from the RFQ labeling spec."""
 
@@ -2234,13 +2250,28 @@ class Redactor:
         text = _CN_SELF_INTRO_RE.sub(cn_person, text)
 
         def cn_intro(m: "re.Match[str]") -> str:
-            if m.group(2).startswith("["):
+            if m.group(2).startswith("[") or m.group(2) in _CN_GENERIC_INDUSTRY_TERMS:
                 return m.group(0)
             self._count("[COMPANY]")
             return m.group(1) + "[COMPANY]"
 
         text = _CN_COMPANY_INTRO_RE.sub(cn_intro, text)
-        text = self._sub(_CN_COMPANY_TAIL_RE, text, "[COMPANY]")
+
+        def cn_company_tail(m: "re.Match[str]") -> str:
+            # Preserve only exact generic industry phrases. Named companies still go.
+            value = m.group(0)
+            if value in _CN_GENERIC_INDUSTRY_PHRASES:
+                return value
+            for verb in ("需要", "采购", "生产", "提供", "寻找", "供应", "购买"):
+                if verb in value:
+                    prefix, _, suffix = value.partition(verb)
+                    if suffix in _CN_GENERIC_INDUSTRY_TERMS and prefix in _additional_name_candidates(value):
+                        self._count("[PERSON]")
+                        return "[PERSON]" + verb + suffix
+            self._count("[COMPANY]")
+            return "[COMPANY]"
+
+        text = _CN_COMPANY_TAIL_RE.sub(cn_company_tail, text)
         # "[COMPANY]的李娜": the contact named right after their company.
         text = _CN_COMPANY_PERSON_RE.sub(cn_person, text)
         return text
@@ -2343,7 +2374,7 @@ class Redactor:
         text = self._known(text)
         text = self._adjacent_surnames(text)
         text = self._contextual_names(text)
-        return text
+        return _replace_remaining_names(self, text)
 
     def _extra_identifiers(self, text: str) -> str:
         def person_keep_label(m: "re.Match[str]") -> str:
@@ -2766,6 +2797,134 @@ _AMBIGUOUS_CN_COMMON = _CTX_CN_GENERIC | set(_CN_CITIES.split("|")) | set("""
 """.split())
 
 
+_INLINE_INITIAL_NAME_RE = re.compile(
+    rf"(?<![\w\[])(?P<full>[{_CTX_UP}][.．]?{_HS}+(?P<last>{_AMBIGUOUS_TITLE}))(?![\w\]])"
+)
+_SINGLE_CUED_SURNAME_RE = re.compile(
+    rf"(?<![\w])(?i:mentions|mentioned|spoke with|spoken with|talked with|talked to|"
+    rf"met with|met|asked|told|emailed|called|according to|thanks to|regarding)"
+    rf"{_HS}+(?P<name>{_AMBIGUOUS_TITLE})(?![\w\]])"
+)
+_LOWER_INLINE_NAME_RE = re.compile(
+    rf"(?<![\w\[])(?P<full>(?P<first>[{_CTX_LO}]{{2,}}|[A-Z]{{2,}}){_HS}+"
+    rf"(?P<last>[{_CTX_LO}]{{2,}}|[A-Z]{{2,}}))(?![\w\]])"
+)
+_CN_INLINE_NAME_RE = re.compile(
+    r"(?:(?P<cue>提到了|提到|提及|发给|转给|交给|寄给|告诉|通知了|通知|询问了|询问|"
+    r"拜访了|拜访|邀请了|邀请|见到了|见到|找到了|介绍了|介绍|代表|关于|由|和|与|跟|同)"
+    r"|(?P<start>^|[\r\n，,。；;！!？?：:\s\]】）)]))"
+    rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
+    r"(?=的(?:要求|意见|邮件|电话|请求|报价|图纸|订单|建议|回复|信息|地址|签名|团队|同事|公司|问题)"
+    r"|需要|负责|说明了|表示|要求|确认了|确认|回复了|回复|发送了|发来|寄来|提出|提到|说|"
+    r"已经|明天|今天|下周|先生|女士|经理|总|[\s，,。；;！!？?]|$)"
+)
+_CN_INLINE_STOP = _AMBIGUOUS_CN_COMMON | set("""
+我们 你们 他们 她们 客户 供应商 厂家 公司 工厂 部门 采购 销售 技术 财务 物流
+目前 现在 之前 之后 如果 因为 所以 但是 以及 或者 还有 其他 其它 这个 那个
+这些 那些 所有 全部 部分 相关 具体 详细 最新 最终 初步 双方 各方 对方
+黄金 白色 方向 方案 金额 金属 高峰 高压 高速 高温 周末 周期 夏天 夏季
+高强 高强度 马达 石材 石油 钢材 铝材 材料 设备 机械 工程 工程车 重型机械
+""".split())
+_LOWER_NAME_STOP = _AMBIGUOUS_COMMON | set("""
+the a an and or but of to in on at for with from by as is are was were be been
+this that these those it its we you they he she them our your their my me us
+will would can could should may might must do does did not no yes
+have has had get got make made use used need needs want wants
+please send sent quote quotes drawings drawing parts part steel
+somewhere here there today tomorrow yesterday also too
+mark marks marking up down out off over under again
+""".split())
+
+
+def _additional_name_candidates(text: str) -> List[str]:
+    """Additional inline names across capitalization and Chinese text."""
+    found: List[str] = []
+    masked = _PLACEHOLDER_RE.sub(lambda m: "\n", text)
+
+    for m in _INLINE_INITIAL_NAME_RE.finditer(masked):
+        full, last = m.group("full"), m.group("last")
+        if full[0] in {"A", "I"} and not full[1:2] in {".", "．"}:
+            continue
+        if last.casefold() not in _AMBIGUOUS_COMMON:
+            found.append(full)
+
+    lower_matches = (
+        m for start in re.finditer(rf"(?<![\w\[])[{_CTX_L}]", masked)
+        for m in [_LOWER_INLINE_NAME_RE.match(masked, start.start())]
+        if m is not None
+    )
+    for m in lower_matches:
+        first, last = m.group("first"), m.group("last")
+        if not ((first.islower() and last.islower()) or (first.isupper() and last.isupper())):
+            continue
+        low_first, low_last = first.casefold(), last.casefold()
+        if low_first not in _STANDALONE_GIVEN_NAMES:
+            continue
+        if low_last in _LOWER_NAME_STOP:
+            continue
+        # Common English words that are also given names need a preceding cue.
+        ambiguous_first = low_first in {
+            "will", "may", "mark", "bill", "grace", "hope", "faith", "joy", "rose",
+            "april", "june", "august", "frank", "dean", "jack", "art", "rich",
+        }
+        before = masked[:m.start()].casefold()
+        cued = re.search(
+            r"(?:mentions?|mentioned|mentioning|about|with|from|by|met|meet|spoke to|"
+            r"asked|told|named|regarding|and|or|for|to)\s+$", before
+        )
+        if ambiguous_first and not cued:
+            continue
+        if low_first in _AMBIGUOUS_COMMON and low_first not in _CTX_GIVEN_NAMES and not cued:
+            continue
+        found.append(m.group("full"))
+
+    for m in _SINGLE_CUED_SURNAME_RE.finditer(masked):
+        name = m.group("name")
+        if name.casefold() not in _AMBIGUOUS_COMMON and name.casefold() not in _STANDALONE_PLACES:
+            found.append(name)
+
+    for m in re.finditer(
+        rf"(?<![\w\[])(?P<name>{_AMBIGUOUS_TITLE})['’]s(?![\w])", masked
+    ):
+        name = m.group("name")
+        if name.casefold() not in _AMBIGUOUS_COMMON and name.casefold() not in _STANDALONE_PLACES:
+            found.append(name)
+
+    for m in _CN_INLINE_NAME_RE.finditer(masked):
+        if m.group("cue") is None and m.group("start") is None:
+            continue
+        name = m.group("name")
+        if name in _CN_INLINE_STOP or name in _CN_GENERIC_INDUSTRY_TERMS:
+            continue
+        if any(ch in name for ch in "厂库货品板料件司机设备"):
+            continue
+        if any(name.startswith(w) for w in (
+            "我们", "你们", "他们", "客户", "供应", "公司", "工厂", "目前", "现在",
+            "如果", "因为", "这个", "那个", "相关", "所有", "全部", "其他", "其它",
+            "方向", "方案", "金额", "金属", "黄金", "白色", "高压", "高速", "高温",
+            "周末", "周期", "报价", "订单", "图纸", "交期", "采购", "销售", "技术",
+        )):
+            continue
+        found.append(name)
+    return found
+
+
+def _uncertain_case_names(text: str) -> List[str]:
+    """Flag uncertain lowercase names after cues that commonly introduce a person."""
+    found: List[str] = []
+    # Unknown lowercase names after a verb that commonly introduces a person.
+    masked = _PLACEHOLDER_RE.sub("\n", text)
+    pattern = re.compile(
+        rf"(?<![\w])(?:mentions|mentioned|spoke with|talked with|met with|according to)"
+        rf"{_HS}+(?P<first>[{_CTX_LO}]{{2,}}){_HS}+(?P<last>[{_CTX_LO}]{{2,}})(?![\w\]])"
+    )
+    for m in pattern.finditer(masked):
+        first, last = m.group("first"), m.group("last")
+        if first not in _LOWER_NAME_STOP and last not in _LOWER_NAME_STOP:
+            found.append(first + " " + last)
+    return found
+
+
 def _ambiguous_name_residuals(text: str) -> List[str]:
     """Flag possible names that the redactor could not confidently remove.
 
@@ -2823,7 +2982,34 @@ def _ambiguous_name_residuals(text: str) -> List[str]:
         if first.casefold() in _AMBIGUOUS_COMMON and first.casefold() not in _CTX_GIVEN_NAMES:
             continue
         found.append(m.group("full"))
+    found.extend(_additional_name_candidates(text))
     return found
+
+
+def _replace_remaining_names(redactor: "Redactor", text: str) -> str:
+    candidates = sorted(set(_ambiguous_name_residuals(text)), key=lambda x: (-len(x), x))
+    if not candidates:
+        return text
+
+    def pattern(candidate: str) -> str:
+        if all("\u4e00" <= ch <= "\u9fff" for ch in candidate):
+            return re.escape(candidate)
+        return r"(?<![\w])" + re.escape(candidate) + r"(?![\w])"
+
+    combined = re.compile("|".join(pattern(c) for c in candidates))
+
+    def repl(m: "re.Match[str]") -> str:
+        redactor._count("[PERSON]")
+        return "[PERSON]"
+
+    out = []
+    pos = 0
+    for ph in _PLACEHOLDER_RE.finditer(text):
+        out.append(combined.sub(repl, text[pos:ph.start()]))
+        out.append(ph.group(0))
+        pos = ph.end()
+    out.append(combined.sub(repl, text[pos:]))
+    return "".join(out)
 
 
 def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[Dict[str, str]]:
@@ -2883,7 +3069,16 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                         for w in surnames_after
                     )
                 )
-                if not business_next_line:
+                ordinary_adverb = (
+                    m.group(0) == "[PERSON]"
+                    and len(surnames_after) == 1
+                    and surnames_after[0] in {
+                        "somewhere", "anywhere", "everywhere", "elsewhere",
+                        "yesterday", "tomorrow", "today", "recently", "again",
+                    }
+                    and following.strip() == surnames_after[0]
+                )
+                if not business_next_line and not ordinary_adverb:
                     add("person", s[m.start():m.end() + consumed])
             if m.group(0) == "[PERSON]":
                 bm = _SURNAME_BEFORE_RE.search(s[:m.end()])
@@ -2945,6 +3140,8 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                     continue
                 if pattern is _CN_COMPANY_RE and _cn_company_is_generic(m.group(0)):
                     continue
+                if pattern is _CN_COMPANY_TAIL_RE and m.group(0) in _CN_GENERIC_INDUSTRY_PHRASES:
+                    continue
                 if kind == "phone":
                     g = m.group(0)
                     if _digit_count(g) < 7 or _digit_count(g) > 16 or _DATE_LIKE_RE.match(g):
@@ -2999,6 +3196,27 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
         for placeholder, lit, pattern in known_patterns:
             if pattern.search(masked):
                 add("known_" + placeholder.strip("[]").lower(), lit)
+    # Lowercase and uppercase standalone values are ambiguous. Check user content,
+    # not system metadata such as "paste", "heuristic", or "unreviewed".
+    def content_strings(v: Any) -> Iterable[str]:
+        if isinstance(v, str):
+            yield v
+        elif isinstance(v, list):
+            for item in v:
+                yield from content_strings(item)
+        elif isinstance(v, dict):
+            for key, item in v.items():
+                if key in {"input", "structured_input"} and isinstance(item, dict):
+                    for field in ("subject", "body"):
+                        yield from content_strings(item.get(field))
+                elif key in {"subject", "body", "note"}:
+                    yield from content_strings(item)
+                elif isinstance(item, (dict, list)):
+                    yield from content_strings(item)
+
+    for content in content_strings(records):
+        for candidate in _uncertain_case_names(_ISO_TIMESTAMP_RE.sub(" ", content)):
+            add("possible_person", candidate)
     return found
 
 
