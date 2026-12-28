@@ -97,6 +97,13 @@ CASES = (
     ("from NOVAK", "from [PERSON]"),
     ("We got a quote from Peter Novak yesterday.", "We got a quote from [PERSON] yesterday."),
     ("The email from Novak is attached.", "The email from [PERSON] is attached."),
+    ("BUYER NOVAK ASKED FOR SAMPLES.", "BUYER [PERSON] ASKED FOR SAMPLES."),
+    ("问王强交期。", "问[PERSON]交期。"),
+    ("As Novak mentioned, we need 500 pcs.", "As [PERSON] mentioned, we need 500 pcs."),
+    ("We are P. Novak", "We are [PERSON]"),
+    ("Company: P. Novak", "Company: [PERSON]"),
+    ("We are Peter Novak", "We are [PERSON]"),
+    ("This is Peter Novak", "This is [PERSON]"),
 )
 
 INDUSTRIES = ("重型机械", "机械设备", "工程设备", "交通运输设备", "工程车")
@@ -161,6 +168,8 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
                 self.assertEqual(ce.Redactor().text(text), "[COMPANY]")
         self.assertEqual(ce.Redactor().text("from Acme Precision"), "from [COMPANY]")
         self.assertEqual(ce.Redactor().text("We are Acme Precision"), "We are [COMPANY]")
+        self.assertEqual(ce.Redactor().text("This is Acme Precision"), "This is [COMPANY]")
+        self.assertEqual(ce.Redactor().text("Company: Acme Precision"), "Company: [COMPANY]")
         red = ce.Redactor()
         red.add_known("重型机械", "[COMPANY]")
         self.assertEqual(red.text("重型机械"), "[COMPANY]")
@@ -218,6 +227,23 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             "麻烦采购看一下图纸。",
             "采购那边已经确认了。",
             "重型机械那边已经确认了。",
+            "from Heavy Equipment",
+            "from Shanghai",
+            "from CNC",
+            "from Germany",
+            "from Sheet Metal",
+            "from Spare Parts",
+            "from Injection Molding",
+            "请经理回复报价。",
+            "请工程师回复报价。",
+            "请联系我们。",
+            "请联系采购。",
+            "请采购回复报价。",
+            "问采购交期。",
+            "As mentioned, we need 500 pcs.",
+            "BUYER ASKED FOR SAMPLES.",
+            "This is urgent",
+            "This is CNC machining",
             "Contact [PERSON].", "[PERSON]",
         ):
             with self.subTest(text=text):

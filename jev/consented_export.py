@@ -579,7 +579,7 @@ _SURNAME_WORD_RE = re.compile(
 _LABEL_WORDS_NOT_SURNAME = {
     "contact", "contacts", "sender", "from", "attn", "attention", "name", "buyer", "cc", "fao",
     "subject", "email", "phone", "tel", "company",
-    "send", "sent", "give", "gave", "forward", "pass", "hand", "mail",
+    "send", "sent", "give", "gave", "forward", "pass", "hand", "mail", "as",
 }
 _SURNAME_BEFORE_RE = re.compile(
     r"(?<![\w\]])(?P<sur>[A-ZÀ-Þ][^\W\d_]*(?:['\u2019\-][^\W\d_]+)*)(?P<sep>,[ \t]*|[ \t]+|"
@@ -617,6 +617,7 @@ _NOT_SURNAME_EXTRA = {
     "suggested", "recommended", "forwarded", "answered", "responded", "helped", "checked",
     "ordered", "requested", "received", "ships", "shipped", "delivered", "quoted", "informed",
     "told", "asked", "did", "does", "done", "got", "gets", "went", "came", "comes", "goes",
+    "as",
     "auch", "nicht", "heute", "morgen", "gestern", "schon", "noch", "und", "oder", "aber",
     "hat", "ist", "wird", "kann", "mir", "uns", "das", "die", "der", "ein", "eine",
 }
@@ -940,7 +941,8 @@ _CN_SURNAME_TITLE_RE = re.compile(
     r"(?=负责|明天|今天|后天|说|来|会|将|已|要|请|您好|你好|电话|回复|，|,|。|：|:|\s|$)"
 )
 _CN_NOT_SURNAME_TITLE = {"员工", "技工", "开工", "完工", "施工", "人工", "加工", "木工", "电工", "焊工",
-                        "钳工", "总工", "民工", "劳工", "职工", "总总"}
+                        "钳工", "总工", "民工", "劳工", "职工", "总总", "请经理", "请工程师", "请工", "请总",
+                        "经理", "工程师"}
 _CN_ROLE_PAREN_RE = re.compile(
     r"(?<![\u4e00-\u9fff])([\u4e00-\u9fff]{2,3})(?=[（(](?:采购|销售|业务|经理|工程师|负责人|技术|项目|外贸|跟单)[）)])"
 )
@@ -1015,6 +1017,7 @@ _CTX_TOKEN_RE = re.compile(rf"{_CTX_WORD}|[{_CTX_UP}][.．]?|{_CTX_PARTICLE}")
 
 _CTX_LEAD_WORDS = set("""
 please thanks thank regards signed email e-mail mail also however then yesterday today tomorrow
+as
 yes no and but so if when after before now later meanwhile finally additionally otherwise
 dear hi hello hey bonjour merci kindly note update ps re fw fwd attn attention contact
 mr mrs ms miss dr monsieur madame mme mlle herr herrn frau
@@ -2285,6 +2288,17 @@ class Redactor:
         text = _NAME_FROM_DEPT_RE.sub(dept, text)
 
         def cn_person(m: "re.Match[str]") -> str:
+            name = m.group(2)
+            if (
+                name in _CN_NOT_PERSON
+                or name in _CN_INLINE_STOP
+                or name in _CN_GENERIC_INDUSTRY_TERMS
+                or name in {
+                    "我们", "你们", "他们", "她们", "客户", "采购", "销售", "技术", "财务", "物流",
+                    "经理", "工程师", "回复", "交期", "确认", "报价", "图纸", "样品", "订单",
+                }
+            ):
+                return m.group(0)
             self._count("[PERSON]")
             return m.group(1) + "[PERSON]"
 
@@ -2408,23 +2422,11 @@ class Redactor:
             cand = m.group(2)
             if cand.startswith("["):
                 return m.group(0)
-            if m.group(1).strip().casefold() in {"from", "this is"}:
-                im = re.fullmatch(
-                    rf"[{_CTX_UP}][.．](?:{_HS}*[{_CTX_UP}][.．])?{_HS}*(?P<last>{_AMBIGUOUS_TITLE}|{_AMBIGUOUS_ALLCAPS_WORD})",
-                    cand,
-                )
-                if im:
-                    last = im.group("last")
-                    if (
-                        last.casefold() not in _AMBIGUOUS_COMMON
-                        and last.casefold() not in _STANDALONE_PLACES
-                        and last not in _ALLCAPS_NON_NAME
-                    ):
-                        self._count("[PERSON]")
-                        return m.group(1) + "[PERSON]"
-                if _intro_candidate_is_person(cand):
-                    self._count("[PERSON]")
-                    return m.group(1) + "[PERSON]"
+            if _intro_candidate_is_person(cand) or _intro_candidate_is_initial_person(cand):
+                self._count("[PERSON]")
+                return m.group(1) + "[PERSON]"
+            if _intro_candidate_should_keep(cand):
+                return m.group(0)
             self._count("[COMPANY]")
             return m.group(1) + "[COMPANY]"
 
@@ -2508,11 +2510,17 @@ class Redactor:
         text = _CN_CITY_COMPANY_RE.sub(cn_company, text)
 
         def intro_person(m: "re.Match[str]") -> str:
-            words = [w.casefold() for w in m.group(2).split()]
+            cand = m.group(2)
+            words = [w.casefold() for w in cand.split()]
             if any(w in _NOT_PERSON_WORDS or w in _GENERIC_GREETING_WORDS or w in _NOT_SURNAME_EXTRA for w in words):
                 return m.group(0)
-            self._count("[PERSON]")
-            return m.group(1) + "[PERSON]"
+            if _intro_candidate_is_person(cand) or _intro_candidate_is_initial_person(cand):
+                self._count("[PERSON]")
+                return m.group(1) + "[PERSON]"
+            if _intro_candidate_should_keep(cand):
+                return m.group(0)
+            self._count("[COMPANY]")
+            return m.group(1) + "[COMPANY]"
 
         text = _SELF_INTRO_RE.sub(intro_person, text)
 
@@ -2784,7 +2792,10 @@ _ADJACENT_SURNAME_RE = re.compile(
 )
 _ADJACENT_HYPHEN_SURNAME_RE = re.compile(r"\[PERSON\]-[^\W\d_][^\W\d_']*\b")
 
-_CN_NOT_PERSON = {"报价", "谢谢", "负责", "采购", "我们", "你们", "一下", "确认", "回复"}
+_CN_NOT_PERSON = {
+    "报价", "谢谢", "负责", "采购", "我们", "你们", "他们", "她们", "一下", "确认", "回复",
+    "销售", "技术", "客户", "经理", "工程师", "交期", "图纸", "样品", "订单", "财务", "物流",
+}
 
 _KNOWN_STOPWORDS = {
     "sales", "team", "info", "office", "admin", "contact", "support", "buyer", "purchasing",
@@ -2892,7 +2903,7 @@ _WITH_OBJ_VERBS_LO = (
     r"follow(?:ed|ing)? up|sync(?:ed|ing)?|connect(?:ed|ing)?"
 )
 _ROLE_NOUN_CUES_LO = (
-    r"(?:my|our|the|their|your|his|her)" + _HS + r"+"
+    r"(?:(?:my|our|the|their|your|his|her)" + _HS + r"+)?"
     r"(?:(?:senior|lead|chief|head|project|sales|purchasing|procurement|sourcing|quality|"
     r"technical|account|service|support|application|production|operations|logistics|"
     r"supply" + _HS + r"+chain)" + _HS + r"+)?"
@@ -3015,7 +3026,7 @@ _CN_INLINE_NAME_RE = re.compile(
     r"|需要|负责|说明了|说明|解释|表示|要求|确认了|确认|回复了|回复|发送了|发来|寄来|提出|提到|说|"
     r"报价|看看|看下|看一下|查一下|核对|核实|审核|审批|评估|处理|安排|跟进|对接|联系|提供|准备|整理|"
     r"修改|更新|补充|通知|告知|协助|配合|支持|签字|签署|打样|出图|下单|发货|尽快|及时|直接|帮忙|把|将|给|"
-    r"已经|明天|今天|下周|先生|女士|经理|总|那边|这边|在吗|在么|在嘛|在不在|"
+    r"已经|明天|今天|下周|先生|女士|经理|总|那边|这边|在吗|在么|在嘛|在不在|交期|"
     r"[\s，,、。；;！!？?（(【\[]|$)"
 )
 _CN_SHI_ACTION_NAME_RE = re.compile(
@@ -3136,8 +3147,54 @@ def _accept_cued_latin_name(name: str) -> bool:
     return low not in _AMBIGUOUS_COMMON and low not in _STANDALONE_PLACES and low not in _LOWER_NAME_STOP
 
 
+_EN_GENERIC_INDUSTRY_PHRASES = {
+    "heavy equipment", "mechanical equipment", "engineering equipment",
+    "construction vehicles", "transportation equipment", "spare parts",
+    "injection molding", "injection moulding", "sheet metal", "business hours",
+    "heavy machinery", "mechanical parts", "engineering equipment",
+}
+
+
+def _intro_candidate_is_initial_person(cand: str) -> bool:
+    im = re.fullmatch(
+        rf"[{_CTX_UP}][.．](?:{_HS}*[{_CTX_UP}][.．])?{_HS}*(?P<last>{_AMBIGUOUS_TITLE}|{_AMBIGUOUS_ALLCAPS_WORD})",
+        cand,
+    )
+    if not im:
+        return False
+    last = im.group("last")
+    return (
+        last.casefold() not in _AMBIGUOUS_COMMON
+        and last.casefold() not in _STANDALONE_PLACES
+        and last not in _ALLCAPS_NON_NAME
+    )
+
+
+def _intro_candidate_should_keep(cand: str) -> bool:
+    """Keep places, acronyms, and generic industry phrases after from/this-is/we-are."""
+    value = " ".join(cand.split())
+    low = value.casefold()
+    if not value:
+        return False
+    if low in _STANDALONE_PLACES or low in _AMBIGUOUS_COMMON or low in _EN_GENERIC_INDUSTRY_PHRASES:
+        return True
+    if value in _ALLCAPS_NON_NAME or value.upper() in _ALLCAPS_NON_NAME:
+        return True
+    words = value.split()
+    if words and all(
+        w.casefold() in _AMBIGUOUS_COMMON
+        or w.casefold() in _STANDALONE_PLACES
+        or w.casefold() in _LOWER_NAME_STOP
+        or w in _ALLCAPS_NON_NAME
+        or w.upper() in _ALLCAPS_NON_NAME
+        for w in words
+    ):
+        return True
+    return False
+
+
 def _intro_candidate_is_person(cand: str) -> bool:
-    """True when a from/this-is candidate is a person name rather than a company."""
+    """True when an intro candidate is a person name rather than a company."""
     value = " ".join(cand.split())
     if not value or value.startswith("["):
         return False
@@ -3146,8 +3203,8 @@ def _intro_candidate_is_person(cand: str) -> bool:
         value,
     ):
         return False
-    if value.casefold() in _STANDALONE_PLACES or value.casefold() in _AMBIGUOUS_COMMON:
-        return False
+    if _intro_candidate_should_keep(value) or _intro_candidate_is_initial_person(value):
+        return _intro_candidate_is_initial_person(value)
     residuals = _ambiguous_name_residuals(value)
     return any(item.casefold() == value.casefold() or item in value for item in residuals)
 
@@ -3785,6 +3842,10 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                     words = [w.casefold() for w in m.group(gi).split()]
                     if any(w in _NOT_PERSON_WORDS or w in _GENERIC_GREETING_WORDS or w in _NOT_SURNAME_EXTRA for w in words):
                         continue
+                    if pattern is _SELF_INTRO_RE and not (
+                        _intro_candidate_is_person(m.group(2)) or _intro_candidate_is_initial_person(m.group(2))
+                    ):
+                        continue
                 add("company" if pattern is _CN_CITY_COMPANY_RE else "person", m.group(0))
         for m in _INLINE_SIGNOFF_NAME_RE.finditer(s):
             rest = m.group(2).strip()
@@ -3857,7 +3918,7 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
         for m in _COMPANY_INTRO_RE.finditer(s_no_ts):
             cue = m.group(1).strip().casefold()
             cand = m.group(2)
-            if cue in {"from", "this is"} and _intro_candidate_is_person(cand):
+            if _intro_candidate_is_person(cand) or _intro_candidate_is_initial_person(cand):
                 add("possible_person", cand)
         for placeholder, lit, pattern in known_patterns:
             if pattern.search(masked):
