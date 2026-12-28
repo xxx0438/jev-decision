@@ -344,7 +344,8 @@ _PERSON_CUE = (
     r"(?:sales|service|project|application|support|account)\s+(?:engineer|manager|representative|rep|contact)|"
     r"engineer|purchasing|procurement|cc|c\.c\.)"
     r"|(?:please\s+|kindly\s+)?(?:contact|ask|call|reach\s+out\s+to|reach|speak\s+(?:to|with)|talk\s+to|"
-    r"liaise\s+with|update|tell|inform|notify|let|remind|advise|ping|loop\s+in|copy|include|add|invite)"
+    r"liaise\s+with|update|tell|inform|notify|let|remind|advise|ping|loop\s+in|copy|include|add|invite|"
+    r"e-?mail|fax|bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc)"
     r"|(?:our|the)\s+buyer\s+is"
 )
 _PERSON_CUE_RE = re.compile(
@@ -450,7 +451,7 @@ _CN_MOBILE_RE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
 _GROUPED_PHONE_RE = re.compile(r"(?<![\w\-.])\(?\d{2,4}\)?[\s\-.]\d{2,4}(?:[\s\-.]\d{2,5}){1,3}(?![\w\-])")
 
 _PERSON_TITLE_RE = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Dr|Mx)\.?\s+[A-Z][\w'\-]+(?:\s+[A-Z][\w'\-]+)?")
-_CN_PERSON_TITLE_RE = re.compile(r"[\u4e00-\u9fff]{1,2}(?:先生|女士|小姐)")
+_CN_PERSON_TITLE_RE = re.compile(r"(?P<name>[\u4e00-\u9fff]{1,2})(?P<title>先生|女士|小姐)")
 _GREETING_NAME_RE = re.compile(
     r"\b((?:Dear|Hi|Hello|Hey)\s+)([A-Z][a-z'\-]+(?:\s+[A-Z][a-z'\-]+)?)(?=\s*[,，!.\n]|$)"
 )
@@ -583,8 +584,10 @@ _LABEL_WORDS_NOT_SURNAME = {
     "send", "sent", "give", "gave", "forward", "pass", "hand", "mail", "as",
     "let", "tell", "inform", "notify", "update", "kindly",
     "remind", "advise", "ping", "loop", "copy", "include", "add", "invite",
+    "thanks", "thank", "email", "fax", "bring", "introduce", "assign", "text", "wechat", "whatsapp",
+    "remove", "share", "help", "meet", "join", "forward", "bcc",
     "sales", "quality", "logistics", "production", "finance", "sourcing",
-    "engineering", "technical", "purchasing", "procurement", "service", "support",
+    "engineering", "technical", "purchasing", "procurement", "purchaser", "service", "support",
     "account", "operations", "manager", "engineer", "buyer",
     "warehouse", "shipping", "export", "import", "department", "control", "team", "office",
 }
@@ -1025,6 +1028,7 @@ _CTX_TOKEN_RE = re.compile(rf"{_CTX_WORD}|[{_CTX_UP}][.．]?|{_CTX_PARTICLE}")
 _CTX_LEAD_WORDS = set("""
 please thanks thank regards signed email e-mail mail also however then yesterday today tomorrow
 as let tell inform notify kindly update remind advise ping loop copy include add invite
+thanks thank email fax bring introduce assign text wechat whatsapp remove share help meet join forward bcc
 yes no and but so if when after before now later meanwhile finally additionally otherwise
 dear hi hello hey bonjour merci kindly note update ps re fw fwd attn attention contact
 mr mrs ms miss dr monsieur madame mme mlle herr herrn frau
@@ -1519,7 +1523,7 @@ def _standalone_full_name(text: str, start: int, end: int) -> bool:
 
 
 _STANDALONE_ROLES = set("""
-purchasing procurement purchase sales service support engineering engineer engineers
+purchasing procurement purchase purchaser sales service support engineering engineer engineers
 quality buying sourcing manager managers director directors representative rep
 assistant coordinator supervisor specialist technician officer owner founder ceo cto
 coo cfo president head lead chief executive general project account accounts
@@ -2305,7 +2309,7 @@ class Redactor:
                     "经理", "工程师", "回复", "交期", "确认", "报价", "图纸", "样品", "订单",
                     "已回复", "打电话", "发邮件", "发短信", "发传真", "发报价", "回电话", "拉进来", "加上", "已确认", "已打样", "什么时候",
                 }
-                or name.startswith(("已", "打", "要", "请", "发", "回", "拉", "加"))
+                or name.startswith(("已", "打", "要", "请", "发", "回", "拉", "加", "过", "来", "抄", "寄", "催", "等", "看", "转", "告", "提", "通"))
             ):
                 return m.group(0)
             self._count("[PERSON]")
@@ -2426,7 +2430,19 @@ class Redactor:
         text = self._sub(_ID_LABEL_RE, text, "[ID]")
         text = self._sub(_VAT_RE, text, "[ID]")
         text = self._sub(_PERSON_TITLE_RE, text, "[PERSON]")
-        text = self._sub(_CN_PERSON_TITLE_RE, text, "[PERSON]")
+        def cn_titled_person(m: "re.Match[str]") -> str:
+            name = m.group("name")
+            if (
+                name in _CN_NOT_PERSON
+                or name in _CN_INLINE_STOP
+                or name in _CN_GENERIC_INDUSTRY_TERMS
+                or name[0] not in _CTX_CN_SURNAMES
+            ):
+                return m.group(0)
+            self._count("[PERSON]")
+            return "[PERSON]" + m.group("title")
+
+        text = _CN_PERSON_TITLE_RE.sub(cn_titled_person, text)
 
         def greeting(m: "re.Match[str]") -> str:
             if m.group(2).lower() in _GENERIC_GREETING_WORDS:
@@ -2819,7 +2835,7 @@ _ADJACENT_HYPHEN_SURNAME_RE = re.compile(r"\[PERSON\]-[^\W\d_][^\W\d_']*\b")
 _CN_NOT_PERSON = {
     "报价", "谢谢", "负责", "采购", "我们", "你们", "他们", "她们", "一下", "确认", "回复",
     "销售", "技术", "客户", "经理", "工程师", "交期", "图纸", "样品", "订单", "财务", "物流",
-    "已回复", "打电话", "发邮件", "发短信", "发传真", "发报价", "回电话", "拉进来", "加上", "已确认", "已打样", "什么时候",
+    "已回复", "打电话", "发邮件", "发短信", "发传真", "发报价", "回电话", "拉进来", "加上", "过来", "抄送", "抄送上", "已确认", "已打样", "什么时候",
 }
 
 _KNOWN_STOPWORDS = {
@@ -2947,7 +2963,8 @@ _SINGLE_CUED_ALLCAPS_RE = re.compile(
     rf"MET WITH|MET|ASKED|TOLD|EMAILED|CALLED|CONTACT(?:ED|ING)?|ACCORDING TO|THANKS TO|COURTESY OF|REGARDING|"
     rf"(?:{_TO_OBJ_VERBS_UP}){_OBJ_TOKENS_LO}{_HS}+TO|"
     rf"(?:{_WITH_OBJ_VERBS_UP}){_OBJ_TOKENS_LO}{_HS}+WITH|"
-    rf"COPY(?:ING)?|COPIED|CC(?:'D|ED)?|ADD|INVITE|{_ROLE_NOUN_CUES_UP})"
+    rf"COPY(?:ING)?|COPIED|CC(?:'D|ED)?|ADD|INVITE|THANKS|THANK|EMAIL|FAX|BRING|INTRODUCE|"
+    rf"ASSIGN|TEXT|WECHAT|WHATSAPP|REMOVE|SHARE|HELP|MEET|JOIN|FORWARD|BCC|{_ROLE_NOUN_CUES_UP})"
     rf"{_HS}+(?P<name>[{_CTX_UP}]{{3,}}(?:[-'’ʼ][{_CTX_UP}]+)*)(?![\w\]])"
 )
 _CTX_PAST_UP = _CTX_PAST.upper().replace(r"\S", r"\s")
@@ -2995,6 +3012,7 @@ _SINGLE_CUED_SURNAME_RE = re.compile(
     rf"(?<![\w])(?i:mentions|mentioned|spoke with|spoken with|talked with|talked to|"
     rf"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|regarding|"
     rf"kindly update|please update|update|tell|inform|notify|let|remind|advise|ping|loop in|copy|include|add|invite|"
+    rf"thanks|thank|e-?mail|fax|bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc|"
     rf"(?:{_TO_OBJ_VERBS_LO}){_OBJ_TOKENS_LO}{_HS}+to|"
     rf"(?:{_WITH_OBJ_VERBS_LO}){_OBJ_TOKENS_LO}{_HS}+with|"
     rf"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|{_ROLE_NOUN_CUES_LO})"
@@ -3004,6 +3022,7 @@ _CUED_LATIN_CUES = (
     r"mentions|mentioned|spoke with|spoken with|talked with|talked to|"
     r"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|regarding|"
     r"kindly update|please update|update|tell|inform|notify|let|remind|advise|ping|loop in|copy|include|add|invite|"
+    r"thanks|thank|e-?mail|fax|bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc|"
     r"(?:" + _TO_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+to|"
     r"(?:" + _WITH_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+with|"
     r"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|"
@@ -3060,9 +3079,9 @@ _CN_INLINE_NAME_RE = re.compile(
     r"拜访了|拜访|邀请了|邀请|见到了|见到|找到了|介绍了|介绍|联系了|联系|抄送给|抄送|回复给|"
     r"代表|关于|由|麻烦问(?:一下|下)?|请问(?:一下|下)?|请教(?:一下|下)?|麻烦(?:一下|下)?|请(?:一下|下)?|"
     r"让(?:一下|下)?|叫(?:一下|下)?|帮(?:一下|下)?|替(?:一下|下)?|找(?:一下|下)?|"
-    r"问(?:一下|下)?|给|把|"
-    r"(?:客户|销售|采购|供应商|工厂|厂家|技术|质量|财务|物流|生产|工程|研发|人事|仓储|售后|市场|对方|他们|公司|车间)(?:部)?(?:那边)?(?:需要|要求|希望)?|"
-    r"[\u4e00-\u9fff]{1,3}(?:部|那边)|"
+    r"问(?:一下|下)?|给|把|告知|提醒|通知|催(?:一下|下)?|看看|看一下|等(?:一下|下)?|请转|转告|转|"
+    r"(?:客户|销售|采购|供应商|工厂|厂家|技术|质量|财务|物流|生产|工程|研发|人事|仓储|售后|市场|对方|他们|公司|车间|买家)(?:部)?(?:那边|这边)?(?:需要|要求|希望)?|"
+    r"[\u4e00-\u9fff]{1,3}(?:部|那边|这边)|"
     r"工程设备|机械设备|交通运输设备|重型机械|工程车|和|与|跟|同)"
     r"|(?P<start>^|[\r\n，,、。；;！!？?：:\s\]】）)]))"
     rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
@@ -3076,7 +3095,7 @@ _CN_INLINE_NAME_RE = re.compile(
     r"报价|看看|看下|看一下|查一下|核对|核实|审核|审批|评估|处理|安排|跟进|对接|联系|提供|准备|整理|"
     r"修改|更新|补充|通知|告知|协助|配合|支持|签字|签署|打样|出图|下单|发货|尽快|及时|直接|帮忙|把|将|给|"
     r"已经|已|明天|今天|下周|先生|女士|经理|总|那边|这边|在吗|在么|在嘛|在不在|交期|"
-    r"打电话|发|回|拉|加|什么时候|何时|"
+    r"打电话|发|回|拉|加|寄|抄送|电话|手机|座机|微信|过来|怎么说|怎么|什么时候|何时|"
     r"[\s，,、。；;！!？?（(【\[]|$)"
 )
 _CN_SHI_ACTION_NAME_RE = re.compile(
@@ -3089,7 +3108,7 @@ _CN_SHI_ACTION_NAME_RE = re.compile(
     r"|亲自)"
 )
 _CN_INLINE_STOP = _AMBIGUOUS_CN_COMMON | set("""
-我们 你们 他们 她们 客户 供应商 厂家 公司 工厂 部门 采购 销售 技术 财务 物流
+我们 你们 他们 她们 客户 供应商 厂家 公司 工厂 部门 采购 销售 技术 财务 物流 过来 抄送
 目前 现在 之前 之后 如果 因为 所以 但是 以及 或者 还有 其他 其它 这个 那个
 这些 那些 所有 全部 部分 相关 具体 详细 最新 最终 初步 双方 各方 对方
 黄金 白色 方向 方案 金额 金属 高峰 高压 高速 高温 周末 周期 夏天 夏季
@@ -3439,6 +3458,7 @@ _LOWER_PERSON_CUES = (
     r"mentions|mentioned|spoke with|spoken with|talked with|talked to|"
     r"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|"
     r"kindly update|please update|update|tell|inform|notify|let|remind|advise|ping|loop in|copy|include|add|invite|"
+    r"thanks|thank|e-?mail|fax|bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc|"
     r"(?:" + _TO_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+to|"
     r"(?:" + _WITH_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+with|"
     r"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|"
@@ -3915,6 +3935,15 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                     continue
                 if pattern is _CN_COMPANY_TAIL_RE and _cn_company_tail_is_generic(m.group(0)):
                     continue
+                if pattern is _CN_PERSON_TITLE_RE:
+                    name = m.group("name")
+                    if (
+                        name in _CN_NOT_PERSON
+                        or name in _CN_INLINE_STOP
+                        or name in _CN_GENERIC_INDUSTRY_TERMS
+                        or name[0] not in _CTX_CN_SURNAMES
+                    ):
+                        continue
                 if kind == "phone":
                     g = m.group(0)
                     if _digit_count(g) < 7 or _digit_count(g) > 16 or _DATE_LIKE_RE.match(g):
@@ -3958,7 +3987,7 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                         compact in _CN_NOT_PERSON
                         or compact in _CN_INLINE_STOP
                         or compact in _CN_GENERIC_INDUSTRY_TERMS
-                        or compact.startswith(("已", "打", "要", "请", "发", "回", "拉", "加"))
+                        or compact.startswith(("已", "打", "要", "请", "发", "回", "拉", "加", "过", "来", "抄", "寄", "催", "等", "看", "转", "告", "提", "通"))
                     ):
                         continue
                 # "Sender: unknown", "Sender: none": not a person.
