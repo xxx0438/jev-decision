@@ -25,11 +25,19 @@ CASES = (
     ("We spoke with Novak yesterday.", "We spoke with [PERSON] yesterday."),
     ("Zorbak Qelvin Veland", "[PERSON]"),
     ("Novak's drawing is attached.", "[PERSON]'s drawing is attached."),
+    ("ZORBAK QELVIN", "[PERSON]"),
+    ("王强和李娜都看过图纸。", "[PERSON]和[PERSON]都看过图纸。"),
+    ("图纸是王强画的。", "图纸是[PERSON]画的。"),
+    ("We received drawings, courtesy of Novak.", "We received drawings, courtesy of [PERSON]."),
 )
 
 UNCERTAIN = (
     "the document mentions zorbak qelvin somewhere.",
     "the report mentioned mirko veland yesterday.",
+    "zorbak qelvin",
+    "novak",
+    "yesterday zorbak qelvin sent the drawing.",
+    "We received drawings, courtesy of novak.",
 )
 
 INDUSTRIES = ("重型机械", "机械设备", "工程设备", "交通运输设备", "工程车")
@@ -78,6 +86,9 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             "CNC", "Injection Molding", "Sheet Metal", "Business Hours",
             "Germany", "China", "United States", "报价", "上海",
             "Please quote 500 pcs of steel brackets.",
+            "HEAVY EQUIPMENT", "SPARE PARTS", "RFQ", "steel brackets",
+            "We received drawings, courtesy of engineering.",
+            "our engineering team reviewed the specs.",
             "Contact [PERSON].", "[PERSON]",
         ):
             with self.subTest(text=text):

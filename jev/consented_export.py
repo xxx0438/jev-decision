@@ -2800,9 +2800,13 @@ _AMBIGUOUS_CN_COMMON = _CTX_CN_GENERIC | set(_CN_CITIES.split("|")) | set("""
 _INLINE_INITIAL_NAME_RE = re.compile(
     rf"(?<![\w\[])(?P<full>[{_CTX_UP}][.．]?{_HS}+(?P<last>{_AMBIGUOUS_TITLE}))(?![\w\]])"
 )
+_AMBIGUOUS_ALLCAPS_RE = re.compile(
+    rf"(?:[{_CTX_UP}][.．]?|[{_CTX_UP}]{{2,}}(?:[-'’ʼ][{_CTX_UP}]+)*)"
+    rf"(?:{_HS}+(?:[{_CTX_UP}][.．]?|[{_CTX_UP}]{{2,}}(?:[-'’ʼ][{_CTX_UP}]+)*)){{1,3}}"
+)
 _SINGLE_CUED_SURNAME_RE = re.compile(
     rf"(?<![\w])(?i:mentions|mentioned|spoke with|spoken with|talked with|talked to|"
-    rf"met with|met|asked|told|emailed|called|according to|thanks to|regarding)"
+    rf"met with|met|asked|told|emailed|called|according to|thanks to|courtesy of|regarding)"
     rf"{_HS}+(?P<name>{_AMBIGUOUS_TITLE})(?![\w\]])"
 )
 _LOWER_INLINE_NAME_RE = re.compile(
@@ -2814,9 +2818,19 @@ _CN_INLINE_NAME_RE = re.compile(
     r"拜访了|拜访|邀请了|邀请|见到了|见到|找到了|介绍了|介绍|代表|关于|由|和|与|跟|同)"
     r"|(?P<start>^|[\r\n，,。；;！!？?：:\s\]】）)]))"
     rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
-    r"(?=的(?:要求|意见|邮件|电话|请求|报价|图纸|订单|建议|回复|信息|地址|签名|团队|同事|公司|问题)"
+    rf"(?=的(?:要求|意见|邮件|电话|请求|报价|图纸|订单|建议|回复|信息|地址|签名|团队|同事|公司|问题)"
+    rf"|(?:和|与|跟|同)[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]"
+    r"|(?:都|也|已|已经|刚|刚刚|曾|曾经)?(?:看过|审过|审核过|确认过|签过|画过|做过|写过|发过|改过|"
+    r"见过|聊过|谈过|问过|找过|联系过|对接过|跟进过|处理过|负责过|提过|说过|买过|订过)"
     r"|需要|负责|说明了|表示|要求|确认了|确认|回复了|回复|发送了|发来|寄来|提出|提到|说|"
     r"已经|明天|今天|下周|先生|女士|经理|总|[\s，,。；;！!？?]|$)"
+)
+_CN_SHI_ACTION_NAME_RE = re.compile(
+    rf"(?:是|由|被|让|请|叫|帮|替)"
+    rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
+    r"(?=(?:画|绘|设计|做|写|编|编写|起草|整理|准备|提供|发|发送|寄|转|交|改|修改|"
+    r"审|审核|复核|检查|校对|确认|批准|签|签署|拍|测|算|建|提|提出|负责|对接|跟进|联系|安排|处理|带|买|订)的?"
+    r"|亲自)"
 )
 _CN_INLINE_STOP = _AMBIGUOUS_CN_COMMON | set("""
 我们 你们 他们 她们 客户 供应商 厂家 公司 工厂 部门 采购 销售 技术 财务 物流
@@ -2824,6 +2838,7 @@ _CN_INLINE_STOP = _AMBIGUOUS_CN_COMMON | set("""
 这些 那些 所有 全部 部分 相关 具体 详细 最新 最终 初步 双方 各方 对方
 黄金 白色 方向 方案 金额 金属 高峰 高压 高速 高温 周末 周期 夏天 夏季
 高强 高强度 马达 石材 石油 钢材 铝材 材料 设备 机械 工程 工程车 重型机械
+金加工 机加工 车加工 方钢 方管 方通 扁钢 圆钢 角钢 槽钢 工字钢 马口铁
 """.split())
 _LOWER_NAME_STOP = _AMBIGUOUS_COMMON | set("""
 the a an and or but of to in on at for with from by as is are was were be been
@@ -2833,6 +2848,21 @@ have has had get got make made use used need needs want wants
 please send sent quote quotes drawings drawing parts part steel
 somewhere here there today tomorrow yesterday also too
 mark marks marking up down out off over under again
+brackets bracket flanges flange bolts bolt nuts nut washers washer gears gear
+shafts shaft housings housing castings casting forgings forging stampings stamping
+valves valve pumps pump cylinders cylinder excavator excavators bulldozer crane cranes
+forklift loader truck trucks trailer trailers bearing bearings gasket gaskets
+seal seals pipe pipes tube tubes sheet sheets plate plates bar bars rod rods wire wires
+mold molds mould moulds die dies tooling fixture fixtures assembly assemblies
+component components material materials surface finish coating plating anodizing
+welding bending cutting turning milling drilling grinding polishing
+delivery leadtime schedule budget target asap fyi thanks regards attached enclosed
+below above details info information question questions request requests
+issue issues problem problems update updates status report reports file files
+document documents table list catalog catalogue brochure manual certificate certificates
+cert certs test testing inspection quality warranty service services support
+maintenance repair repairs replacement replacements spare spares engineering
+logistics warehouse freight customs export import standard custom oem odm
 """.split())
 
 
@@ -2870,7 +2900,7 @@ def _additional_name_candidates(text: str) -> List[str]:
         before = masked[:m.start()].casefold()
         cued = re.search(
             r"(?:mentions?|mentioned|mentioning|about|with|from|by|met|meet|spoke to|"
-            r"asked|told|named|regarding|and|or|for|to)\s+$", before
+            r"asked|told|named|courtesy of|regarding|and|or|for|to)\s+$", before
         )
         if ambiguous_first and not cued:
             continue
@@ -2890,38 +2920,107 @@ def _additional_name_candidates(text: str) -> List[str]:
         if name.casefold() not in _AMBIGUOUS_COMMON and name.casefold() not in _STANDALONE_PLACES:
             found.append(name)
 
-    for m in _CN_INLINE_NAME_RE.finditer(masked):
-        if m.group("cue") is None and m.group("start") is None:
-            continue
-        name = m.group("name")
+    def _accept_cn_inline(name: str) -> bool:
         if name in _CN_INLINE_STOP or name in _CN_GENERIC_INDUSTRY_TERMS:
-            continue
+            return False
         if any(ch in name for ch in "厂库货品板料件司机设备"):
-            continue
+            return False
         if any(name.startswith(w) for w in (
             "我们", "你们", "他们", "客户", "供应", "公司", "工厂", "目前", "现在",
             "如果", "因为", "这个", "那个", "相关", "所有", "全部", "其他", "其它",
             "方向", "方案", "金额", "金属", "黄金", "白色", "高压", "高速", "高温",
             "周末", "周期", "报价", "订单", "图纸", "交期", "采购", "销售", "技术",
         )):
+            return False
+        return True
+
+    for m in _CN_INLINE_NAME_RE.finditer(masked):
+        if m.group("cue") is None and m.group("start") is None:
             continue
-        found.append(name)
+        name = m.group("name")
+        if _accept_cn_inline(name):
+            found.append(name)
+
+    for m in _CN_SHI_ACTION_NAME_RE.finditer(masked):
+        name = m.group("name")
+        if _accept_cn_inline(name):
+            found.append(name)
     return found
 
 
-def _uncertain_case_names(text: str) -> List[str]:
-    """Flag uncertain lowercase names after cues that commonly introduce a person."""
+_LOWER_STANDALONE_RE = re.compile(
+    rf"[{_CTX_LO}]{{2,}}(?:[-'’ʼ][{_CTX_LO}]+)*"
+    rf"(?:{_HS}+[{_CTX_LO}]{{2,}}(?:[-'’ʼ][{_CTX_LO}]+)*){{0,2}}"
+)
+_LOWER_CUED_PAIR_RE = re.compile(
+    rf"(?<![\w])(?:mentions|mentioned|spoke with|spoken with|talked with|talked to|"
+    rf"met with|according to|courtesy of)"
+    rf"{_HS}+(?P<first>[{_CTX_LO}]{{2,}}){_HS}+(?P<last>[{_CTX_LO}]{{2,}})(?![\w\]])"
+)
+_LOWER_CUED_SINGLE_RE = re.compile(
+    rf"(?<![\w])(?:courtesy of|spoke with|spoken with|talked with|talked to|met with)"
+    rf"{_HS}+(?P<name>[{_CTX_LO}]{{2,}})(?![\w\]])"
+)
+_LOWER_ACTION_PAIR_RE = re.compile(
+    rf"(?<![\w\[])(?P<first>[{_CTX_LO}]{{2,}}){_HS}+(?P<last>[{_CTX_LO}]{{2,}})"
+    rf"(?={_HS}+(?:{_CTX_PAST}|{_CTX_PRESENT}|"
+    rf"(?:will|would|can|could|should|may|might|has|have|had){_HS}+(?:{_CTX_ACTION}|{_CTX_PAST}))\b)"
+)
+
+
+def _uncertain_case_names(text: str, *, include_standalone: bool = True) -> List[str]:
+    """Flag uncertain lowercase names in user content so uploads are blocked."""
     found: List[str] = []
-    # Unknown lowercase names after a verb that commonly introduces a person.
     masked = _PLACEHOLDER_RE.sub("\n", text)
-    pattern = re.compile(
-        rf"(?<![\w])(?:mentions|mentioned|spoke with|talked with|met with|according to)"
-        rf"{_HS}+(?P<first>[{_CTX_LO}]{{2,}}){_HS}+(?P<last>[{_CTX_LO}]{{2,}})(?![\w\]])"
-    )
-    for m in pattern.finditer(masked):
+
+    for m in _LOWER_CUED_PAIR_RE.finditer(masked):
         first, last = m.group("first"), m.group("last")
         if first not in _LOWER_NAME_STOP and last not in _LOWER_NAME_STOP:
             found.append(first + " " + last)
+
+    for m in _LOWER_CUED_SINGLE_RE.finditer(masked):
+        name = m.group("name")
+        if name not in _LOWER_NAME_STOP and name not in _STANDALONE_PLACES:
+            found.append(name)
+
+    for m in _LOWER_ACTION_PAIR_RE.finditer(masked):
+        first, last = m.group("first"), m.group("last")
+        if not ((len(first) >= 3 and len(last) >= 3) or first in _STANDALONE_GIVEN_NAMES):
+            continue
+        if (
+            first not in _LOWER_NAME_STOP
+            and last not in _LOWER_NAME_STOP
+            and first not in _STANDALONE_PLACES
+            and last not in _STANDALONE_PLACES
+        ):
+            found.append(first + " " + last)
+
+    if include_standalone:
+        for raw in re.split(r"[\r\n]+", masked):
+            a, b = _standalone_trim(raw, 0, len(raw))
+            seg = raw[a:b].strip()
+            if not seg or len(seg) > 80:
+                continue
+            if not _LOWER_STANDALONE_RE.fullmatch(seg):
+                continue
+            normalized = " ".join(seg.split())
+            if normalized in _STANDALONE_PLACES or normalized in _LOWER_NAME_STOP:
+                continue
+            words = normalized.split()
+            if any(len(w) < 3 for w in words):
+                continue
+            unknown = [
+                w for w in words
+                if w not in _LOWER_NAME_STOP
+                and w not in _STANDALONE_PLACES
+                and not all(p in _LOWER_NAME_STOP for p in re.split(r"[-'’ʼ]", w))
+            ]
+            if len(words) == 1:
+                if unknown:
+                    found.append(seg)
+            elif len(unknown) >= 2 or (words[0] in _STANDALONE_GIVEN_NAMES and unknown):
+                found.append(seg)
+
     return found
 
 
@@ -2967,6 +3066,30 @@ def _ambiguous_name_residuals(text: str) -> List[str]:
                 len(words) == 2 and len(words[0]) == 1 and unknown
             ) or (
                 len(words) >= 3 and any(len(w) == 1 for w in words[1:-1]) and unknown
+            ):
+                found.append(seg)
+            continue
+        if _AMBIGUOUS_ALLCAPS_RE.fullmatch(seg):
+            words = [w.rstrip(".．") for w in seg.split()]
+            if len(words[-1]) < 2:
+                continue
+            unknown = []
+            for w in words:
+                low = w.casefold()
+                if len(w) == 1:
+                    continue
+                pieces = re.split(r"[-'’ʼ]", low)
+                if low in _AMBIGUOUS_COMMON or all(p in _AMBIGUOUS_COMMON for p in pieces):
+                    continue
+                unknown.append(w)
+            has_wordlike = any(
+                len(w) >= 4 and any(ch in "AEIOUYÀÁÂÃÄÅÆÈÉÊËÌÍÎÏÒÓÔÕÖØÙÚÛÜÝ" for ch in w)
+                for w in unknown
+            )
+            if has_wordlike and (
+                len(unknown) >= 2
+                or (len(words) == 2 and len(words[0]) == 1 and unknown)
+                or (len(words) >= 3 and any(len(w) == 1 for w in words[1:-1]) and unknown)
             ):
                 found.append(seg)
 
@@ -3198,24 +3321,29 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                 add("known_" + placeholder.strip("[]").lower(), lit)
     # Lowercase and uppercase standalone values are ambiguous. Check user content,
     # not system metadata such as "paste", "heuristic", or "unreviewed".
-    def content_strings(v: Any) -> Iterable[str]:
+    def content_strings(v: Any, allow_standalone: bool = True) -> Iterable[Tuple[str, bool]]:
         if isinstance(v, str):
-            yield v
+            yield (v, allow_standalone)
         elif isinstance(v, list):
             for item in v:
-                yield from content_strings(item)
+                yield from content_strings(item, allow_standalone)
         elif isinstance(v, dict):
             for key, item in v.items():
                 if key in {"input", "structured_input"} and isinstance(item, dict):
-                    for field in ("subject", "body"):
-                        yield from content_strings(item.get(field))
-                elif key in {"subject", "body", "note"}:
-                    yield from content_strings(item)
+                    yield from content_strings(item.get("subject"), False)
+                    yield from content_strings(item.get("body"), True)
+                elif key == "subject":
+                    yield from content_strings(item, False)
+                elif key in {"body", "note"}:
+                    yield from content_strings(item, True)
                 elif isinstance(item, (dict, list)):
-                    yield from content_strings(item)
+                    yield from content_strings(item, allow_standalone)
 
-    for content in content_strings(records):
-        for candidate in _uncertain_case_names(_ISO_TIMESTAMP_RE.sub(" ", content)):
+    for content, allow_standalone in content_strings(records):
+        for candidate in _uncertain_case_names(
+            _ISO_TIMESTAMP_RE.sub(" ", content),
+            include_standalone=allow_standalone,
+        ):
             add("possible_person", candidate)
     return found
 
