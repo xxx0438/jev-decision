@@ -245,6 +245,9 @@ _ACCOUNT_LABEL_RE = re.compile(
     r"(?:account\s*(?:no\b\.?|number\b|#)|acct\.?\s*(?:no\b\.?)?|bank\s*account|账号|账户|帐号)\s*[:：#]?\s*[A-Z0-9][A-Z0-9\- ]{5,}[A-Z0-9]",
     re.IGNORECASE,
 )
+_AT_MENTION_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])@(?P<name>[" + "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤" + r"][\u4e00-\u9fff]{1,2}?|[A-Za-z][A-Za-z'\-]{1,30})"
+)
 _HANDLE_RE = re.compile(
     r"(?:skype|telegram|whatsapp|wechat|weixin|qq|微信)\s*(?:id)?\s*[:：]\s*\+?[A-Za-z0-9_.\-]{3,}",
     re.IGNORECASE,
@@ -345,8 +348,8 @@ _PERSON_CUE = (
     r"engineer|purchasing|procurement|cc|c\.c\.)"
     r"|(?:please\s+|kindly\s+)?(?:contact|ask|call|reach\s+out\s+to|reach|speak\s+(?:to|with)|talk\s+to|"
     r"liaise\s+with|update|tell|inform|notify|let|remind|advise|ping|loop\s+in|copy|include|add|invite|"
-    r"e-?mail|fax|sms|slack|dingtalk|ding\s*talk|teams|skype|telegram|signal|imessage|"
-    r"bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc)"
+    r"e-?mail|fax|sms|slack|dingtalk|ding\s*talk|teams|skype|telegram|signal|imessage|line|"
+    r"bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc|mention)"
     r"|(?:our|the)\s+buyer\s+is"
 )
 _PERSON_CUE_RE = re.compile(
@@ -411,7 +414,7 @@ _NOT_PERSON_WORDS = {
     "was", "has", "have", "had", "did", "does", "do", "could", "might", "must", "shall",
     "know", "knows",
     "meeting", "meetings", "call", "calls", "channel", "channels", "group", "groups",
-    "message", "messages", "chat", "chats",
+    "message", "messages", "chat", "chats", "item", "items",
 }
 
 def _fold(value: str) -> str:
@@ -588,6 +591,7 @@ _LABEL_WORDS_NOT_SURNAME = {
     "let", "tell", "inform", "notify", "update", "kindly",
     "remind", "advise", "ping", "loop", "copy", "include", "add", "invite",
     "thanks", "thank", "email", "fax", "sms", "slack", "dingtalk", "teams", "skype", "telegram", "signal", "imessage",
+    "line", "reach", "mention",
     "bring", "introduce", "assign", "text", "wechat", "whatsapp",
     "remove", "share", "help", "meet", "join", "forward", "bcc",
     "sales", "quality", "logistics", "production", "finance", "sourcing",
@@ -1032,7 +1036,7 @@ _CTX_TOKEN_RE = re.compile(rf"{_CTX_WORD}|[{_CTX_UP}][.．]?|{_CTX_PARTICLE}")
 _CTX_LEAD_WORDS = set("""
 please thanks thank regards signed email e-mail mail also however then yesterday today tomorrow
 as let tell inform notify kindly update remind advise ping loop copy include add invite
-thanks thank email fax sms slack dingtalk teams skype telegram signal imessage bring introduce assign text wechat whatsapp remove share help meet join forward bcc
+thanks thank email fax sms slack dingtalk teams skype telegram signal imessage line reach mention bring introduce assign text wechat whatsapp remove share help meet join forward bcc
 yes no and but so if when after before now later meanwhile finally additionally otherwise
 dear hi hello hey bonjour merci kindly note update ps re fw fwd attn attention contact
 mr mrs ms miss dr monsieur madame mme mlle herr herrn frau
@@ -2310,6 +2314,21 @@ class Redactor:
 
         text = _PERSON_LABEL_RE.sub(label_person, text)
 
+        def at_mention(m: "re.Match[str]") -> str:
+            name = m.group("name")
+            if name.casefold() in _NOT_PERSON_WORDS or name in _CN_INLINE_STOP or name in _CN_NOT_PERSON:
+                return m.group(0)
+            if all("\u4e00" <= ch <= "\u9fff" for ch in name):
+                if name[0] not in _CTX_CN_SURNAMES or name in _CN_GENERIC_INDUSTRY_TERMS:
+                    return m.group(0)
+            elif not _accept_cued_latin_name(name) and not name[:1].isupper():
+                if not _is_lower_name_word(name):
+                    return m.group(0)
+            self._count("[PERSON]")
+            return "@[PERSON]"
+
+        text = _AT_MENTION_RE.sub(at_mention, text)
+
         def dept(m: "re.Match[str]") -> str:
             words = [w.lower() for w in m.group(1).split()]
             if any(w in _NOT_PERSON_WORDS or w in _GENERIC_GREETING_WORDS for w in words):
@@ -2332,7 +2351,7 @@ class Redactor:
                     "经理", "工程师", "回复", "交期", "确认", "报价", "图纸", "样品", "订单",
                     "已回复", "打电话", "发邮件", "发短信", "发传真", "发报价", "回电话", "拉进来", "加上", "已确认", "已打样", "什么时候",
                 }
-                or name.startswith(("已", "打", "要", "请", "发", "回", "拉", "加", "过", "来", "抄", "寄", "催", "等", "看", "转", "告", "提", "通", "未", "没", "不"))
+                or name.startswith(("已", "打", "要", "请", "发", "回", "拉", "加", "过", "来", "抄", "寄", "催", "等", "看", "转", "告", "提", "通", "未", "没", "不", "留", "收"))
             ):
                 return m.group(0)
             self._count("[PERSON]")
@@ -2859,7 +2878,7 @@ _CN_NOT_PERSON = {
     "报价", "谢谢", "负责", "采购", "我们", "你们", "他们", "她们", "一下", "确认", "回复",
     "销售", "技术", "客户", "经理", "工程师", "交期", "图纸", "样品", "订单", "财务", "物流",
     "已回复", "打电话", "发邮件", "发短信", "发传真", "发报价", "回电话", "拉进来", "加上", "过来", "抄送", "抄送上", "已确认", "已打样", "什么时候",
-    "未接", "未回复", "没回复", "不回复", "未确认",
+    "未接", "未回复", "没回复", "不回复", "未确认", "留言", "收到", "你好",
 }
 
 _KNOWN_STOPWORDS = {
@@ -2988,8 +3007,8 @@ _SINGLE_CUED_ALLCAPS_RE = re.compile(
     rf"(?:{_TO_OBJ_VERBS_UP}){_OBJ_TOKENS_LO}{_HS}+TO|"
     rf"(?:{_WITH_OBJ_VERBS_UP}){_OBJ_TOKENS_LO}{_HS}+WITH|"
     rf"COPY(?:ING)?|COPIED|CC(?:'D|ED)?|ADD|INVITE|THANKS|THANK|EMAIL|FAX|BRING|INTRODUCE|"
-    rf"ASSIGN|TEXT|WECHAT|WHATSAPP|SMS|SLACK|DINGTALK|TEAMS|SKYPE|TELEGRAM|SIGNAL|IMESSAGE|"
-    rf"REMOVE|SHARE|HELP|MEET|JOIN|FORWARD|BCC|{_ROLE_NOUN_CUES_UP})"
+    rf"ASSIGN|TEXT|WECHAT|WHATSAPP|SMS|SLACK|DINGTALK|TEAMS|SKYPE|TELEGRAM|SIGNAL|IMESSAGE|LINE|"
+    rf"REACH|MENTION|REMOVE|SHARE|HELP|MEET|JOIN|FORWARD|BCC|{_ROLE_NOUN_CUES_UP})"
     rf"{_HS}+(?P<name>[{_CTX_UP}]{{3,}}(?:[-'’ʼ][{_CTX_UP}]+)*)(?![\w\]])"
 )
 _CTX_PAST_UP = _CTX_PAST.upper().replace(r"\S", r"\s")
@@ -3009,7 +3028,7 @@ _ALLCAPS_VOCATIVE_RE = re.compile(
 )
 _ALLCAPS_VOWELS = set("AEIOUYÀÁÂÃÄÅÆÈÉÊËÌÍÎÏÒÓÔÕÖØÙÚÛÜÝ")
 _ALLCAPS_NON_NAME = {
-    "ANSI", "ASME", "ASTM", "ROHS", "REACH", "NEMA", "OSHA", "EPDM", "HDPE", "LDPE",
+    "ANSI", "ASME", "ASTM", "ROHS", "REACH", "MENTION", "LINE", "NEMA", "OSHA", "EPDM", "HDPE", "LDPE",
     "UHMW", "PEEK", "PTFE", "DELRIN", "INCONEL", "MONEL", "HASTELLOY", "KOVAR", "INVAR",
     "ALUMINUM", "ALUMINIUM", "STAINLESS", "TITANIUM", "CARBON", "ALLOY", "BRASS", "BRONZE",
     "COPPER", "NICKEL", "CHROME", "STEEL", "IRON", "ZINC", "NYLON", "ACETAL", "TEFLON",
@@ -3037,8 +3056,8 @@ _SINGLE_CUED_SURNAME_RE = re.compile(
     rf"(?<![\w])(?i:mentions|mentioned|spoke with|spoken with|talked with|talked to|"
     rf"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|regarding|"
     rf"kindly update|please update|update|tell|inform|notify|let|remind|advise|ping|loop in|copy|include|add|invite|"
-    rf"thanks|thank|e-?mail|fax|sms|slack|dingtalk|ding\s*talk|teams|skype|telegram|signal|imessage|"
-    rf"bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc|"
+    rf"thanks|thank|e-?mail|fax|sms|slack|dingtalk|ding\s*talk|teams|skype|telegram|signal|imessage|line|"
+    rf"reach|mention|bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc|"
     rf"(?:{_TO_OBJ_VERBS_LO}){_OBJ_TOKENS_LO}{_HS}+to|"
     rf"(?:{_WITH_OBJ_VERBS_LO}){_OBJ_TOKENS_LO}{_HS}+with|"
     rf"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|{_ROLE_NOUN_CUES_LO})"
@@ -3048,8 +3067,8 @@ _CUED_LATIN_CUES = (
     r"mentions|mentioned|spoke with|spoken with|talked with|talked to|"
     r"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|regarding|"
     r"kindly update|please update|update|tell|inform|notify|let|remind|advise|ping|loop in|copy|include|add|invite|"
-    r"thanks|thank|e-?mail|fax|sms|slack|dingtalk|ding\s*talk|teams|skype|telegram|signal|imessage|"
-    r"bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc|"
+    r"thanks|thank|e-?mail|fax|sms|slack|dingtalk|ding\s*talk|teams|skype|telegram|signal|imessage|line|"
+    r"reach|mention|bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc|"
     r"(?:" + _TO_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+to|"
     r"(?:" + _WITH_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+with|"
     r"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|"
@@ -3107,7 +3126,8 @@ _CN_INLINE_NAME_RE = re.compile(
     r"代表|关于|由|麻烦问(?:一下|下)?|请问(?:一下|下)?|请教(?:一下|下)?|麻烦(?:一下|下)?|请(?:一下|下)?|"
     r"让(?:一下|下)?|叫(?:一下|下)?|帮(?:一下|下)?|替(?:一下|下)?|找(?:一下|下)?|"
     r"问(?:一下|下)?|给|把|告知|提醒|通知|催(?:一下|下)?|看看|看一下|等(?:一下|下)?|请转|转告|转|"
-    r"转发(?:一下|下)?|钉钉|企业微信|飞书|QQ|回一下|回|"
+    r"转发(?:一下|下)?|钉钉|企业微信|企微|飞书|QQ|微信|加微信|收到|你好|您好|据|回一下|回|"
+    r"(?i:whatsapp|wechat|line|dingtalk|teams|sms|slack)|"
     r"(?:客户|销售|采购|供应商|工厂|厂家|技术|质量|财务|物流|生产|工程|研发|人事|仓储|售后|市场|对方|他们|公司|车间|买家)(?:部)?(?:那边|这边)?(?:需要|要求|希望)?|"
     r"[\u4e00-\u9fff]{1,3}(?:部|那边|这边)|"
     r"工程设备|机械设备|交通运输设备|重型机械|工程车|和|与|跟|同)"
@@ -3124,6 +3144,7 @@ _CN_INLINE_NAME_RE = re.compile(
     r"修改|更新|补充|通知|告知|协助|配合|支持|签字|签署|打样|出图|下单|发货|尽快|及时|直接|帮忙|把|将|给|"
     r"已经|已|明天|今天|下周|先生|女士|经理|总|那边|这边|在吗|在么|在嘛|在不在|交期|"
     r"打电话|发|回|拉|加|寄|抄送|电话|手机|座机|微信|过来|怎么说|怎么|什么时候|何时|未|没|不|"
+    r"收到|你好|您好|留言|留个言|说|"
     r"[\s，,、。；;！!？?（(【\[]|$)"
 )
 _CN_SHI_ACTION_NAME_RE = re.compile(
@@ -3486,8 +3507,8 @@ _LOWER_PERSON_CUES = (
     r"mentions|mentioned|spoke with|spoken with|talked with|talked to|"
     r"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|"
     r"kindly update|please update|update|tell|inform|notify|let|remind|advise|ping|loop in|copy|include|add|invite|"
-    r"thanks|thank|e-?mail|fax|sms|slack|dingtalk|ding\s*talk|teams|skype|telegram|signal|imessage|"
-    r"bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc|"
+    r"thanks|thank|e-?mail|fax|sms|slack|dingtalk|ding\s*talk|teams|skype|telegram|signal|imessage|line|"
+    r"reach|mention|bring|introduce|assign|text|wechat|whatsapp|remove|share|help|meet|join|forward|bcc|"
     r"(?:" + _TO_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+to|"
     r"(?:" + _WITH_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+with|"
     r"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|"
@@ -3947,6 +3968,16 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                     ):
                         continue
                 add("company" if pattern is _CN_CITY_COMPANY_RE else "person", m.group(0))
+        for m in _AT_MENTION_RE.finditer(s):
+            name = m.group("name")
+            if name.startswith("[") or name in _CN_NOT_PERSON or name in _CN_INLINE_STOP:
+                continue
+            if all("\u4e00" <= ch <= "\u9fff" for ch in name):
+                if name[0] not in _CTX_CN_SURNAMES:
+                    continue
+            elif name.casefold() in _NOT_PERSON_WORDS:
+                continue
+            add("person", m.group(0))
         for m in _INLINE_SIGNOFF_NAME_RE.finditer(s):
             rest = m.group(2).strip()
             words = rest.replace(",", " ").split()
@@ -4018,7 +4049,7 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                         compact in _CN_NOT_PERSON
                         or compact in _CN_INLINE_STOP
                         or compact in _CN_GENERIC_INDUSTRY_TERMS
-                        or compact.startswith(("已", "打", "要", "请", "发", "回", "拉", "加", "过", "来", "抄", "寄", "催", "等", "看", "转", "告", "提", "通", "未", "没", "不"))
+                        or compact.startswith(("已", "打", "要", "请", "发", "回", "拉", "加", "过", "来", "抄", "寄", "催", "等", "看", "转", "告", "提", "通", "未", "没", "不", "留", "收"))
                     ):
                         continue
                 # "Sender: unknown", "Sender: none": not a person.
