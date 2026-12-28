@@ -2710,6 +2710,122 @@ def _residual_known_pattern(literal: str) -> "re.Pattern[str]":
     return re.compile(pat, re.IGNORECASE)
 
 
+_AMBIGUOUS_TITLE = rf"[{_CTX_UP}][{_CTX_LO}]+(?:[-'’ʼ][{_CTX_UP}]?[{_CTX_LO}]+)*"
+_AMBIGUOUS_LATIN_RE = re.compile(
+    rf"(?:[{_CTX_UP}][.．]?|{_AMBIGUOUS_TITLE})"
+    rf"(?:{_HS}+(?:[{_CTX_UP}][.．]?|{_AMBIGUOUS_TITLE})){{0,3}}"
+)
+_AMBIGUOUS_INLINE_RE = re.compile(
+    rf"(?<![\w\[])(?=(?P<full>(?P<first>{_AMBIGUOUS_TITLE}){_HS}+"
+    rf"(?:[{_CTX_UP}][.．]?{_HS}+)?(?P<last>{_AMBIGUOUS_TITLE})(?![\w\]])))"
+)
+_AMBIGUOUS_CN_RE = re.compile(rf"[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}")
+_AMBIGUOUS_COMMON = (
+    _CTX_GENERIC | _STANDALONE_BUSINESS | _NOT_SURNAME_EXTRA | _LABEL_WORDS_NOT_SURNAME
+    | _CTX_LEAD_WORDS | _STANDALONE_ROLES | _KNOWN_STOPWORDS
+    | set("""
+    dallas houston chicago toronto vancouver sydney melbourne munich hamburg paris guten tag morgen abend business hours hour end user users artificial intelligence urgent urgent-rfq rfq quote quotation quotes order orders pricing price prices
+    germany netherlands italy spain poland sweden switzerland austria czechia turkey
+    vietnam thailand singapore korea taiwan philippines indonesia pakistan bangladesh
+    egypt nigeria kenya morocco argentina chile colombia peru portugal ireland norway
+    denmark finland greece hungary romania ukraine russia iceland luxembourg
+    english chinese spanish german french japanese korean arabic russian
+    monday tuesday wednesday thursday friday saturday sunday
+    monday-friday tomorrow yesterday today tonight
+    open closed new old unknown none other others misc miscellaneous
+    draft drafts active inactive lost won negotiation negotiations qualified
+    unqualified prospect prospects lead leads decision proposal contract
+    agriculture aerospace automotive construction electronics energy manufacturing
+    transportation transport vehicles vehicle machinery mechanical
+    hello hi hey welcome sorry yes no okay ok
+    north south east west central domestic overseas local global
+    stainless titanium alloy alloys plastic plastics rubber nylon
+    prototype prototypes samples sample production mass
+    shipment shipments shipping shipping-info tracking tracking-info
+    payment payments invoice invoices receipt receipts
+    specifications specification specs requirements requirement
+    tolerance tolerances quantity quantities
+    please quote send need want
+    """.split())
+)
+_AMBIGUOUS_CN_COMMON = _CTX_CN_GENERIC | set(_CN_CITIES.split("|")) | set("""
+王宫 黄金 白色 白钢 黄铜 马达 马力 方向 方案 方式 方管 金额 金钱 金属 金融
+高峰 高压 高速 高温 高端 高温 周末 周期 周一 周二 周三 周四 周五 周六 周日
+夏天 夏季 龙门 龙头 林业 田地 石材 石油 石灰 石英 钢材 钢件 钢结构
+项目 程序 流程 车辆 车床 机器 机械 设备 工程 工程车 工程设备 机械设备
+重型机械 重型设备 交通运输 运输设备 备件 配件 零件 注塑 钣金 数控
+报价 询价 询盘 订单 交期 交货 发货 收货 付款 发票 合同 图纸 规格
+数量 价格 单价 总价 材料 材质 尺寸 公差 认证 质量 售后 维修 维护
+谢谢 感谢 您好 你好 收到 好的 可以 同意 确认 取消 完成 未完成
+中国 德国 美国 日本 韩国 法国 英国 意大利 印度 越南 泰国 马来西亚
+新加坡 加拿大 澳大利亚 巴西 墨西哥 俄罗斯 荷兰 西班牙 波兰
+林产品 林业 农业 食品 医药 医疗 能源 矿业 建筑 船舶 铁路 汽车
+方钢 钢管 钢板 铝材 铝板 铝合金 不锈钢 塑料 橡胶 玻璃 陶瓷
+附件 备注 说明 详情 其他 其它 未知 无 默认 普通 紧急 加急
+客户 供应商 厂家 工厂 公司 部门 采购 销售 技术 财务 物流
+""".split())
+
+
+def _ambiguous_name_residuals(text: str) -> List[str]:
+    """Flag possible names that the redactor could not confidently remove.
+
+    This only blocks sharing; it does not rewrite ambiguous business text.
+    """
+    found: List[str] = []
+    masked = _PLACEHOLDER_RE.sub(lambda m: "\n", text)
+    for raw in re.split(r"[\r\n,;，。；！？!?/|]+|(?<=[a-zà-öø-ÿ]{2})[.．](?=\s|$)", masked):
+        a, b = _standalone_trim(raw, 0, len(raw))
+        seg = raw[a:b].strip()
+        if not seg or len(seg) > 120:
+            continue
+        normalized = " ".join(seg.casefold().split())
+        if normalized in _STANDALONE_PLACES:
+            continue
+        if _AMBIGUOUS_CN_RE.fullmatch(seg):
+            if seg not in _AMBIGUOUS_CN_COMMON and not any(
+                ch in seg for ch in "厂库货品板料件司"
+            ):
+                found.append(seg)
+            continue
+        if _AMBIGUOUS_LATIN_RE.fullmatch(seg):
+            words = [w.rstrip(".．") for w in seg.split()]
+            if len(words[-1]) < 2:
+                continue
+            # A single unknown capitalized word may be a surname.
+            unknown = []
+            for i, w in enumerate(words):
+                low = w.casefold()
+                if len(w) == 1:
+                    continue
+                pieces = re.split(r"[-'’ʼ]", low)
+                if low in _AMBIGUOUS_COMMON or all(p in _AMBIGUOUS_COMMON for p in pieces):
+                    continue
+                unknown.append(w)
+            if len(words) == 1:
+                if unknown:
+                    found.append(seg)
+            elif len(unknown) >= 2 or (
+                len(words) == 2 and len(words[0]) == 1 and unknown
+            ) or (
+                len(words) >= 3 and any(len(w) == 1 for w in words[1:-1]) and unknown
+            ):
+                found.append(seg)
+
+    # Names embedded in a sentence: two adjacent capitalized words, neither of
+    # which is recognized as ordinary business vocabulary.
+    for m in _AMBIGUOUS_INLINE_RE.finditer(masked):
+        first, last = m.group("first"), m.group("last")
+        phrase = " ".join(m.group("full").casefold().split())
+        if phrase in _STANDALONE_PLACES:
+            continue
+        if last.casefold() in _AMBIGUOUS_COMMON:
+            continue
+        if first.casefold() in _AMBIGUOUS_COMMON and first.casefold() not in _CTX_GIVEN_NAMES:
+            continue
+        found.append(m.group("full"))
+    return found
+
+
 def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[Dict[str, str]]:
     """Look for identifiers left in exported records.
 
@@ -2878,6 +2994,8 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                 ):
                     continue  # "联系人：王 强": single-character tokens separated by a space
                 add(kind, m.group(0)[: m.group(0).rfind(toks[-1]) + len(toks[-1])] if toks[-1] in m.group(0) else m.group(0))
+        for candidate in _ambiguous_name_residuals(s_no_ts):
+            add("possible_person", candidate)
         for placeholder, lit, pattern in known_patterns:
             if pattern.search(masked):
                 add("known_" + placeholder.strip("[]").lower(), lit)
