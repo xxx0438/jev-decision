@@ -402,6 +402,11 @@ _NOT_PERSON_WORDS = {
     "follow", "follows", "following", "germany", "china", "europe", "usa", "from",
     "interested", "available", "ready", "looking", "waiting", "happy", "keen", "willing",
     "unable", "away", "busy", "unavailable", "located", "based", "new", "not", "also",
+    "asked", "reviewed", "sent", "confirmed", "replied", "requested", "wants", "needs",
+    "said", "wrote", "called", "emailed", "approved", "signed", "checked", "updated",
+    "forwarded", "provided", "submitted", "ordered", "created", "prepared", "handled",
+    "managed", "reported", "shared", "assigned", "recommended", "suggested",
+    "was", "has", "have", "had", "did", "does", "do", "could", "might", "must", "shall",
 }
 
 def _fold(value: str) -> str:
@@ -2399,8 +2404,23 @@ class Redactor:
         text = self._extra_identifiers(text)
 
         def intro(m: "re.Match[str]") -> str:
-            if m.group(2).startswith("["):
+            cand = m.group(2)
+            if cand.startswith("["):
                 return m.group(0)
+            if m.group(1).strip().casefold() in {"from", "this is"}:
+                im = re.fullmatch(
+                    rf"[{_CTX_UP}][.．](?:{_HS}*[{_CTX_UP}][.．])?{_HS}*(?P<last>{_AMBIGUOUS_TITLE}|{_AMBIGUOUS_ALLCAPS_WORD})",
+                    cand,
+                )
+                if im:
+                    last = im.group("last")
+                    if (
+                        last.casefold() not in _AMBIGUOUS_COMMON
+                        and last.casefold() not in _STANDALONE_PLACES
+                        and last not in _ALLCAPS_NON_NAME
+                    ):
+                        self._count("[PERSON]")
+                        return m.group(1) + "[PERSON]"
             self._count("[COMPANY]")
             return m.group(1) + "[COMPANY]"
 
@@ -2848,10 +2868,38 @@ _AMBIGUOUS_ALLCAPS_INLINE_RE = re.compile(
     rf"(?<![\w\[])(?=(?P<full>(?P<first>{_AMBIGUOUS_ALLCAPS_WORD}){_HS}+"
     rf"(?:[{_CTX_UP}][.．]?{_HS}+)?(?P<last>{_AMBIGUOUS_ALLCAPS_WORD})(?![\w\]])))"
 )
+_OBJ_TOKENS_LO = rf"(?:{_HS}+[\w'’\-]+){{0,6}}"
+_TO_OBJ_VERBS_LO = (
+    r"forward(?:ed|ing)?|send(?:ing)?|sent|pass(?:ed|ing)?|hand(?:ed|ing)?|"
+    r"give(?:n|ing)?|gave|email(?:ed|ing)?|mail(?:ed|ing)?|assign(?:ed|ing)?|"
+    r"route(?:d|ing)?|escalate(?:d|ing)?|copy(?:ing)?|copied|cc(?:'d|ed)?|"
+    r"reply(?:ing)?|replied|write|wrote|writing|return(?:ed|ing)?|submit(?:ted|ting)?|"
+    r"provide(?:d|ing)?|deliver(?:ed|ing)?|address(?:ed|ing)?"
+)
+_WITH_OBJ_VERBS_LO = (
+    r"share(?:d|ing)?|discuss(?:ed|ing)?|confirm(?:ed|ing)?|check(?:ed|ing)?|"
+    r"coordinate(?:d|ing)?|review(?:ed|ing)?|verify(?:ing)?|verified|clarify(?:ing)?|clarified|"
+    r"follow(?:ed|ing)? up|sync(?:ed|ing)?|connect(?:ed|ing)?"
+)
+_ROLE_NOUN_CUES_LO = (
+    r"(?:my|our|the|their|your|his|her)" + _HS + r"+"
+    r"(?:(?:senior|lead|chief|head|project|sales|purchasing|procurement|sourcing|quality|"
+    r"technical|account|service|support|application|production|operations|logistics|"
+    r"supply" + _HS + r"+chain)" + _HS + r"+)?"
+    r"(?:buyer|purchaser|contact(?:" + _HS + r"+person)?|colleague|engineer|manager|"
+    r"director|lead|specialist|coordinator|representative|rep|assistant|planner|"
+    r"supervisor|inspector|technician|designer|boss|founder|owner|partner)"
+    r"(?:" + _HS + r"+is)?"
+)
+_TO_OBJ_VERBS_UP = _TO_OBJ_VERBS_LO.upper()
+_WITH_OBJ_VERBS_UP = _WITH_OBJ_VERBS_LO.upper()
+_ROLE_NOUN_CUES_UP = _ROLE_NOUN_CUES_LO.replace(_HS, "__HS__").upper().replace("__HS__", _HS)
 _SINGLE_CUED_ALLCAPS_RE = re.compile(
     rf"(?<![\w])(?:MENTIONS|MENTIONED|SPOKE WITH|SPOKEN WITH|TALKED WITH|TALKED TO|"
-    rf"MET WITH|MET|ASKED|TOLD|EMAILED|CALLED|ACCORDING TO|THANKS TO|COURTESY OF|REGARDING|"
-    rf"FORWARD(?:ED|ING)? TO|SEND(?:ING)? TO|SENT TO|CC(?:ED)? TO|REPLY TO|REPLIED TO)"
+    rf"MET WITH|MET|ASKED|TOLD|EMAILED|CALLED|CONTACT(?:ED|ING)?|ACCORDING TO|THANKS TO|COURTESY OF|REGARDING|"
+    rf"(?:{_TO_OBJ_VERBS_UP}){_OBJ_TOKENS_LO}{_HS}+TO|"
+    rf"(?:{_WITH_OBJ_VERBS_UP}){_OBJ_TOKENS_LO}{_HS}+WITH|"
+    rf"COPY(?:ING)?|COPIED|CC(?:'D|ED)?|{_ROLE_NOUN_CUES_UP})"
     rf"{_HS}+(?P<name>[{_CTX_UP}]{{3,}}(?:[-'’ʼ][{_CTX_UP}]+)*)(?![\w\]])"
 )
 _CTX_PAST_UP = _CTX_PAST.upper().replace(r"\S", r"\s")
@@ -2897,7 +2945,10 @@ _ALLCAPS_NON_NAME = {
 }
 _SINGLE_CUED_SURNAME_RE = re.compile(
     rf"(?<![\w])(?i:mentions|mentioned|spoke with|spoken with|talked with|talked to|"
-    rf"met with|met|asked|told|emailed|called|according to|thanks to|courtesy of|regarding)"
+    rf"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|regarding|"
+    rf"(?:{_TO_OBJ_VERBS_LO}){_OBJ_TOKENS_LO}{_HS}+to|"
+    rf"(?:{_WITH_OBJ_VERBS_LO}){_OBJ_TOKENS_LO}{_HS}+with|"
+    rf"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|{_ROLE_NOUN_CUES_LO})"
     rf"{_HS}+(?P<name>{_AMBIGUOUS_TITLE})(?![\w\]])"
 )
 _LOWER_INLINE_NAME_RE = re.compile(
@@ -2907,7 +2958,7 @@ _LOWER_INLINE_NAME_RE = re.compile(
 _CN_INLINE_NAME_RE = re.compile(
     r"(?:(?P<cue>提到了|提到|提及|发给|转给|转交给|转交|交给|寄给|告诉|通知了|通知|询问了|询问|"
     r"拜访了|拜访|邀请了|邀请|见到了|见到|找到了|介绍了|介绍|联系了|联系|抄送给|抄送|回复给|"
-    r"代表|关于|由|和|与|跟|同)"
+    r"代表|关于|由|请|让|叫|帮|替|找|问|给|和|与|跟|同)"
     r"|(?P<start>^|[\r\n，,、。；;！!？?：:\s\]】）)]))"
     rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
     rf"(?=的(?:要求|意见|邮件|电话|请求|报价|图纸|订单|建议|回复|信息|地址|签名|团队|同事|公司|问题|"
@@ -2916,14 +2967,18 @@ _CN_INLINE_NAME_RE = re.compile(
     rf"|(?:和|与|跟|同|、)[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]"
     r"|(?:都|也|已|已经|刚|刚刚|曾|曾经)?(?:看过|审过|审核过|确认过|签过|画过|做过|写过|发过|改过|"
     r"见过|聊过|谈过|问过|找过|联系过|对接过|跟进过|处理过|负责过|提过|说过|买过|订过)"
-    r"|需要|负责|说明了|表示|要求|确认了|确认|回复了|回复|发送了|发来|寄来|提出|提到|说|"
+    r"|需要|负责|说明了|说明|解释|表示|要求|确认了|确认|回复了|回复|发送了|发来|寄来|提出|提到|说|"
+    r"报价|看看|看下|看一下|查一下|核对|核实|审核|审批|评估|处理|安排|跟进|对接|联系|提供|准备|整理|"
+    r"修改|更新|补充|通知|告知|协助|配合|支持|签字|签署|打样|出图|下单|发货|尽快|及时|直接|帮忙|把|将|给|"
     r"已经|明天|今天|下周|先生|女士|经理|总|[\s，,、。；;！!？?（(【\[]|$)"
 )
 _CN_SHI_ACTION_NAME_RE = re.compile(
     rf"(?:是|由|被|让|请|叫|帮|替)"
     rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
     r"(?=(?:画|绘|设计|做|写|编|编写|起草|整理|准备|提供|发|发送|寄|转|交|改|修改|"
-    r"审|审核|复核|检查|校对|确认|批准|签|签署|拍|测|算|建|提|提出|负责|对接|跟进|联系|安排|处理|带|买|订)的?"
+    r"审|审核|复核|检查|校对|确认|批准|签|签署|拍|测|算|建|提|提出|负责|对接|跟进|联系|安排|处理|带|买|订|"
+    r"回复|回|报价|报|看|查|核|核对|核实|评估|测试|检验|检测|验货|打样|出图|出价|下单|发货|出货|"
+    r"通知|告知|转告|解释|说明|补充|完善|更新|协调|沟通|配合|支持|协助|参与|参加|出席|主持|来|去|给|把|将)的?"
     r"|亲自)"
 )
 _CN_INLINE_STOP = _AMBIGUOUS_CN_COMMON | set("""
@@ -2933,6 +2988,9 @@ _CN_INLINE_STOP = _AMBIGUOUS_CN_COMMON | set("""
 黄金 白色 方向 方案 金额 金属 高峰 高压 高速 高温 周末 周期 夏天 夏季
 高强 高强度 马达 石材 石油 钢材 铝材 材料 设备 机械 工程 工程车 重型机械
 金加工 机加工 车加工 方钢 方管 方通 扁钢 圆钢 角钢 槽钢 工字钢 马口铁
+马上 付款 严格 严谨 严重 方便 陆续 任何 任务 任意 范围 余额 余量 程序 程度
+谢谢 顾问 顾客 毛重 毛坯 毛刺 孔径 孔位 何时 何处 高效 高清 高精度 白天
+许多 许可 万一 陈述 陈列
 """.split())
 _LOWER_NAME_STOP = _AMBIGUOUS_COMMON | set("""
 the a an and or but of to in on at for with from by as is are was were be been
@@ -3067,6 +3125,19 @@ def _additional_name_candidates(text: str) -> List[str]:
         name = m.group("name")
         if name.casefold() not in _AMBIGUOUS_COMMON and name.casefold() not in _STANDALONE_PLACES:
             found.append(name)
+            pos = m.end()
+            while True:
+                cm = re.match(
+                    rf"(?:{_HS}+(?:and|or|&){_HS}+|,{_HS}*(?:and{_HS}+)?)(?P<next>{_AMBIGUOUS_TITLE})(?![\w\]])",
+                    masked[pos:],
+                )
+                if not cm:
+                    break
+                nxt = cm.group("next")
+                if nxt.casefold() in _AMBIGUOUS_COMMON or nxt.casefold() in _STANDALONE_PLACES:
+                    break
+                found.append(nxt)
+                pos += cm.end()
 
     for m in _INLINE_ALLCAPS_INITIAL_RE.finditer(masked):
         full, last = m.group("full"), m.group("last")
@@ -3123,6 +3194,8 @@ def _additional_name_candidates(text: str) -> List[str]:
     def _accept_cn_inline(name: str) -> bool:
         if name in _CN_INLINE_STOP or name in _CN_GENERIC_INDUSTRY_TERMS:
             return False
+        if len(name) == 3 and (name[:2] in _CN_INLINE_STOP or name[2] in "后前中内的了过着"):
+            return False
         if any(ch in name for ch in "厂库货品板料件司机设备"):
             return False
         if any(name.startswith(w) for w in (
@@ -3154,13 +3227,11 @@ _LOWER_STANDALONE_RE = re.compile(
 )
 _LOWER_PERSON_CUES = (
     r"mentions|mentioned|spoke with|spoken with|talked with|talked to|"
-    r"met with|met|asked|told|emailed|called|according to|thanks to|courtesy of|"
-    r"forward(?:ed|ing)? to|send(?:ing)? to|sent to|cc(?:'d|ed)? to|copy(?:ing)? to|copied to|"
-    r"reply(?:ing)? to|replied to|assign(?:ed|ing)? to|pass(?:ed|ing)? to|hand(?:ed|ing)? to|"
-    r"route(?:d|ing)? to|escalate(?:d|ing)? to|reach(?:ed|ing)? out to|get(?:ting)? back to|"
-    r"write to|wrote to|check(?:ed|ing)? with|confirm(?:ed|ing)? with|coordinate(?:d|ing)? with|"
-    r"follow(?:ed|ing)? up with|share(?:d|ing)? with|discuss(?:ed|ing)? with|sync(?:ed|ing)? with|"
-    r"connect(?:ed|ing)? with|"
+    r"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|"
+    r"(?:" + _TO_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+to|"
+    r"(?:" + _WITH_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+with|"
+    r"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|"
+    + _ROLE_NOUN_CUES_LO + r"|"
     r"(?:note|message|email|mail|call|reply|letter|memo|update|feedback|comment|greeting|regards|"
     r"thanks|quote|drawing|file|request|inquiry|enquiry)" + _HS + r"+from|"
     r"(?:quoted|drawn|designed|checked|reviewed|approved|signed|prepared|written|sent|forwarded|"

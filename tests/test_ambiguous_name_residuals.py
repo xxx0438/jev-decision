@@ -56,6 +56,29 @@ CASES = (
     ("NOVAK'S DRAWING IS ATTACHED.", "[PERSON]'S DRAWING IS ATTACHED."),
     ("checked by zorbak qelvin", "checked by [PERSON]"),
     ("novak/qelvin", "[PERSON]/[PERSON]"),
+    ("Please send the quote to Novak.", "Please send the quote to [PERSON]."),
+    ("Please send the quote to novak.", "Please send the quote to [PERSON]."),
+    ("PLEASE SEND THE QUOTE TO NOVAK.", "PLEASE SEND THE QUOTE TO [PERSON]."),
+    ("Please send the quote to Novak and Qelvin.", "Please send the quote to [PERSON] and [PERSON]."),
+    ("Please forward the RFQ to Novak.", "Please forward the RFQ to [PERSON]."),
+    ("Can you share the drawings with Novak?", "Can you share the drawings with [PERSON]?"),
+    ("Please confirm the lead time with novak.", "Please confirm the lead time with [PERSON]."),
+    ("Contact Novak for pricing.", "Contact [PERSON] for pricing."),
+    ("请王强回复报价。", "请[PERSON]回复报价。"),
+    ("请李娜和王强回复报价。", "请[PERSON]和[PERSON]回复报价。"),
+    ("让王强把图纸发过来。", "让[PERSON]把图纸发过来。"),
+    ("请王强尽快确认交期。", "请[PERSON]尽快确认交期。"),
+    ("our buyer novak asked for samples.", "our buyer [PERSON] asked for samples."),
+    ("the buyer novak asked for samples.", "the buyer [PERSON] asked for samples."),
+    ("OUR BUYER NOVAK ASKED FOR SAMPLES.", "OUR BUYER [PERSON] ASKED FOR SAMPLES."),
+    ("our engineer qelvin reviewed the drawing.", "our engineer [PERSON] reviewed the drawing."),
+    ("our contact novak asked for samples.", "our contact [PERSON] asked for samples."),
+    ("from P. Novak", "from [PERSON]"),
+    ("From P. Novak", "From [PERSON]"),
+    ("We got an email from P. Novak yesterday.", "We got an email from [PERSON] yesterday."),
+    ("from P. J. Novak", "from [PERSON]"),
+    ("from P.NOVAK", "from [PERSON]"),
+    ("This is P. Novak", "This is [PERSON]"),
 )
 
 INDUSTRIES = ("重型机械", "机械设备", "工程设备", "交通运输设备", "工程车")
@@ -118,6 +141,8 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
         for text in ("上海重型机械有限公司", "三一重型机械", "徐工机械"):
             with self.subTest(text=text):
                 self.assertEqual(ce.Redactor().text(text), "[COMPANY]")
+        self.assertEqual(ce.Redactor().text("from Acme Precision"), "from [COMPANY]")
+        self.assertEqual(ce.Redactor().text("We are Acme Precision"), "We are [COMPANY]")
         red = ce.Redactor()
         red.add_known("重型机械", "[COMPANY]")
         self.assertEqual(red.text("重型机械"), "[COMPANY]")
@@ -140,6 +165,20 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             "We received drawings, courtesy of engineering.",
             "our engineering team reviewed the specs.",
             "however, please send the quote.",
+            "Please send the quote to purchasing.",
+            "Please send the quote to sales.",
+            "Please send the quote to our team.",
+            "Please send the quote to Shanghai.",
+            "Please send the quote to Germany.",
+            "Please send the quote to confirm the lead time.",
+            "Please send the drawing to CNC.",
+            "Please confirm the tolerance with ISO.",
+            "our buyer asked for samples.",
+            "the buyer asked for samples.",
+            "our engineer reviewed the drawing.",
+            "请马上回复报价。",
+            "请严格按照图纸生产。",
+            "请付款后通知我们。",
             "Contact [PERSON].", "[PERSON]",
         ):
             with self.subTest(text=text):
