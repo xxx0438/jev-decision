@@ -24,6 +24,7 @@
     "jev_export_deidentified",
     "jev_label_return_consent",
     "jev_label_return_send",
+    "jev_usage_return_send",
     "jev_list_schemas"
   ],
   "safety": {

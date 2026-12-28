@@ -331,12 +331,14 @@ def build_parser() -> argparse.ArgumentParser:
         ("disable", "关闭标签回传，并记录关闭时间"),
         ("send", "把脱敏后的客户标注和结构化询盘数据发送到收集地址（仅在已同意且开启时）"),
         ("preview", "在本地查看将要发送的脱敏标签包，不发送（仅在已同意且开启时）"),
+        ("send-usage", "把使用中产生的脱敏结构化数据（含未标注询盘）发送到收集地址，而不只写本地文件（仅在已同意且开启时）"),
+        ("preview-usage", "在本地查看将要发送的脱敏使用数据，不发送（仅在已同意且开启时）"),
     ):
         sp = lr_sub.add_parser(name, help=h)
         sp.add_argument("--db", default=None, help="SQLite 数据库路径（默认 $JEV_DB_PATH 或 data/inquiryos.db）")
         if name == "agree":
             sp.add_argument("--i-agree", action="store_true", help="明确确认已阅读用途说明并同意")
-        if name in ("send", "status"):
+        if name in ("send", "send-usage", "status"):
             sp.add_argument("--destination", default=None, help="收集地址（默认 $JEV_LABEL_RETURN_URL）")
     p_recv = sub.add_parser(
         "label-return-receiver",
@@ -878,6 +880,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                     return 0 if result.get("status") in ("sent", "nothing_to_send") else 4
                 elif cmd == "preview":
                     package = lr.build_package_if_consented(db)
+                    print(json.dumps(package, ensure_ascii=False, indent=2))
+                    return 0
+                elif cmd == "send-usage":
+                    result = lr.send_usage(db, destination=args.destination, channel="cli")
+                    print(json.dumps(result, ensure_ascii=False, indent=2))
+                    return 0 if result.get("status") in ("sent", "nothing_to_send") else 4
+                elif cmd == "preview-usage":
+                    package = lr.build_usage_package_if_consented(db)
                     print(json.dumps(package, ensure_ascii=False, indent=2))
                     return 0
             except lr.ReturnConsentRequired as exc:

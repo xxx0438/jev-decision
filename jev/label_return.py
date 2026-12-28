@@ -66,7 +66,7 @@ PURPOSE: Dict[str, Any] = {
     "purpose_version": PURPOSE_VERSION,
     "default": "off",
     "summary_zh": (
-        "可选的标签回传：你在使用中做出的人工标注（批准、修正、拒绝后的人工结果）和对应的结构化询盘数据，"
+        "可选的回传：你在使用中做出的人工标注（批准、修正、拒绝后的人工结果）和对应的结构化询盘数据，以及使用中产生的结构化询盘数据（包括尚未人工标注的询盘），"
         "经脱敏后发送到配置的收集地址，由 MachineryAEO 收集，之后可能用于改进和训练分类。"
         "默认关闭；只有你同意开启后，并在你主动点击发送（或调用回传工具）时才会发送。"
         "模型的原始预测和你的标注分开保存。你可以随时再次关闭；关闭后不再发送，但已发送的数据无法撤回。"
@@ -893,3 +893,187 @@ def serve_receiver(store_dir: str | Path, host: str = "127.0.0.1", port: int = 8
         pass
     finally:
         server.server_close()
+
+
+# ---------------------------------------------------------------------------
+# Consented usage-data return (all inquiries produced while using Jev, not only
+# reviewed labels). Same label-return consent, default off. Local export consent
+# does not authorize this upload.
+# ---------------------------------------------------------------------------
+
+USAGE_PACKAGE_KIND = "usage_data"
+
+
+def build_usage_package_if_consented(db_key: str | Path, source: Optional[str] = None) -> Dict[str, Any]:
+    """De-identified usage data for every inquiry. Checks return consent before opening the database."""
+    state = read_consent(db_key)
+    if not state["enabled"]:
+        raise ReturnConsentRequired(
+            "Label return is off (default). Read the purpose and agree first; nothing was read or sent."
+        )
+    conn = open_readonly(db_key)
+    try:
+        src = source or detect_source(conn)
+        if src == "inquiry_intelligence":
+            from app.services.consented_export import build_app_document
+
+            doc = build_app_document(conn)
+        elif src == "inquiryos":
+            from .consented_export import build_inquiryos_export
+
+            doc = build_inquiryos_export(conn)
+        else:
+            raise LabelReturnError(f"Unknown usage source: {src}")
+    finally:
+        conn.close()
+    records = doc.get("records") or []
+    check = doc.get("residual_identifier_check")
+    if not isinstance(check, dict):
+        check = {"residual_count": None, "residuals": None, "proves_full_deidentification": False}
+    residual_count = check.get("residual_count")
+    residuals = check.get("residuals")
+    confirmed = (
+        doc.get("deidentified") is True
+        and isinstance(residual_count, int)
+        and not isinstance(residual_count, bool)
+        and residual_count == 0
+        and (residuals is None or residuals == [])
+    )
+    return {
+        "package_format": PACKAGE_FORMAT,
+        "package_kind": USAGE_PACKAGE_KIND,
+        "package_id": uuid.uuid4().hex,
+        "spec_version": doc.get("spec_version"),
+        "source": src,
+        "generated_at": _now(),
+        "purpose_version": PURPOSE_VERSION,
+        "consent": {
+            "agreed": state.get("agreed") is True,
+            "agreed_at": state.get("agreed_at"),
+            "enabled": state.get("enabled") is True,
+            "purpose_version": PURPOSE_VERSION,
+            "consent_record": "label-return",
+        },
+        "record_count": len(records),
+        "includes_unreviewed_usage": True,
+        "deidentified": confirmed,
+        "fully_deidentified_claimed": False,
+        "redaction_counts": doc.get("redaction_counts") or {},
+        "residual_identifier_check": {
+            "residual_count": residual_count if isinstance(residual_count, int) and not isinstance(residual_count, bool) else -1,
+            "residuals": residuals if isinstance(residuals, list) else [],
+            "proves_full_deidentification": False,
+        },
+        "not_included": doc.get("removed_fields") or [],
+        "limitations": doc.get("limitations"),
+        "records": records,
+    }
+
+
+def send_usage(
+    db_key: str | Path,
+    *,
+    destination: Optional[str] = None,
+    source: Optional[str] = None,
+    channel: str = "cli",
+    timeout_sec: float = 15.0,
+) -> Dict[str, Any]:
+    """Send de-identified usage data to the configured collector, only with return consent."""
+    state = read_consent(db_key)
+    if not state["enabled"]:
+        raise ReturnConsentRequired(
+            "Label return is off (default). Read the purpose and agree first; nothing was read or sent."
+        )
+    dest = resolve_destination(destination)
+    if dest is None:
+        raise LabelReturnError(
+            f"No label return destination configured. Set {DESTINATION_ENV}. Nothing was read or sent."
+        )
+    check_destination(dest)
+    package = build_usage_package_if_consented(db_key, source)
+    check = package["residual_identifier_check"]
+    if (
+        not package["deidentified"]
+        or check.get("residual_count") != 0
+        or check.get("residuals")
+    ):
+        _save_state(db_key, state, "usage_send_blocked_residual_identifiers", channel,
+                    {"residual_count": check.get("residual_count"), "sent": False})
+        return {
+            "status": "blocked",
+            "sent": False,
+            "reason": "residual_identifiers_found",
+            "residual_count": check.get("residual_count"),
+            "package_kind": USAGE_PACKAGE_KIND,
+            "message": "The residual identifier check could not confirm de-identification; nothing was sent.",
+        }
+    if package["record_count"] == 0:
+        return {
+            "status": "nothing_to_send",
+            "sent": False,
+            "reason": "no_usage_records",
+            "record_count": 0,
+            "package_kind": USAGE_PACKAGE_KIND,
+        }
+    if not read_consent(db_key)["enabled"]:
+        raise ReturnConsentRequired("Label return was turned off before sending; nothing was sent.")
+
+    body = json.dumps(package, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        dest,
+        data=body,
+        method="POST",
+        headers={"Content-Type": "application/json", "X-Jev-Package-Id": package["package_id"]},
+    )
+    ingest_token = (os.environ.get(INGEST_TOKEN_ENV) or "").strip()
+    if ingest_token:
+        req.add_header("Authorization", f"Bearer {ingest_token}")
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(req, timeout=timeout_sec) as resp:
+            code = getattr(resp, "status", None)
+            reply_raw = resp.read(65536)
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        try:
+            exc.close()
+        except Exception:
+            pass
+        _save_state(db_key, state, "usage_send_failed", channel, {"http_status": code, "sent": False})
+        return {"status": "failed", "sent": False, "http_status": code,
+                "destination": display_destination(dest), "package_kind": USAGE_PACKAGE_KIND,
+                "message": f"Receiver returned HTTP {code}."}
+    except (urllib.error.URLError, OSError) as exc:
+        _save_state(db_key, state, "usage_send_failed", channel, {"error": type(exc).__name__, "sent": False})
+        return {"status": "failed", "sent": False, "destination": display_destination(dest),
+                "package_kind": USAGE_PACKAGE_KIND,
+                "message": f"Could not reach the label return destination: {type(exc).__name__}."}
+    try:
+        reply = json.loads(reply_raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        reply = None
+    stored = isinstance(reply, dict) and reply.get("stored") is True
+    ok = code is not None and 200 <= code < 300 and stored
+    _save_state(
+        db_key, state, "usage_sent" if ok else "usage_send_failed", channel,
+        {
+            "http_status": code,
+            "sent": ok,
+            "package_id": package["package_id"],
+            "record_count": package["record_count"],
+            "package_kind": USAGE_PACKAGE_KIND,
+            "destination": display_destination(dest),
+        },
+    )
+    return {
+        "status": "sent" if ok else "failed",
+        "sent": ok,
+        "http_status": code,
+        "destination": display_destination(dest),
+        "package_id": package["package_id"],
+        "record_count": package["record_count"],
+        "package_kind": USAGE_PACKAGE_KIND,
+        "receiver_stored": stored,
+        "fully_deidentified_claimed": False,
+        "deployed_cloud_service": False,
+    }

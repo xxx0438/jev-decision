@@ -27,6 +27,7 @@ import re
 import sqlite3
 import stat
 import tempfile
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -268,15 +269,43 @@ _STREET_RE = re.compile(
     r"\b\d{1,5}[A-Za-z]?\s+(?:[A-Z][A-Za-z.\-]*\s+){1,4}(?:Street|St\.?|Road|Rd\.?|Avenue|Ave\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Drive|Dr\.?)\b[^\n,;]*",
 )
 _CN_ADDRESS_RE = re.compile(
-    r"(?:[\u4e00-\u9fff]{2,}(?:省|自治区))?\s*[\u4e00-\u9fff]{2,}市\s*(?:[\u4e00-\u9fff\d]{1,8}(?:区|县|镇)\s*)?"
+    r"(?:[\u4e00-\u9fff]{2,}市)?[\u4e00-\u9fff]{1,8}(?:区|县)[\u4e00-\u9fff]{1,10}(?:街道|镇|乡)[\u4e00-\u9fff]{1,10}(?:社区|村|小区)"
+    r"|(?:[\u4e00-\u9fff]{2,}(?:省|自治区))?\s*[\u4e00-\u9fff]{2,}市\s*(?:[\u4e00-\u9fff\d]{1,8}(?:区|县|镇)\s*)?"
     r"[\u4e00-\u9fff\d]{0,12}?(?:路|街|道|巷|大道)\s*\d*\s*(?:号|弄)?"
     r"(?:\s*\d+\s*(?:号楼|栋|幢|座|楼|层|室|单元))*"
     r"|[\u4e00-\u9fff]{2,}(?:区|县)\s*[\u4e00-\u9fff\d]{1,12}(?:路|街|道|巷|大道)\s*\d+\s*号?(?:\s*\d+\s*(?:号楼|栋|楼|层|室))*"
 )
-_POSTCODE_LABEL_RE = re.compile(r"(?:zip|postal\s*code|postcode|邮编)\s*[:：]?\s*[A-Z0-9\- ]{3,10}", re.IGNORECASE)
+_POSTCODE_LABEL_RE = re.compile(
+    r"(?:zip|postal\s*code|postcode|邮编)\s*[:：]?\s*[A-Z0-9\- ]{3,10}"
+    r"|\bPLZ\.?\s*[:：]?\s*\d{4,5}\b"
+    r"|(?<![\w\-])(?<!quantity )(?<!qty )(?<!order )\d{5},\s*(?!(?:pieces|pcs|units|sets|items|parts)\b)[A-ZÄÖÜ][a-zäöüß\-]+\b",
+    re.IGNORECASE,
+)
+_OBF_AT = (
+    r"(?:\(\s*(?:at|ät)\s*\)|\[\s*(?:at|ät)\s*\]|\{\s*(?:at|ät)\s*\}|<\s*(?:at|ät)\s*>"
+    r"|（\s*(?:at|ät)\s*）|【\s*(?:at|ät)\s*】|\s+(?:at|ät)\s+|\s*[@＠]\s*)"
+)
+_OBF_DOT = (
+    r"(?:\(\s*dot\s*\)|\[\s*dot\s*\]|\{\s*dot\s*\}|<\s*dot\s*>|（\s*dot\s*）|【\s*dot\s*】"
+    r"|\s+dot\s+|\(\s*punkt\s*\)|\[\s*punkt\s*\]|\s*[.．]\s*)"
+)
+_OBF_AT_BRACKETED = (
+    r"(?:\(\s*(?:at|ät|[aA])\s*\)|\[\s*(?:at|ät|[aA])\s*\]|\{\s*(?:at|ät|[aA])\s*\}|<\s*(?:at|ät|[aA])\s*>"
+    r"|（\s*(?:at|ät|[aA])\s*）|【\s*(?:at|ät|[aA])\s*】|\s*[@＠#]\s*)"
+)
+_OBF_AT_BARE = r"(?:\s+(?:at|ät)\s+)"
+# Words that come before " at " in ordinary sentences ("Look at example dot com").
+_OBF_NOT_LOCAL = (
+    r"(?!(?:look|looking|see|check|arrive|arrived|arriving|meet|meeting|start|starts|starting|begin|"
+    r"available|stay|staying|work|working|stop|aim|aimed|glance|view|views)\s+at\s)"
+)
 _OBFUSCATED_EMAIL_RE = re.compile(
-    r"(?<![\w.])[A-Za-z0-9._%+\-]+\s*(?:\(\s*at\s*\)|\[\s*at\s*\]|\{\s*at\s*\}|<\s*at\s*>|\s+at\s+)"
-    r"\s*[A-Za-z0-9\-]+(?:\s*(?:\(\s*dot\s*\)|\[\s*dot\s*\]|\{\s*dot\s*\}|<\s*dot\s*>|\s+dot\s+|\.)\s*[A-Za-z0-9\-]+)+",
+    # Needs at least one obfuscation marker or spacing, so plain emails stay with _EMAIL_RE.
+    # The local part may already be [PERSON] when a known first name was replaced earlier.
+    r"(?<![\w.\[])" + _OBF_NOT_LOCAL + r"(?:\[PERSON\]|[A-Za-z0-9._%+\-]+)"
+    r"(?:\s*" + _OBF_AT_BRACKETED + r"\s*[A-Za-z0-9\-]+(?:\s*" + _OBF_DOT + r"\s*[A-Za-z0-9\-]+)+"
+    r"|\s*" + _OBF_AT_BARE + r"\s*[A-Za-z0-9\-]+(?:\s*" + _OBF_DOT + r"\s*[A-Za-z0-9\-]+)+"
+    r"|\s*@\s*[A-Za-z0-9\-]+(?:\s*" + _OBF_DOT + r"\s*[A-Za-z0-9\-]+)+)",
     re.IGNORECASE,
 )
 _DE_STREET_RE = re.compile(
@@ -292,26 +321,55 @@ _POSTCODE_CITY_RE = re.compile(
 _LOCAL_PHONE_RE = re.compile(r"(?<![\w\-.+])\(?0\d{1,4}\)?[\s\-.]?\d{3,4}[\s\-.]?\d{3,8}(?:[\s\-.]?\d{2,5})?(?![\w\-])")
 _SIGNOFF_TAIL_RE = re.compile(
     r"(?:^|[\s,，.!?！？;；])(?:--\s*|best regards|kind regards|warm regards|regards|best wishes|best|"
-    r"thanks(?:\s+and\s+regards)?|thank you|many thanks|sincerely(?:\s+yours)?|cheers|"
+    r"thanks(?:\s*(?:and|&)\s*regards)?|thank you|many thanks|sincerely(?:\s+yours)?|cheers|"
+    r"yours\s+(?:faithfully|sincerely|truly)|br|"
     r"mit freundlichen gr(?:ü|u)(?:ß|ss)en|顺祝商祺|此致|祝好)\s*[,，!！.]?\s*$",
     re.IGNORECASE,
 )
 _VAT_RE = re.compile(
-    r"\b(?:VAT|USt-?IdNr\.?|tax\s*id|TIN|EIN)\s*(?:no\.?|number|id|reg\.?|registration)?\s*[:：#]?\s*(?:[A-Z]{2}\s?)?\d[A-Z0-9\-/]{4,}"
+    r"\b(?:VAT|USt[\s.\-]*Id(?:Nr)?\.?|UID|MwSt|BTW|TVA|tax\s*id|TIN|EIN)\s*[-/]?\s*(?:nr\.?|no\.?|number|id|reg\.?|registration)?\s*[:：#]?\s*(?:is\s+|lautet\s+)?(?:[A-Z]{2,3}\s?)?\d[A-Z0-9\-/]{4,}"
+    r"|\b(?:EORI|DUNS|D-U-N-S)\s*(?:no\.?|number|id)?\s*[:：#]?\s*(?:[A-Z]{2}\s?)?\d[\d\s\-]{5,}\d"
     r"|(?:增值税号|纳税人识别号|统一社会信用代码)\s*[:：]?\s*[A-Z0-9]{6,}",
     re.IGNORECASE,
 )
+_NAME_WORD = r"[^\W\d_](?:[^\W\d_]|['\-])*"
+_NAME_SEQ = (
+    r"(?:" + _NAME_WORD + r")"
+    r"(?:\s+[^\W\d_]\.)?"  # middle initial, "Peter J. Novak"
+    r"(?:[ \t]+" + _NAME_WORD + r"){0,2}"
+)
+_PERSON_CUE = (
+    r"(?:(?:my|our)\s+)?(?:colleague|contact\s+person|contact|attn|attention|fao|sender|"
+    r"for\s+the\s+attention\s+of|"
+    r"(?:sales|service|project|application|support|account)\s+(?:engineer|manager|representative|rep|contact)|"
+    r"engineer|cc|c\.c\.)"
+    r"|(?:please\s+|kindly\s+)?(?:contact|ask|call|reach\s+out\s+to|reach|speak\s+(?:to|with)|talk\s+to|"
+    r"liaise\s+with)"
+    r"|(?:our|the)\s+buyer\s+is"
+)
 _PERSON_CUE_RE = re.compile(
-    r"\b((?:(?:my|our)\s+)?(?:colleague|contact\s+person|contact|attn|attention)|"
-    r"(?:please\s+)?(?:contact|ask|call|reach|speak\s+(?:to|with)|talk\s+to))"
-    r"(\s*[:：]?\s+)([A-Z][a-z'\-]+(?:\s+[A-Z][a-z'\-]+){1,2})\b",
+    r"\b(" + _PERSON_CUE + r")"
+    # Separator: spaces, or a label separator such as ":", ".", ".:", " - ".
+    r"((?:\s*[:：]\s*|\.\s*:?\s*|\s+[-–—]\s+|\s+))(" + _NAME_SEQ + r")\b",
+    re.IGNORECASE,
 )
 _PERSON_LABEL_RE = re.compile(
-    r"\b((?i:contact\s+person|contact\s+name|contact|attn|attention|name|buyer|from)\s*[:：]\s*)"
-    r"([A-Z][\w'\-]+(?:\s+[A-Z][\w'\-]+){0,3})",
+    r"\b((?:contact\s+person|contact\s+name|contacts|contact|attn|attention|name|buyer|from|cc|c\.c\.|"
+    r"fao|sender|for\s+the\s+attention\s+of)"
+    r"\s*(?:[:：]|\.\s*:|\s+[-–—])\s*)"
+    r"(" + _NAME_SEQ + r")",
+    re.IGNORECASE,
+)
+# "Anja Weiss from purchasing": a full name followed by a department.
+_NAME_FROM_DEPT_RE = re.compile(
+    r"\b(" + _NAME_WORD + r"[ \t]+" + _NAME_WORD + r")(?=[ \t]+(?:from|of|in|at)[ \t]+(?:the[ \t]+)?"
+    r"(?:purchasing|procurement|sales|engineering|quality|buying|sourcing|purchase)\b)",
+    re.IGNORECASE,
 )
 _CN_PERSON_LABEL_RE = re.compile(
-    r"((?:联系人|联络人|收件人|对接人|负责人|姓名)\s*[:：]?\s*)([\u4e00-\u9fff]{2,4})"
+    r"((?:联系人|联络人|收件人|对接人|负责人|姓名|采购|请联系|可联系|请找|联系)\s*[:：]?\s*)"
+    r"([\u4e00-\u9fff](?:[ \t\u3000]*[·•]?[ \t\u3000]*[\u4e00-\u9fff]){1,2}?)"
+    r"(?=[\s，,。.!！;；:：\[]|报价|谢谢|$|[\u4e00-\u9fff]?(?:负责|是))"
 )
 _CN_SELF_INTRO_RE = re.compile(r"((?:我是|我叫|本人是)\s*)([\u4e00-\u9fff]{2,3})(?=[\s，,。.!！]|$)")
 _CN_COMPANY_PERSON_RE = re.compile(r"(\[COMPANY\]\s*的\s*)([\u4e00-\u9fff]{2,3})(?=[\s，,。.!！]|$)")
@@ -326,7 +384,55 @@ _NOT_PERSON_WORDS = {
     "customer", "department", "office", "manager", "supplier", "monday", "tuesday", "wednesday",
     "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april", "may",
     "june", "july", "august", "september", "october", "november", "december",
+    # Business words that can follow a contact cue without being a name.
+    "for", "about", "if", "when", "regarding", "to", "with", "before", "after", "once", "again",
+    "surface", "surfaces", "details", "detail", "info", "information", "number", "numbers",
+    "email", "phone", "address", "person", "persons", "list", "form", "page", "us", "him", "her",
+    "them", "me", "you", "someone", "anyone", "back", "directly", "below", "above", "asap",
+    "today", "tomorrow", "next", "week", "via", "by", "on", "at", "in", "is", "are", "will",
+    "would", "can", "should", "and", "or", "of", "we", "they", "he", "she", "it", "this", "that",
+    "center", "centre", "point", "points", "line", "person's", "engineer", "engineering",
+    "quality", "procurement", "regarding", "soon", "later", "now", "here", "there", "first",
+    "out", "drawings", "drawing", "attached", "bracket", "brackets", "documents", "document",
+    "back", "quotation", "quote", "quotes", "samples", "sample", "prices", "price", "offer",
+    "regarding", "about", "lead", "time", "delivery", "date", "dates", "specs", "specifications",
+    # Technical or business terms seen after "contact"/"ask" (over-redaction reported on ee4b7ca).
+    "angle", "angles", "iso", "din", "see", "accounts", "payable", "receivables", "fedex", "ups",
+    "dhl", "tnt", "lens", "lenses", "pressure", "area", "areas", "point", "materials", "material",
+    "follow", "follows", "following", "germany", "china", "europe", "usa", "from",
+    "interested", "available", "ready", "looking", "waiting", "happy", "keen", "willing",
+    "unable", "away", "busy", "unavailable", "located", "based", "new", "not", "also",
 }
+
+def _fold(value: str) -> str:
+    """Case-fold and normalize spelling variants: ß/ss, umlauts (ü/ue), accents (é/e)."""
+    v = value.casefold().replace("ß", "ss")
+    v = unicodedata.normalize("NFKD", v)
+    v = "".join(ch for ch in v if not unicodedata.combining(ch))
+    return v.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue")
+
+
+def _fold_pattern(literal: str) -> str:
+    """Regex matching a literal and its spelling variants (Weisz/Weiss/Weiß, Muller/Müller)."""
+    folded = _fold(literal)
+    out = []
+    i = 0
+    alts = {
+        "ss": "(?:ss|ß)", "ae": "(?:ae|ä|a)", "oe": "(?:oe|ö|o)", "ue": "(?:ue|ü|u)",
+        "a": "[aàáâãäå]", "e": "[eèéêë]", "i": "[iìíîï]", "o": "[oòóôõöø]", "u": "[uùúûü]",
+        "c": "[cç]", "n": "[nñ]", "y": "[yýÿ]",
+    }
+    while i < len(folded):
+        two = folded[i:i + 2]
+        if two in ("ss", "ae", "oe", "ue"):
+            out.append(alts[two])
+            i += 2
+            continue
+        ch = folded[i]
+        out.append(alts.get(ch, re.escape(ch)) if ch.isalnum() else re.escape(ch))
+        i += 1
+    return "".join(out)
+
 
 _INTL_PHONE_RE = re.compile(r"(?<!\w)\+\d[\d\s\-().]{5,}\d")
 _PHONE_LABEL = r"(?:tel|telephone|phone|mob|mobile|cell|fax|whatsapp|call|电话|手机|座机|传真|联系电话)"
@@ -343,11 +449,14 @@ _GREETING_NAME_RE = re.compile(
     r"\b((?:Dear|Hi|Hello|Hey)\s+)([A-Z][a-z'\-]+(?:\s+[A-Z][a-z'\-]+)?)(?=\s*[,，!.\n]|$)"
 )
 _SIGNOFF_RE = re.compile(
-    r"^\s*(?:--\s*|best regards|kind regards|regards|best|thanks(?:\s+and\s+regards)?|thank you|sincerely|cheers|mit freundlichen gr(?:ü|u)(?:ß|ss)en|顺祝|此致|祝好)\s*[,，!！.]?\s*$",
+    r"^\s*(?:--\s*|best regards|kind regards|regards|best|thanks(?:\s*(?:and|&)\s*regards)?|thank you|sincerely|cheers|"
+    r"yours\s+(?:faithfully|sincerely|truly)|br|mit freundlichen gr(?:ü|u)(?:ß|ss)en|mit freundlichem gr(?:ü|u)(?:ß|ss)|"
+    r"viele gr(?:ü|u)(?:ß|ss)e|lg|cordialement|saludos|谢谢|顺祝|此致|敬礼|祝好)\s*[,，!！.]?\s*$",
     re.IGNORECASE,
 )
 _COMPANY_SUFFIX_RE = re.compile(
-    r"\b(?:[A-Z][\w&.'\-]*\s+){1,5}(?:Co\.,?\s*Ltd\.?|Ltd\.?|Limited|Inc\.?|LLC|L\.L\.C\.|GmbH|Corp\.?|Corporation|Company|S\.A\.|S\.r\.l\.|B\.V\.|PLC|Pte\.?\s*Ltd\.?)(?=\W|$)",
+    r"\b(?:[A-Z][\w&.'\-]*\s+){1,5}(?:Co\.,?\s*Ltd\.?|Ltd\.?|Limited|Inc\.?|LLC|L\.L\.C\.|GmbH|Corp\.?|Corporation|Company|S\.A\.|S\.r\.l\.|B\.V\.|PLC|Pte\.?\s*Ltd\.?|Sp\.\s*z\s*o\.?\s*o\.?|S\.p\.A\.|s\.r\.o\.|"
+    r"A/S|ApS|Oy|AB|AS|NV|N\.V\.|AG|KG|GmbH\s*&\s*Co\.\s*KG|Kft\.?|Ltd\.\s*Şti\.?)(?=\W|$)",
 )
 _COMPANY_SUFFIX_TAIL_RE = re.compile(
     r"[\s,]+(?:Co\.,?\s*Ltd\.?|Ltd\.?|Limited|Inc\.?|LLC|GmbH|Corp\.?|Corporation|Company|有限公司)\s*$",
@@ -358,12 +467,57 @@ _COMPANY_INTRO_RE = re.compile(
     r"\b((?:[Ww]e are|[Tt]his is|[Ff]rom|[Cc]ompany\s*[:：])\s+)([A-Z][\w&.'\-]+(?:\s+[A-Z][\w&.'\-]+){0,4})",
 )
 
+_PO_BOX_RE = re.compile(
+    r"\b(?:P\.?\s?O\.?\s*Box|Postfach|POB)\s*(?:no\.?\s*)?\d[\d\s\-]{0,12}\d|\b(?:P\.?\s?O\.?\s*Box|Postfach|POB)\s*(?:no\.?\s*)?\d",
+    re.IGNORECASE,
+)
+_COUNTRY_POSTCODE_RE = re.compile(
+    r"\b(?:D|A|CH|F|I|E|B|NL|L|PL|CZ|DK|S|N|FIN|H|IRL|P)-\d{4,5}[ \t]+[A-ZÄÖÜ][\wÄÖÜäöüß\-]+(?:[ \t]+[A-ZÄÖÜ][\wÄÖÜäöüß\-]+)?"
+)
+_CITY_POSTCODE_RE = re.compile(
+    r"\b[A-ZÄÖÜ][a-zäöüß\-]+(?:\s+[A-ZÄÖÜ][a-zäöüß\-]+)?,?\s+\d{5}(?:-\d{4})?\b(?!\s*(?:pcs|pieces|units|sets|kg|mm|USD|EUR))"
+)
+_US_CITY_STATE_ZIP_RE = re.compile(
+    # "Suite 5" only as part of an address (after a comma or a replaced street), not on its own.
+    r"(?:,\s*|\[ADDRESS\]\s*)(?:Suite|Ste\.?|Unit|Apt\.?)\s*#?\s*\d+[A-Za-z]?\b"
+    r"|,\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s*,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?\b"
+    r"|\b[A-Z][a-z]+,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?\b"
+)
+_EU_STREET_RE = re.compile(
+    r"\b(?:Via|Viale|Piazza|Corso|Rue|Calle|Straat|Ulica)\s+(?:[A-ZÀ-Ö][\wÀ-öø-ÿ'\-]*|d[ei]|de|la|del|du|des|le)"
+    r"(?:\s+(?:[A-ZÀ-Öa-z][\wÀ-öø-ÿ'\-]*)){0,3}?\s+\d+\s*[a-zA-Z]?\b",
+)
+_INLINE_SIGNOFF_RE = re.compile(
+    r"((?:^|[\s,，.!?！？;；])(?:best regards|kind regards|warm regards|regards|best wishes|best|"
+    r"thanks\s*(?:and|&)\s*regards|thanks|thank you|many thanks|sincerely(?:\s+yours)?|cheers|"
+    r"yours\s+(?:faithfully|sincerely|truly)|br)\s*[,，]\s*|--\s*)(\S[^\n]*)$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_ISO_TIMESTAMP_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?"
+)
+
+_NOT_CITY_WORDS = {
+    "quantity", "order", "orders", "part", "parts", "model", "drawing", "invoice", "quote", "item",
+    "items", "batch", "lot", "revision", "rev", "delivery", "price", "total", "number", "no", "po",
+    "ref", "reference", "code", "article", "material", "version", "qty", "position", "pos", "st",
+    "serial", "type", "series", "project", "contract", "customer", "our", "the", "and", "for",
+}
+
 _DATE_LIKE_RE = re.compile(r"^\s*\d{1,4}[\-./]\d{1,2}[\-./]\d{1,4}\s*$")
 
 _GENERIC_GREETING_WORDS = {
     "sir", "madam", "team", "all", "there", "sales", "everyone", "sirs",
     "colleagues", "partner", "partners", "supplier", "suppliers", "friend", "friends",
 }
+
+# Words that may follow a [PERSON] placeholder without being a surname.
+_NOT_SURNAME_WORDS = _NOT_PERSON_WORDS | _GENERIC_GREETING_WORDS | {
+    "iso", "cnc", "cad", "pdf", "rfq", "din", "astm", "en", "usd", "eur", "gmbh", "ltd", "inc",
+    "street", "road", "company", "purchasing", "department", "mr", "mrs", "ms", "dr",
+}
+
+
 
 _NON_PHONE_BEFORE_RE = re.compile(
     r"(?:qty|quantity|pcs|pieces|units|price|usd|eur|cny|rmb|\$|€|¥|model|part|drawing|tolerance|±|\+/-|hs\s*code|标准|数量|单价)\s*[:：]?\s*$",
@@ -373,6 +527,476 @@ _NON_PHONE_BEFORE_RE = re.compile(
 
 def _digit_count(s: str) -> int:
     return sum(ch.isdigit() for ch in s)
+
+
+def _is_cjk(value: str) -> bool:
+    return bool(value) and all("\u4e00" <= ch <= "\u9fff" for ch in value)
+
+
+# Characters that do not belong to a Chinese given name (verbs, particles, pronouns).
+_CN_NAME_STOP_CHARS = set(
+    "是的了在和与或请我们你您他她它们这那有需要为将会可说到去来也都很还不没就又再把被让给"
+    "负负责报价谢想问做用能对从向往已正才只如若因所以但并及其之乎者于上下中大小多少个件台套"
+)
+
+_KNOWN_PLACEHOLDER_PRIORITY = {"[PERSON]": 0, "[COMPANY]": 1, "[EMAIL]": 2, "[URL]": 3}
+
+
+def _known_order(known: Iterable[Tuple[str, str]]) -> List[Tuple[str, str]]:
+    """Longest first; ties broken deterministically, preferring [PERSON] over [EMAIL]."""
+    return sorted(
+        set(known),
+        key=lambda kv: (-len(kv[0]), kv[0].casefold(), kv[0], _KNOWN_PLACEHOLDER_PRIORITY.get(kv[1], 9), kv[1]),
+    )
+
+
+# Horizontal whitespace, including no-break, narrow, thin and zero-width spaces.
+_HS = r"[ \t\u00a0\u202f\u2009\u2007\u2008\u200a\u200b\u2060\u3000\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u00ad]"
+_HS_CHARS = " \t\u00a0\u202f\u2009\u2007\u2008\u200a\u200b\u2060\u3000\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u00ad"
+_H = _HS + r"*"
+_MIDDLE_INITIAL_BETWEEN_RE = re.compile(
+    # Each initial is one letter, optionally dotted, and not part of a word such as "or".
+    r"\[PERSON\](?:" + _HS + r"+[^\W\d_]\.?(?!" + r"[^\W\d_]" + r")){1,4}" + _HS + r"*\[PERSON\]"
+)
+_NOT_A_LABELLED_NAME = {
+    "unknown", "none", "n/a", "na", "anonymous", "customer", "buyer", "supplier", "sender",
+}
+_SIGNOFF_WORDS = {"best", "regards", "thanks", "thank", "cheers", "sincerely", "br"}
+_PERSON_ANCHOR_RE = re.compile(r"\[(?:PERSON|EMAIL)\]")
+_SURNAME_PARTICLES = {
+    "van", "von", "de", "da", "di", "do", "del", "della", "der", "den", "dos", "das", "du",
+    "la", "le", "ter", "ten", "zu", "zur", "vom", "bin", "ibn", "al", "af", "av", "y", "e",
+}
+_APOS = "'\u2019\u0060\u00b4\u02bc"
+_SURNAME_WORD_RE = re.compile(
+    r"(?:[^\W\d_][" + _APOS + r"])?[^\W\d_]+(?:[-" + _APOS + r"][^\W\d_]+)*|[" + _APOS + r"][^\W\d_]+"
+)
+_LABEL_WORDS_NOT_SURNAME = {
+    "contact", "contacts", "sender", "from", "attn", "attention", "name", "buyer", "cc", "fao",
+    "subject", "email", "phone", "tel", "company",
+}
+_SURNAME_BEFORE_RE = re.compile(
+    r"(?<![\w\]])(?P<sur>[A-ZÀ-Þ][^\W\d_]*(?:['\u2019\-][^\W\d_]+)*)(?P<sep>,[ \t]*|[ \t]+|"
+    + _HS + r"*[/" + r";|:\uff1a\u00b7]" + _HS + r"*|[ \t]*[\-\u2013\u2014][ \t]*)\[PERSON\]"
+)
+# "(Weiss) Anja": the surname in brackets written before the given name.
+_SURNAME_BEFORE_WRAPPED_RE = re.compile(
+    r"(?<![\w\]])[(\uff08\[]" + _HS + r"*(?P<sur>[A-ZÀ-Þ][^\W\d_]*(?:['\u2019\-][^\W\d_]+)*)" + _HS
+    + r"*[)\uff09\]]" + _HS + r"*\[PERSON\]"
+)
+# "Weiss ([PERSON])", "Weiss（[PERSON]）": the surname written before the given name in brackets.
+_SURNAME_BEFORE_PAREN_RE = re.compile(
+    r"(?<![\w\]])(?P<sur>[^\W\d_][^\W\d_'\u2019\-]*(?:['\u2019\-][^\W\d_]+)*)" + _HS + r"*[(\uff08]" + _HS
+    + r"*\[PERSON\]" + _HS + r"*[)\uff09]"
+)
+_NOT_SURNAME_EXTRA = {
+    "from", "here", "there", "gmbh", "ltd", "inc", "co", "company", "llc", "kg", "ag", "bv",
+    "will", "shall", "would", "may", "might", "must", "has", "have", "had", "was", "were",
+    "said", "says", "asked", "wrote", "sent", "called", "left", "joined", "works", "is",
+    "dear", "hi", "hello", "hey", "thanks", "regards", "best", "attn", "attention", "contact",
+    "colleague", "sender", "buyer", "name", "tel", "fax", "mobile", "phone", "email", "web",
+    "fao", "cc", "attn.", "to", "by", "from:", "sincerely", "cheers", "ask", "call", "re",
+    "fw", "fwd", "subject", "signature", "signed", "your", "our", "attn",
+    # Contractions are not surnames: "I'm Sarah Connor" (surname-before rule).
+    "herr", "herrn", "frau", "heer", "mevrouw", "monsieur", "madame", "sig", "sr", "sra",
+    "i'm", "i\u2019m", "it's", "it\u2019s", "he's", "she's", "that's", "we're", "you're", "they're",
+    "i've", "we've", "let's",
+    # Ordinary words that follow a first name in running text, not surnames.
+    "replied", "replies", "reply", "yesterday", "nicht", "style", "styles", "also", "then",
+    "just", "still", "already", "not", "only", "very", "too", "well", "about", "confirmed",
+    "confirm", "confirms", "approved", "approves", "reviewed", "mentioned", "noted", "likes",
+    "wants", "needs", "knows", "thinks", "prefers", "handles", "managed", "visited", "agreed",
+    "suggested", "recommended", "forwarded", "answered", "responded", "helped", "checked",
+    "ordered", "requested", "received", "ships", "shipped", "delivered", "quoted", "informed",
+    "told", "asked", "did", "does", "done", "got", "gets", "went", "came", "comes", "goes",
+    "auch", "nicht", "heute", "morgen", "gestern", "schon", "noch", "und", "oder", "aber",
+    "hat", "ist", "wird", "kann", "mir", "uns", "das", "die", "der", "ein", "eine",
+}
+# Lowercase words that are ordinary verbs; when one follows a lowercase word after the
+# first name, that word is a verb too ("Anja weiss nicht", German "weiss" = "knows").
+_LOWER_VERB_FOLLOWERS = {
+    "nicht", "auch", "noch", "schon", "dass", "das", "es", "er", "sie", "wir", "ich", "ob",
+    "not", "that", "it", "this", "nothing", "anything",
+}
+
+
+def _looks_like_surname(word: str, capitalized_required: bool) -> bool:
+    w = word.strip("'\u2019-.")
+    if len(w) < 2 and not w.startswith(("'", "\u2019")):
+        return False
+    low = w.casefold()
+    if low in _NOT_SURNAME_WORDS or low in _NOT_SURNAME_EXTRA or low in _SURNAME_PARTICLES:
+        return False
+    if capitalized_required and not w[0].isupper():
+        return False
+    return True
+
+
+_LOWER_AFTER_INITIAL_NOT_SURNAME = {
+    "think", "hope", "believe", "guess", "suppose", "understand", "agree", "want", "need",
+    "can", "am", "have", "will", "would", "shall", "see", "saw", "know", "mean", "assume",
+    "suggest", "recommend", "confirm", "attach", "send", "sent", "write", "wrote", "look",
+    "wonder", "thought", "wanted", "needed", "was", "had", "did", "do", "got", "get",
+}
+
+
+def _is_apostrophe_surname(word: str) -> bool:
+    """"d'Arcy", "d\u2019Arcy", "O'Brien": a lowercase first letter followed by an apostrophe."""
+    return bool(re.match(r"[^\W\d_][" + _APOS + r"][^\W\d_]", word))
+
+
+_INITIAL_RE = re.compile(
+    r"(?:[^\W\d_]\.(?=[^\W\d_]\.)"  # "J." in "J.R."
+    r"|[^\W\d_]\.?(?![^\W\d_]|['\u2019\-][^\W\d_]))"
+)
+
+
+def _skip_hs(text: str, j: int) -> int:
+    n = len(text)
+    while j < n and text[j] in _HS_CHARS:
+        j += 1
+    return j
+
+
+def _quoted_nickname_end(text: str, j: int) -> Optional[int]:
+    """'[PERSON] "Jim" Novak': end of the quoted nickname plus following spaces, or None."""
+    close = {'"': '"', "\u201c": "\u201d", "\u2018": "\u2019", "'": "'"}.get(text[j])
+    if close is None:
+        return None
+    m = re.compile(re.escape(text[j]) + r"[^\W\d_]+" + re.escape(close)).match(text, j)
+    if not m:
+        return None
+    k = _skip_hs(text, m.end())
+    if k == m.end() or k >= len(text) or not text[k].isupper():
+        return None
+    w = _SURNAME_WORD_RE.match(text, k)
+    if not w or not _looks_like_surname(w.group(0), capitalized_required=True):
+        return None
+    return k
+
+
+def _surname_after(text: str, pos: int, anchor: str) -> Tuple[int, List[str]]:
+    """Length of the surname phrase right after an anchor at pos, and its surname words."""
+    n = len(text)
+    i = pos
+    sep_kind = None
+    close_paren = None
+    nickname = False
+    # "[[PERSON]] Weiss": a bracket that closed around the replaced given name.
+    if i < n and text[i] in "]\uff3d" and i + 1 < n:
+        k = i + 1
+        consumed_len, surnames = _surname_after(text, k, anchor)
+        if consumed_len:
+            return (k - pos) + consumed_len, surnames
+    # Leftover apostrophe start: "[PERSON]'Brien".
+    if i < n and text[i] in _APOS:
+        m = _SURNAME_WORD_RE.match(text, i)
+        if m and _looks_like_surname(m.group(0), capitalized_required=True):
+            return m.end() - pos, [m.group(0)]
+        return 0, []
+    # Separator: spaces (incl. no-break/zero-width), ". " or "." , ", ", newline,
+    # "(", "/", " - ", " \u2013 ", ";", "_".
+    j = _skip_hs(text, i)
+    spaced = j > i
+    had_space_after_dot = False
+    if j < n and text[j] == "\uff0e":
+        text = text[:j] + "." + text[j + 1:]
+    if j < n and text[j] == "." and not (j + 1 < n and text[j + 1] == "."):
+        sep_kind = "dot"
+        j += 1
+        k = _skip_hs(text, j)
+        had_space_after_dot = k > j
+        j = k
+    elif j < n and text[j] == ",":
+        k = _skip_hs(text, j + 1)
+        # "[PERSON], Weiss": only a capitalized word after the comma.
+        if k < n and text[k].isupper():
+            sep_kind = "comma"
+            j = k
+        else:
+            return 0, []
+    elif j < n and text[j] == "\n":
+        k = j + 1
+        while k < n and text[k] in _HS_CHARS:
+            k += 1
+        if k < n and text[k].isupper():
+            sep_kind = "newline"
+            j = k
+        else:
+            return 0, []
+    elif j < n and text[j] in "(\uff08":
+        # "[PERSON] (Weiss)", "[PERSON] (Jim) Novak"
+        k = _skip_hs(text, j + 1)
+        if k < n and (text[k].isalpha() or text[k] in "'\u2019"):
+            sep_kind = "paren"
+            close_paren = ")" if text[j] == "(" else "\uff09"
+            j = k
+        else:
+            return 0, []
+    elif (j < n and text[j] in "\"\u201c\u2018'" ) and sep_kind is None and _quoted_nickname_end(text, j) is not None:
+        sep_kind = "space"
+        j = _quoted_nickname_end(text, j)
+        consumed_any = True
+    elif j < n and text[j] in "[\uff3b<":
+        close = {"[": "]", "\uff3b": "\uff3d", "<": ">"}[text[j]]
+        k = _skip_hs(text, j + 1)
+        w_ = _SURNAME_WORD_RE.match(text, k) if k < n else None
+        if w_ and w_.group(0)[0].isupper() and _looks_like_surname(w_.group(0), capitalized_required=True):
+            k2 = _skip_hs(text, w_.end())
+            if k2 < n and text[k2] == close and w_.group(0).upper() not in {
+                "PERSON", "COMPANY", "EMAIL", "URL", "PHONE", "ADDRESS", "SIGNATURE",
+            }:
+                sep_kind = "wrapped"
+                close_paren = close
+                j = k
+            else:
+                return 0, []
+        else:
+            return 0, []
+    elif j < n and (text[j] in "/;|:\uff1a&\u00b7\u2013\u2014_" or (text[j] == "-" and spaced)):
+        k = _skip_hs(text, j + 1)
+        if k < n and text[k].isalpha() and (
+            spaced or k > j + 1 or text[j] in "/_;|:\uff1a&\u00b7\u2013\u2014"
+        ):
+            # Capitalized only, so "and/or", "sales/support" style text is not touched.
+            # "peter_novak": underscore with a lowercase surname.
+            w_ = _SURNAME_WORD_RE.match(text, k)
+            if text[k].isupper() or (text[j] == "_" and w_ is not None and w_.group(0).islower()
+                                     and len(w_.group(0)) >= 3 and _looks_like_surname(w_.group(0), capitalized_required=False)):
+                sep_kind = "punct"
+                j = k
+            else:
+                return 0, []
+        else:
+            return 0, []
+    elif spaced:
+        sep_kind = "space"
+    else:
+        # "[PERSON]-Schmidt" is handled by the hyphen rule.
+        return 0, []
+    surnames: List[str] = []
+    consumed_any = False
+    initials = 0
+    particles = 0
+    if sep_kind == "paren":
+        # A nickname in brackets: "[PERSON] (Jim) Novak" -> skip "(Jim)".
+        m = _SURNAME_WORD_RE.match(text, j)
+        if m:
+            k = _skip_hs(text, m.end())
+            if k < n and text[k] == close_paren:
+                k2 = _skip_hs(text, k + 1)
+                if k2 > k + 1 and k2 < n and text[k2].isupper() and _looks_like_surname(
+                    (_SURNAME_WORD_RE.match(text, k2) or m).group(0), capitalized_required=True
+                ) and _SURNAME_WORD_RE.match(text, k2):
+                    j = k2
+                    consumed_any = True
+                    nickname = True
+    if sep_kind in ("space", "dot", "comma", "newline") or consumed_any:
+        # Middle initials, dotted or not: "J.", "J", "J. R.", "J R", "J.R.", "J.R", "J.Novak".
+        while initials < 5:
+            m = _INITIAL_RE.match(text, j)
+            dotted_joined = None
+            if m and m.end() < n and text[m.end()] in ".\uff0e" and len(m.group(0)) == 1:
+                dotted_joined = m.end() + 1  # "J." matched as "J" because a letter follows the dot
+            if not m:
+                break
+            if dotted_joined is not None:
+                k = dotted_joined
+                while k < n and (text[k] in _HS_CHARS or text[k] == "\n"):
+                    k += 1
+            else:
+                k = _skip_hs(text, m.end())
+                if k == m.end() and text[m.end() - 1] == "\n":
+                    pass
+                nl = k
+                while nl < n and text[nl] == "\n":
+                    nl += 1
+                    while nl < n and text[nl] in _HS_CHARS:
+                        nl += 1
+                if nl > k and nl < n and (text[nl].isupper() or text[nl].isalpha()):
+                    k = nl
+            if dotted_joined is None and k == m.end() and not text[m.end() - 1] == ".":
+                break  # undotted initial must be followed by whitespace
+            if k >= n:
+                break
+            # Undotted "A" is the English article, and undotted "I" is the pronoun.
+            if dotted_joined is None and not m.group(0).endswith(".") and m.group(0) in ("A", "I"):
+                break
+            # Only an initial if a surname (or particle or second initial) follows.
+            nxt_initial = initials < 4 and _INITIAL_RE.match(text, k) is not None and (
+                _skip_hs(text, _INITIAL_RE.match(text, k).end()) > _INITIAL_RE.match(text, k).end()
+                or text[_INITIAL_RE.match(text, k).end() - 1] == "."
+            )
+            w = _SURNAME_WORD_RE.match(text, k)
+            if not w and not nxt_initial:
+                break
+            if w and not nxt_initial:
+                ww = w.group(0)
+                # "Anja I think": the pronoun "I" is not a middle initial.
+                if m.group(0) in ("I", "i") and not m.group(0).endswith(".") and ww.islower():
+                    break
+                if ww.islower() and ww in _LOWER_AFTER_INITIAL_NOT_SURNAME:
+                    break
+                if not (ww[0].isupper() or ww.islower() or _is_apostrophe_surname(ww)):
+                    break
+                if ww.casefold() in _SURNAME_PARTICLES:
+                    pass
+                elif not _looks_like_surname(ww, capitalized_required=False):
+                    break
+            initials += 1
+            j = k
+            consumed_any = True
+    # Particles.
+    while particles < 3:
+        m = re.compile(r"[^\W\d_]+").match(text, j)
+        if not m or m.group(0).casefold() not in _SURNAME_PARTICLES:
+            break
+        k = _skip_hs(text, m.end())
+        if k >= n or not (text[k].isalpha()):
+            break
+        j = k
+        particles += 1
+    m = _SURNAME_WORD_RE.match(text, j)
+    if not m:
+        return 0, []
+    word = m.group(0)
+    if sep_kind in ("comma", "newline", "punct"):
+        ok = _looks_like_surname(word, capitalized_required=not (sep_kind == "punct" and word.islower()))
+    elif sep_kind == "wrapped":
+        ok = _looks_like_surname(word, capitalized_required=True)
+        if ok:
+            k = _skip_hs(text, m.end())
+            if not (k < n and text[k] == close_paren):
+                ok = False
+    elif sep_kind == "paren":
+        ok = _looks_like_surname(word, capitalized_required=True)
+        if ok and not nickname:
+            k = _skip_hs(text, m.end())
+            if not (k < n and text[k] == close_paren):
+                ok = False
+            else:
+                # "[PERSON] (purchasing)" is a department, not a surname.
+                if word.casefold() in _NOT_PERSON_WORDS or word.islower():
+                    ok = False
+    elif sep_kind == "dot":
+        # "[PERSON].novak" or "[PERSON]. Novak"
+        ok = _looks_like_surname(word, capitalized_required=False) and len(word) >= 2
+        if ok and had_space_after_dot and word[0].isupper() and not consumed_any:
+            # Sentence boundary: "[PERSON]. Peter Novak ..." starts a new full name.
+            # Do not take its given name and leave the surname.
+            k = _skip_hs(text, m.end())
+            if k > m.end() and k < n and text[k].isupper():
+                w2 = _SURNAME_WORD_RE.match(text, k)
+                if w2 and w2.group(0)[0].isupper() and len(w2.group(0)) >= 2:
+                    ok = False
+            # Middle initial starting the next sentence? "[PERSON]. J Novak" is not a new name start.
+    elif particles or consumed_any:
+        ok = _looks_like_surname(word, capitalized_required=False) and (
+            word[0].isupper() or word.islower() or _is_apostrophe_surname(word)
+        )
+    elif word[0].isupper():
+        ok = _looks_like_surname(word, capitalized_required=True)
+    elif _is_apostrophe_surname(word):
+        ok = _looks_like_surname(word, capitalized_required=False)
+    else:
+        # Lowercase surname: only when the first name itself was written in lowercase
+        # ("peter novak"), which we cannot see any more; accept lowercase words that are
+        # not ordinary words.
+        ok = word.islower() and len(word) >= 3 and _looks_like_surname(word, capitalized_required=False)
+        if ok:
+            k = _skip_hs(text, m.end())
+            if k > m.end():
+                w2 = re.compile(r"[^\W\d_]+").match(text, k)
+                if w2 and w2.group(0).islower() and w2.group(0) in _LOWER_VERB_FOLLOWERS:
+                    ok = False
+    if not ok:
+        return 0, []
+    surnames.append(word.lstrip("'\u2019"))
+    j = m.end()
+    if sep_kind in ("paren", "wrapped") and not consumed_any:
+        k = _skip_hs(text, j)
+        j = k + 1  # include the closing bracket
+    elif sep_kind == "paren" and consumed_any:
+        pass
+    return j - pos, surnames
+
+
+# --- Additional identifier shapes (ee4b7ca review follow-up) ---
+_INITIAL_SURNAME_RE = re.compile(
+    r"\b((?:attn|attention|fao|contact|for\s+the\s+attention\s+of)\s*[:：.]?\s*)"
+    r"(?:[^\W\d_]\.\s*){1,2}[^\W\d_][^\W\d_'\-]+",
+    re.IGNORECASE,
+)
+_CN_SURNAME_TITLE_RE = re.compile(
+    r"(?<![\u4e00-\u9fff])([\u4e00-\u9fff](?:工程师|经理|工|总))"
+    r"(?=负责|明天|今天|后天|说|来|会|将|已|要|请|您好|你好|电话|回复|，|,|。|：|:|\s|$)"
+)
+_CN_NOT_SURNAME_TITLE = {"员工", "技工", "开工", "完工", "施工", "人工", "加工", "木工", "电工", "焊工",
+                        "钳工", "总工", "民工", "劳工", "职工", "总总"}
+_CN_ROLE_PAREN_RE = re.compile(
+    r"(?<![\u4e00-\u9fff])([\u4e00-\u9fff]{2,3})(?=[（(](?:采购|销售|业务|经理|工程师|负责人|技术|项目|外贸|跟单)[）)])"
+)
+_CN_NOT_PERSON_PAREN = {
+    "铝板", "样品", "钢板", "铝材", "板材", "材料", "产品", "图纸", "报价", "订单", "零件", "配件",
+    "模具", "样件", "样板", "铜板", "不锈钢", "铝型材", "型材", "管材", "塑料", "五金", "钣金",
+    "铸件", "铝锭", "原料", "库存", "现货", "货物", "包装", "标签", "合同", "发票", "文件",
+}
+_CN_GENERIC_AFTER_CITY = {
+    "工厂", "模具", "仓库", "交货", "啤酒", "公司", "厂家", "供应商", "客户", "市场", "展会",
+    "分公司", "办事处", "门店", "车间", "物流", "港口", "海关", "机场", "地铁",
+}
+_CN_CITIES = (
+    "北京|上海|天津|重庆|深圳|广州|苏州|宁波|东莞|佛山|无锡|杭州|南京|青岛|大连|厦门|成都|武汉|长沙|郑州|"
+    "西安|合肥|济南|烟台|潍坊|常州|台州|温州|嘉兴|中山|珠海|昆山|江阴|张家港|太仓|沈阳|哈尔滨|长春|石家庄|"
+    "太原|南昌|福州|南宁|昆明|贵阳|兰州|泉州|徐州|扬州|镇江|南通|泰州|盐城|湖州|金华|绍兴|惠州|江门|肇庆|"
+    "淄博|临沂|洛阳|芜湖|保定|唐山|廊坊|沧州|邯郸|威海|济宁|德州|聊城|滨州|菏泽|泰安|枣庄|日照|东营|漳州|"
+    "莆田|宁德|龙岩|三明|南平|株洲|湘潭|衡阳|岳阳|常德|柳州|桂林|绵阳|宜昌|襄阳|宝鸡|咸阳"
+)
+_CN_CITY_COMPANY_RE = re.compile(
+    r"(?<![\u4e00-\u9fff])((?:" + _CN_CITIES + r")[\u4e00-\u9fff]{2,6}?)"
+    r"(?=[ \t\u3000]*(?:需要|需|要|询价|求购|采购|想|希望|要求|咨询|订购|求))"
+)
+_SELF_INTRO_RE = re.compile(
+    r"\b((?:I\s+am|I['’]m|This\s+is|this\s+is|My\s+name\s+is)\s+)"
+    r"([A-Z][^\W\d_]+(?:\s+[A-Z][^\W\d_]+){1,2})(?=\s*(?:from|of|at|with|,|\.|!|$|\n|here))"
+)
+_NAME_HERE_RE = re.compile(
+    r"(?<![\w])([A-Z][^\W\d_]+\s+[A-Z][^\W\d_]+)(\s+here\b)"
+)
+_GREETING_PHRASE_WORDS = {
+    "good", "morning", "afternoon", "evening", "day", "night", "welcome", "greetings", "happy",
+}
+# Salutations in German and other languages: "Sehr geehrter Herr Müller,".
+_SALUTATION_NAME_RE = re.compile(
+    r"\b((?:(?:sehr\s+geehrte[r]?|liebe[r]?|hallo|guten\s+(?:tag|morgen|abend)|geachte|beste|"
+    r"estimado|estimada|gentile|egregio|bonjour|cher|chère|caro|cara|dear)\s*,?\s+"
+    r"(?:herrn?|herren|frau|heer|mevrouw|sr\.?|sra\.?|sig\.?|sig\.ra|monsieur|mme|madame)\.?\s+))"
+    r"((?:(?!(?:und|and)\b)[A-ZÀ-Þ][^\W\d_]*(?:['\u2019\-][^\W\d_]+)*)(?:\s+(?:(?:van|von|de|da|di|del|der|den|la|le)\s+)?"
+    r"(?!(?:und|and)\b)[A-ZÀ-Þ][^\W\d_]*(?:['\u2019\-][^\W\d_]+)*)?)"
+    r"((?:\s+(?:und|and)\s+(?:(?:herrn?|frau)\s+)?"
+    r"(?:(?:van|von|de|da|di|del|der|den|la|le)\s+)?"
+    r"[A-ZÀ-Þa-zà-þ][^\W\d_]*(?:['\u2019\-][^\W\d_]+)*)?)",
+    re.IGNORECASE,
+)
+# "Contact: Novak, Peter and Weiss, Anja": further "Last, First" pairs in the same list.
+_LISTED_LAST_FIRST_RE = re.compile(
+    r"((?:\[PERSON\](?:,\s*[A-ZÀ-Þ][^\W\d_]+)?|\[PERSON\],\s*\[PERSON\])\s*(?:,|and|or|oder|&|und|/|;)\s*)"
+    r"([A-ZÀ-Þ][^\W\d_]+(?:['\u2019\-][^\W\d_]+)*),\s*([A-ZÀ-Þ][^\W\d_]+(?:['\u2019\-][^\W\d_]+)*)\b"
+)
+_EMAIL_PLACEHOLDER_DOMAIN_RE = re.compile(
+    r"\[EMAIL\]\s*@\s*[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"
+)
+
+def _cn_company_is_generic(g: str) -> bool:
+    """"苏州工厂", "我们的工厂": a city or generic word plus "工厂" is not a company name."""
+    if not g.endswith("工厂"):
+        return False
+    stem = g[:-2]
+    return bool(
+        stem in _CN_GENERIC_AFTER_CITY
+        or re.fullmatch(r"(?:" + _CN_CITIES + r")?", stem)
+        or stem in ("我们的", "你们的", "这个", "那个", "该", "本", "新", "老", "附近的", "当地", "一家", "贵", "我", "你")
+    )
 
 
 class Redactor:
@@ -386,15 +1010,19 @@ class Redactor:
         if not isinstance(value, str):
             return
         value = value.strip()
-        if len(value) < 2 or value in PLACEHOLDERS:
+        if not value or value in PLACEHOLDERS:
+            return
+        if len(value) < 2 and not (placeholder in ("[PERSON]", "[EMAIL]") and _is_cjk(value)):
             return
         if "@" in value and placeholder == "[EMAIL]":
             self.known.append((value, "[EMAIL]"))
+            self._add_domain(value)
         m = re.match(r'^"?([^"<]+?)"?\s*<([^>]+)>$', value)
         if m:
             name = m.group(1).strip()
             self.known.append((m.group(2).strip(), "[EMAIL]"))
-            if len(name) >= 2:
+            self._add_domain(m.group(2).strip())
+            if len(name) >= 2 or _is_cjk(name):
                 self.known.append((name, "[PERSON]"))
                 for part in name.split():
                     if len(part) >= 3 and part[0].isupper():
@@ -402,6 +1030,11 @@ class Redactor:
             return
         if "@" in value:
             return
+        # InquiryOS stores the sender as given. A sender without "<...>" or "@" is a name
+        # ("Anja"), not an email address: register it as a person so it is replaced by
+        # [PERSON] and the adjacent-surname rules apply.
+        if placeholder == "[EMAIL]":
+            placeholder = "[PERSON]"
         # A stored "company" that is really a sentence would erase business text; rely on patterns instead.
         if placeholder == "[COMPANY]" and (len(value) > 60 or re.search(r"[.!?]\s|\b(?:please|quote|we are|need)\b", value, re.IGNORECASE)):
             return
@@ -414,6 +1047,25 @@ class Redactor:
             short = _COMPANY_SUFFIX_TAIL_RE.sub("", value).strip(" ,.")
             if len(short) >= 3 and short != value:
                 self.known.append((short, "[COMPANY]"))
+                first = short.split()[0].strip(" ,.")
+                # "Nordwind Maschinenbau" -> "Nordwind", only when distinctive enough.
+                if len(first) >= 5 and first != short and first[0].isupper() and first.lower() not in _KNOWN_COMPANY_GENERIC:
+                    self.known.append((first, "[COMPANY]"))
+        if placeholder == "[URL]":
+            self._add_domain(value)
+
+    def _add_domain(self, value: str) -> None:
+        domain = value.strip().lower()
+        domain = re.sub(r"^(?:https?://)?(?:www\.)?", "", domain).split("/")[0]
+        if "@" in domain:
+                domain = domain.split('@', 1)[1].strip(' <>"')
+        labels = [x for x in domain.split(".") if x]
+        if len(labels) >= 2:
+            self.known.append((".".join(labels), "[URL]"))
+            stem = ".".join(labels[:-1])
+            # "nordwind-maschinenbau.de" -> "nordwind-maschinenbau"
+            if len(stem) >= 5 and ("-" in stem or len(stem) >= 8) and stem not in _KNOWN_STOPWORDS_EARLY:
+                self.known.append((stem, "[URL]"))
 
     def _count(self, placeholder: str, n: int = 1) -> None:
         if n:
@@ -466,29 +1118,243 @@ class Redactor:
                 return "\n".join(lines[: i + 1] + ["[SIGNATURE]"])
         return text
 
+    def _inline_signature(self, text: str) -> str:
+        """Sign-off and name on the same line: "Please quote. Best, Sarah Connor, Cyberdyne Systems"."""
+        def repl(m: "re.Match[str]") -> str:
+            rest = m.group(2).strip()
+            if rest.startswith("[SIGNATURE]"):
+                return m.group(0)
+            words = rest.replace(",", " ").split()
+            # Only treat it as a signature when what follows looks like a name or placeholder,
+            # not a sentence ("Best, please quote 10 pcs").
+            if not words or len(words) > 8:
+                return m.group(0)
+            first = words[0]
+            if not (first.startswith("[") or first[0].isupper()):
+                return m.group(0)
+            if first.lower().strip(",.") in _NOT_PERSON_WORDS:
+                return m.group(0)
+            if first.lower().strip(",.") in _SIGNOFF_WORDS and len(words) == 1:
+                return m.group(0)
+            self._count("[SIGNATURE]")
+            return m.group(1) + "[SIGNATURE]"
+
+        return _INLINE_SIGNOFF_RE.sub(repl, text)
+
     def _known(self, text: str) -> str:
-        for literal, placeholder in sorted(set(self.known), key=lambda kv: -len(kv[0])):
-            pat = re.escape(literal)
+        for literal, placeholder in _known_order(self.known):
+            if placeholder == "[PERSON]" and len(literal) == 1 and _is_cjk(literal):
+                text = self._known_cjk_surname(text, literal)
+                continue
+            # Person names also match spelling variants such as Weiß for Weiss.
+            pat = _fold_pattern(literal) if placeholder == "[PERSON]" else re.escape(literal)
             # Do not match inside an existing placeholder such as [PERSON].
             if literal[0].isascii() and literal[0].isalnum():
-                pat = r"(?<![\w\[])" + pat
+                if placeholder == "[PERSON]":
+                    # "[Anja Weiss]": a known name in square brackets is still the name.
+                    pat = r"(?<!\w)" + pat
+                else:
+                    pat = r"(?<![\w\[])" + pat
             if literal[-1].isascii() and literal[-1].isalnum():
-                pat = pat + r"(?![\w\]])"
+                if placeholder == "[PERSON]":
+                    # "peter_novak": an underscore followed by a lowercase surname does not end the name.
+                    # "]" may close a bracketed known name ("[Anja]").
+                    pat = pat + r"(?![^\W_]|\d|_(?![a-z]))"
+                else:
+                    pat = pat + r"(?![\w\]])"
+            if placeholder == "[COMPANY]":
+                # "Nordwind-Maschinenbau" for the known company "Nordwind Maschinenbau".
+                pat = pat.replace(r"\ ", r"[\s\-]+").replace(" ", r"[\s\-]+")
             text, n = re.subn(pat, placeholder, text, flags=re.IGNORECASE)
             self._count(placeholder, n)
+        return self._company_continuations(text)
+
+    def _known_cjk_surname(self, text: str, surname: str) -> str:
+        """A stored sender that is only a surname ("王"): replace "王强", "王工", "王 强"."""
+        titles = ("工程师", "经理", "先生", "女士", "工", "总")
+        out: List[str] = []
+        pos = 0
+        while True:
+            i = text.find(surname, pos)
+            if i < 0:
+                break
+            j = i + len(surname)
+            end_i = j
+            if j < len(text) and text[j] in " \u3000":
+                # "王 强": a single given-name character after the space, then a boundary.
+                k = j + 1
+                if k < len(text) and _is_cjk(text[k]) and text[k] not in _CN_NAME_STOP_CHARS \
+                        and not (k + 1 < len(text) and _is_cjk(text[k + 1])):
+                    end_i = k + 1
+            else:
+                rest = text[j:j + 5]
+                titled = False
+                for k in (0, 1):
+                    for t in titles:
+                        if rest[k:].startswith(t) and all(_is_cjk(c) for c in rest[:k]):
+                            end_i = j + k + len(t)
+                            titled = True
+                            break
+                    if titled:
+                        break
+                if not titled:
+                    given = ""
+                    for c in rest[:2]:
+                        if not _is_cjk(c):
+                            break
+                        given += c
+                    while given and given[-1] in _CN_NAME_STOP_CHARS:
+                        given = given[:-1]
+                    end_i = j + len(given)
+            out.append(text[pos:i])
+            out.append("[PERSON]")
+            self._count("[PERSON]")
+            pos = end_i
+        out.append(text[pos:])
+        return "".join(out)
+
+    def _company_continuations(self, text: str) -> str:
+        """"[COMPANY]-Maschinenbau": a hyphenated continuation that is part of a known company."""
+        words = set()
+        for literal, placeholder in self.known:
+            if placeholder == "[COMPANY]":
+                for w in re.split(r"[\s\-]+", literal):
+                    if len(w) >= 3:
+                        words.add(_fold(w))
+        if not words:
+            return text
+
+        def repl(m: "re.Match[str]") -> str:
+            if _fold(m.group(1)) in words:
+                self._count("[COMPANY]")
+                return "[COMPANY]"
+            return m.group(0)
+
+        return re.sub(r"\[COMPANY\][-\s]([^\W\d_][^\W\d_\-]*)", repl, text)
+
+    def _cn_company(self, m: "re.Match[str]") -> str:
+        # "苏州工厂", "我们的工厂": a city or generic word plus "工厂" is not a company name.
+        g = m.group(0)
+        if _cn_company_is_generic(g):
+            return g
+        self._count("[COMPANY]")
+        return "[COMPANY]"
+
+    def _city_postcode(self, m: "re.Match[str]") -> str:
+        first = m.group(0).split()[0].strip(",").lower()
+        if first in _NOT_CITY_WORDS:
+            return m.group(0)
+        self._count("[ADDRESS]")
+        return "[ADDRESS]"
+
+    def _adjacent_surnames(self, text: str) -> str:
+        """After a known first name became [PERSON], also remove the surname next to it.
+
+        Handles "[PERSON] Weiss", "[PERSON]'Brien" (from "Anja O'Brien"), "[PERSON]. Novak"
+        (from "Peter J. Novak"), "[PERSON].novak", particles ("[PERSON] van der Berg"),
+        lowercase surnames ("[PERSON] weiss"), a surname on the next line or after a comma,
+        a surname before the first name ("Weiss, [PERSON]"), and the same surname later.
+        Also applies after [EMAIL] when a stored sender name was replaced by [EMAIL].
+        """
+        # "[[PERSON]] Weiss": brackets around a replaced given name should not hide the surname.
+        text = text.replace("[[PERSON]]", "[PERSON]")
+        found: List[str] = []
+        out: List[str] = []
+        pos = 0
+        for m in _PERSON_ANCHOR_RE.finditer(text):
+            if m.start() < pos:
+                continue
+            anchor = m.group(0)
+            # Surname before the first name: "Weiss, [PERSON]" or "Weiss [PERSON]".
+            before = text[pos:m.start()]
+            bm = _SURNAME_BEFORE_RE.search(text[pos:m.end()])
+            if bm and bm.end() == len(text[pos:m.end()]) and (bm.group("sep").startswith(",") or anchor == "[PERSON]") \
+                    and _looks_like_surname(bm.group("sur").split()[-1], capitalized_required=True) \
+                    and bm.group("sur").casefold() not in _LABEL_WORDS_NOT_SURNAME:
+                found.append(bm.group("sur").split()[-1])
+                before = before[:bm.start("sur")] + "[PERSON]" + before[bm.end("sur"):]
+                self._count("[PERSON]")
+            elif anchor == "[PERSON]":
+                seg_end = _skip_hs(text, m.end()) + 1
+                wm = _SURNAME_BEFORE_WRAPPED_RE.search(text[pos:m.end()])
+                pm = _SURNAME_BEFORE_PAREN_RE.search(text[pos:seg_end])
+                if wm and wm.end() == len(text[pos:m.end()]) and _looks_like_surname(wm.group("sur"), capitalized_required=True):
+                    found.append(wm.group("sur"))
+                    before = before[:wm.start("sur")] + "[PERSON]" + before[wm.end("sur"):]
+                    self._count("[PERSON]")
+                    pm = None
+                if pm and pm.end() == len(text[pos:seg_end]) and _looks_like_surname(pm.group("sur"), capitalized_required=False) \
+                        and (pm.group("sur")[0].isupper() or _is_apostrophe_surname(pm.group("sur"))):
+                    found.append(pm.group("sur"))
+                    before = before[:pm.start("sur")] + "[PERSON]" + before[pm.end("sur"):]
+                    self._count("[PERSON]")
+                    paren_before = True
+            out.append(before)
+            consumed, surnames = _surname_after(text, m.end(), anchor)
+            if consumed:
+                found.extend(surnames)
+                self._count("[PERSON]")
+                out.append("[PERSON]")
+                pos = m.end() + consumed
+            else:
+                out.append(anchor)
+                pos = m.end()
+        out.append(text[pos:])
+        text = "".join(out)
+        text = _ADJACENT_HYPHEN_SURNAME_RE.sub(lambda m: (self._count("[PERSON]"), "[PERSON]")[1], text)
+        # "[PERSON] J. [PERSON]": a middle initial between two replaced parts of one name.
+        text = _MIDDLE_INITIAL_BETWEEN_RE.sub("[PERSON]", text)
+        # The same surname used alone later: "... [PERSON] will follow up. Weiss is on leave."
+        for sur in sorted(set(found), key=lambda x: (-len(x), x)):
+            if len(sur) < 3 or not _looks_like_surname(sur, capitalized_required=False):
+                continue
+            pat = re.compile(r"(?<![\w\[])" + _fold_pattern(sur) + r"(?![\w\]])", re.IGNORECASE)
+            text, n = pat.subn("[PERSON]", text)
+            self._count("[PERSON]", n)
         return text
 
     def _people_and_companies(self, text: str) -> str:
         def person(m: "re.Match[str]") -> str:
-            name = m.group(3) if m.lastindex and m.lastindex >= 3 else m.group(2)
-            words = [w.lower().strip(".") for w in name.split()]
-            if any(w in _NOT_PERSON_WORDS or w in _GENERIC_GREETING_WORDS for w in words) or name.startswith("["):
+            gi = 3 if m.lastindex and m.lastindex >= 3 else 2
+            name = m.group(gi)
+            # The name pattern is greedy and case-insensitive, so drop trailing business words
+            # ("anja weiss will follow up" -> "anja weiss").
+            tokens = list(re.finditer(r"\S+", name))
+            while tokens and tokens[-1].group(0).lower().strip(".,;:") in _NOT_PERSON_WORDS | _GENERIC_GREETING_WORDS:
+                tokens.pop()
+            if not tokens:
+                return m.group(0)
+            kept = name[: tokens[-1].end()]
+            words = [w.lower().strip(".,;:") for w in kept.split()]
+            if any(w in _NOT_PERSON_WORDS or w in _GENERIC_GREETING_WORDS for w in words) or kept.startswith("["):
+                return m.group(0)
+            # Lowercase words are only names right after a cue/label, and only if they are not
+            # ordinary words; require at least one token of 2+ letters.
+            if not any(len(w) >= 2 for w in words):
                 return m.group(0)
             self._count("[PERSON]")
-            return m.group(0)[: m.start(len(m.groups())) - m.start(0)] + "[PERSON]"
+            start = m.start(gi) - m.start(0)
+            return m.group(0)[:start] + "[PERSON]" + name[tokens[-1].end():]
 
-        text = _PERSON_CUE_RE.sub(person, text)
-        text = _PERSON_LABEL_RE.sub(person, text)
+        def label_person(m: "re.Match[str]") -> str:
+            if m.group(m.lastindex or 2).strip().casefold() in _NOT_A_LABELLED_NAME:
+                return m.group(0)
+            return person(m)
+
+        text = _PERSON_CUE_RE.sub(label_person, text)
+
+        text = _PERSON_LABEL_RE.sub(label_person, text)
+
+        def dept(m: "re.Match[str]") -> str:
+            words = [w.lower() for w in m.group(1).split()]
+            if any(w in _NOT_PERSON_WORDS or w in _GENERIC_GREETING_WORDS for w in words):
+                return m.group(0)
+            if not all(w[0].isupper() for w in m.group(1).split()):
+                return m.group(0)
+            self._count("[PERSON]")
+            return "[PERSON]"
+
+        text = _NAME_FROM_DEPT_RE.sub(dept, text)
 
         def cn_person(m: "re.Match[str]") -> str:
             self._count("[PERSON]")
@@ -514,15 +1380,18 @@ class Redactor:
             return value
         text = value
         # Obfuscated emails first, before known first names split them ("tobias.krueger (at) ...").
-        text = self._sub(_OBFUSCATED_EMAIL_RE, text, "[EMAIL]")
         text = self._sub(_EMAIL_RE, text, "[EMAIL]")
+        text = self._sub(_OBFUSCATED_EMAIL_RE, text, "[EMAIL]")
         # Label-based patterns first, so a known name inside "Skype: name" or "Beispiel Ltd"
         # does not hide the handle or company pattern.
         text = self._sub(_HANDLE_RE, text, "[HANDLE]")
         text = self._sub(_COMPANY_SUFFIX_RE, text, "[COMPANY]")
-        text = self._sub(_CN_COMPANY_RE, text, "[COMPANY]")
+        text = _CN_COMPANY_RE.sub(self._cn_company, text)
         text = self._known(text)
+        text = self._sub(_OBFUSCATED_EMAIL_RE, text, "[EMAIL]")
+        text = self._adjacent_surnames(text)
         text = self._signatures(text)
+        text = self._inline_signature(text)
         text = self._sub(_URL_RE, text, "[URL]")
         text = self._sub(_IP_RE, text, "[IP]")  # before phones, so an IP is not labeled [PHONE] (L3)
         text = self._phones(text)
@@ -535,6 +1404,11 @@ class Redactor:
         text = self._sub(_CN_ADDRESS_RE, text, "[ADDRESS]")
         text = self._sub(_POSTCODE_LABEL_RE, text, "[ADDRESS]")
         text = self._sub(_POSTCODE_CITY_RE, text, "[ADDRESS]")
+        text = self._sub(_COUNTRY_POSTCODE_RE, text, "[ADDRESS]")
+        text = self._sub(_PO_BOX_RE, text, "[ADDRESS]")
+        text = self._sub(_EU_STREET_RE, text, "[ADDRESS]")
+        text = self._sub(_US_CITY_STATE_ZIP_RE, text, "[ADDRESS]")
+        text = _CITY_POSTCODE_RE.sub(self._city_postcode, text)
         text = self._sub(_ID_LABEL_RE, text, "[ID]")
         text = self._sub(_VAT_RE, text, "[ID]")
         text = self._sub(_PERSON_TITLE_RE, text, "[PERSON]")
@@ -548,6 +1422,7 @@ class Redactor:
 
         text = _GREETING_NAME_RE.sub(greeting, text)
         text = self._people_and_companies(text)
+        text = self._extra_identifiers(text)
 
         def intro(m: "re.Match[str]") -> str:
             if m.group(2).startswith("["):
@@ -556,8 +1431,102 @@ class Redactor:
             return m.group(1) + "[COMPANY]"
 
         text = _COMPANY_INTRO_RE.sub(intro, text)
+        text = self._extra_identifiers(text)
         # Known identifiers again, in case a later pattern exposed one.
         text = self._known(text)
+        text = self._adjacent_surnames(text)
+        return text
+
+    def _extra_identifiers(self, text: str) -> str:
+        def person_keep_label(m: "re.Match[str]") -> str:
+            self._count("[PERSON]")
+            return m.group(1) + "[PERSON]"
+
+        def person_all(m: "re.Match[str]") -> str:
+            self._count("[PERSON]")
+            return "[PERSON]"
+
+        def initial_surname(m: "re.Match[str]") -> str:
+            self._count("[PERSON]")
+            return m.group(1) + "[PERSON]"
+
+        text = _INITIAL_SURNAME_RE.sub(initial_surname, text)
+
+        def salutation(m: "re.Match[str]") -> str:
+            name = m.group(2)
+            extra = m.group(3) or ""
+            words = [w for w in (name + " " + extra).split() if w.casefold() not in _SURNAME_PARTICLES
+                     and w.casefold() not in {"und", "and", "herr", "herrn", "frau"}]
+            if not words or any(w.casefold() in _NOT_PERSON_WORDS or w.casefold() in _GENERIC_GREETING_WORDS for w in words):
+                return m.group(0)
+            if any(w.casefold() in {"kunde", "kundin", "customer"} for w in words):
+                return m.group(0)
+            # Lowercase surnames after a salutation are still names ("Herr müller").
+            if not all(len(w) >= 2 and _looks_like_surname(w, capitalized_required=False) for w in words):
+                return m.group(0)
+            self._count("[PERSON]")
+            return m.group(1) + "[PERSON]"
+
+        text = _SALUTATION_NAME_RE.sub(salutation, text)
+
+        def listed(m: "re.Match[str]") -> str:
+            words = [m.group(2).casefold(), m.group(3).casefold()]
+            if any(w in _NOT_PERSON_WORDS or w in _GENERIC_GREETING_WORDS or w in _NOT_SURNAME_EXTRA for w in words):
+                return m.group(0)
+            self._count("[PERSON]")
+            return m.group(1) + "[PERSON]"
+
+        for _ in range(3):
+            new = _LISTED_LAST_FIRST_RE.sub(listed, text)
+            if new == text:
+                break
+            text = new
+
+        def cn_title(m: "re.Match[str]") -> str:
+            if m.group(1) in _CN_NOT_SURNAME_TITLE:
+                return m.group(0)
+            self._count("[PERSON]")
+            return "[PERSON]"
+
+        text = _CN_SURNAME_TITLE_RE.sub(cn_title, text)
+        def cn_role(m: "re.Match[str]") -> str:
+            if m.group(1) in _CN_NOT_PERSON_PAREN or m.group(1)[-1] in "板材管件膜纸布料品品样":
+                return m.group(0)
+            self._count("[PERSON]")
+            return "[PERSON]"
+
+        text = _CN_ROLE_PAREN_RE.sub(cn_role, text)
+
+        def cn_company(m: "re.Match[str]") -> str:
+            g = m.group(1)
+            for city_len in (3, 2):
+                rest = g[city_len:]
+                if rest in _CN_GENERIC_AFTER_CITY or (rest.endswith("工厂") and rest[:-2] in ("",)):
+                    return m.group(0)
+            self._count("[COMPANY]")
+            return "[COMPANY]"
+
+        text = _CN_CITY_COMPANY_RE.sub(cn_company, text)
+
+        def intro_person(m: "re.Match[str]") -> str:
+            words = [w.casefold() for w in m.group(2).split()]
+            if any(w in _NOT_PERSON_WORDS or w in _GENERIC_GREETING_WORDS or w in _NOT_SURNAME_EXTRA for w in words):
+                return m.group(0)
+            self._count("[PERSON]")
+            return m.group(1) + "[PERSON]"
+
+        text = _SELF_INTRO_RE.sub(intro_person, text)
+
+        def name_here(m: "re.Match[str]") -> str:
+            words = [w.casefold() for w in m.group(1).split()]
+            if any(w in _NOT_PERSON_WORDS or w in _GENERIC_GREETING_WORDS or w in _NOT_SURNAME_EXTRA
+                   or w in _GREETING_PHRASE_WORDS for w in words):
+                return m.group(0)
+            self._count("[PERSON]")
+            return "[PERSON]" + m.group(2)
+
+        text = _NAME_HERE_RE.sub(name_here, text)
+        text = self._sub(_EMAIL_PLACEHOLDER_DOMAIN_RE, text, "[EMAIL]")
         return text
 
     def value(self, v: Any) -> Any:
@@ -773,6 +1742,11 @@ _RESIDUAL_PATTERNS: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
     ("address", _CN_ADDRESS_RE),
     ("address", _POSTCODE_CITY_RE),
     ("address", _POSTCODE_LABEL_RE),
+    ("address", _PO_BOX_RE),
+    ("address", _COUNTRY_POSTCODE_RE),
+    ("address", _EU_STREET_RE),
+    ("address", _US_CITY_STATE_ZIP_RE),
+    ("address", _CITY_POSTCODE_RE),
     ("address", re.compile(r"(?<![\w\[])\d{1,5}\s*(?:号|號)(?![\w])")),
     ("identifier_number", _VAT_RE),
     ("identifier_number", _ID_LABEL_RE),
@@ -787,8 +1761,32 @@ _RESIDUAL_NAME_AFTER_CUE: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
     ("person", _PERSON_LABEL_RE),
     ("person", _CN_PERSON_LABEL_RE),
     ("person", _CN_COMPANY_PERSON_RE),
+    ("person", _NAME_FROM_DEPT_RE),
 )
+# A capitalized word right after a replaced first name is probably the surname that was left.
+_RESIDUAL_AFTER_PERSON_RE = re.compile(
+    r"\[PERSON\](?:[ \t]+|-)([^\W\d_][^\W\d_'\-]*(?:-[^\W\d_]+)*)"
+)
+_INLINE_SIGNOFF_NAME_RE = _INLINE_SIGNOFF_RE
 _PLACEHOLDER_RE = re.compile(r"\[[A-Z_]+(?::[^\]]*)?\]")
+_KNOWN_STOPWORDS_EARLY = {
+    "gmail", "outlook", "hotmail", "yahoo", "example", "company", "mail", "email", "web",
+}
+_KNOWN_COMPANY_GENERIC = {
+    "precision", "industrial", "machinery", "machine", "machines", "engineering", "technology",
+    "technologies", "international", "global", "metal", "metals", "steel", "manufacturing",
+    "general", "united", "national", "american", "china", "german", "europe", "standard",
+    "advanced", "quality", "modern", "first", "best", "smart", "power", "group", "company",
+    "the", "new", "north", "south", "east", "west", "shanghai", "suzhou", "shenzhen", "ningbo",
+}
+# A surname right after a [PERSON] placeholder (known first name already replaced).
+_ADJACENT_SURNAME_RE = re.compile(
+    r"(\[PERSON\])([ \t]+)([^\W\d_][^\W\d_'\-]*(?:-[^\W\d_][^\W\d_']*)?)\b"
+)
+_ADJACENT_HYPHEN_SURNAME_RE = re.compile(r"\[PERSON\]-[^\W\d_][^\W\d_']*\b")
+
+_CN_NOT_PERSON = {"报价", "谢谢", "负责", "采购", "我们", "你们", "一下", "确认", "回复"}
+
 _KNOWN_STOPWORDS = {
     "sales", "team", "info", "office", "admin", "contact", "support", "buyer", "purchasing",
     "company", "unknown", "none", "null", "test", "demo", "inquiry", "customer",
@@ -824,19 +1822,90 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
     known_patterns = []
     for literal, placeholder in set(known):
         lit = literal.strip()
+        if placeholder == "[PERSON]" and len(lit) == 1 and _is_cjk(lit):
+            known_patterns.append((placeholder, lit, re.compile(
+                re.escape(lit) + r"(?:[ \u3000]?[\u4e00-\u9fff]|工程师|工|总|经理)"
+            )))
+            continue
         if len(lit) < 3 or lit.lower() in _KNOWN_STOPWORDS or lit in PLACEHOLDERS:
             continue
         if placeholder == "[COMPANY]" and len(lit) < 4:
             continue
-        known_patterns.append((placeholder, lit, _residual_known_pattern(lit)))
+        if placeholder == "[PERSON]":
+            pat = _fold_pattern(lit)
+            if lit[0].isalnum():
+                pat = r"(?<![\w\[])" + pat
+            if lit[-1].isalnum():
+                pat = pat + r"(?![\w\]])"
+            known_patterns.append((placeholder, lit, re.compile(pat, re.IGNORECASE)))
+        else:
+            known_patterns.append((placeholder, lit, _residual_known_pattern(lit)))
 
     for s in _walk_strings(records):
-        for item in find_residual_identifiers(s):
+        # Structured timestamps are not identifiers: "07:37:02.159727" is not a phone (C2).
+        s_no_ts = _ISO_TIMESTAMP_RE.sub(lambda m: " " * len(m.group(0)), s)
+        for item in find_residual_identifiers(s_no_ts):
             add(item["kind"], item["match"])
+        for m in _PERSON_ANCHOR_RE.finditer(s):
+            consumed, _ = _surname_after(s, m.end(), m.group(0))
+            if consumed:
+                add("person", s[m.start():m.end() + consumed])
+            if m.group(0) == "[PERSON]":
+                bm = _SURNAME_BEFORE_RE.search(s[:m.end()])
+                if bm and bm.end() == m.end() and _looks_like_surname(bm.group("sur"), capitalized_required=True) \
+                        and bm.group("sur").casefold() not in _LABEL_WORDS_NOT_SURNAME:
+                    add("person", bm.group(0))
+                seg_end = _skip_hs(s, m.end()) + 1
+                pm = _SURNAME_BEFORE_PAREN_RE.search(s[:seg_end])
+                if pm and pm.end() == seg_end and _looks_like_surname(pm.group("sur"), capitalized_required=True):
+                    add("person", pm.group(0))
+                wm = _SURNAME_BEFORE_WRAPPED_RE.search(s[:m.end()])
+                if wm and wm.end() == m.end() and _looks_like_surname(wm.group("sur"), capitalized_required=True):
+                    add("person", wm.group(0))
+        for m in _MIDDLE_INITIAL_BETWEEN_RE.finditer(s):
+            add("person", m.group(0))
+        for m in _ADJACENT_HYPHEN_SURNAME_RE.finditer(s):
+            add("person", m.group(0))
+        for m in _SALUTATION_NAME_RE.finditer(s):
+            words = m.group(2).split()
+            if all(w[0].isupper() for w in words) and not any(
+                w.casefold() in _NOT_PERSON_WORDS or w.casefold() in _GENERIC_GREETING_WORDS for w in words
+            ):
+                add("person", m.group(0))
+        for pattern in (_INITIAL_SURNAME_RE, _CN_SURNAME_TITLE_RE, _CN_ROLE_PAREN_RE, _SELF_INTRO_RE,
+                        _NAME_HERE_RE, _CN_CITY_COMPANY_RE):
+            for m in pattern.finditer(s):
+                if pattern is _CN_SURNAME_TITLE_RE and m.group(1) in _CN_NOT_SURNAME_TITLE:
+                    continue
+                if pattern is _CN_ROLE_PAREN_RE and (m.group(1) in _CN_NOT_PERSON_PAREN or m.group(1)[-1] in "板材管件膜纸布料品样"):
+                    continue
+                if pattern is _CN_CITY_COMPANY_RE and m.group(1)[2:] in _CN_GENERIC_AFTER_CITY:
+                    continue
+                if pattern is _NAME_HERE_RE and any(
+                    w.casefold() in _GREETING_PHRASE_WORDS for w in m.group(1).split()
+                ):
+                    continue
+                if pattern in (_SELF_INTRO_RE, _NAME_HERE_RE):
+                    gi = 2 if pattern is _SELF_INTRO_RE else 1
+                    words = [w.casefold() for w in m.group(gi).split()]
+                    if any(w in _NOT_PERSON_WORDS or w in _GENERIC_GREETING_WORDS or w in _NOT_SURNAME_EXTRA for w in words):
+                        continue
+                add("company" if pattern is _CN_CITY_COMPANY_RE else "person", m.group(0))
+        for m in _INLINE_SIGNOFF_NAME_RE.finditer(s):
+            rest = m.group(2).strip()
+            words = rest.replace(",", " ").split()
+            if words and not rest.startswith("[SIGNATURE]") and (words[0].startswith("[PERSON]") or words[0][0].isupper()) \
+                    and words[0].lower().strip(",.") not in _NOT_PERSON_WORDS and len(words) <= 8 \
+                    and not (len(words) == 1 and words[0].lower().strip(",.") in _SIGNOFF_WORDS):
+                add("signature", rest)
         # Placeholders such as [PERSON] or [ADDRESS] are not identifiers.
-        masked = _PLACEHOLDER_RE.sub(lambda m: " " * len(m.group(0)), s)
+        masked = _PLACEHOLDER_RE.sub(lambda m: " " * len(m.group(0)), s_no_ts)
         for kind, pattern in _RESIDUAL_PATTERNS:
             for m in pattern.finditer(masked):
+                if pattern is _CITY_POSTCODE_RE and m.group(0).split()[0].strip(",").lower() in _NOT_CITY_WORDS:
+                    continue
+                if pattern is _CN_COMPANY_RE and _cn_company_is_generic(m.group(0)):
+                    continue
                 if kind == "phone":
                     g = m.group(0)
                     if _digit_count(g) < 7 or _digit_count(g) > 16 or _DATE_LIKE_RE.match(g):
@@ -848,20 +1917,44 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                     if _NON_PHONE_BEFORE_RE.search(masked[max(0, m.start() - 16): m.start()]):
                         continue
                 add(kind, m.group(0))
-        lines = masked.split("\n")
-        for i, line in enumerate(lines):
-            rest = [l for l in lines[i + 1:] if l.strip()]
+        # Use the unmasked lines: masking "Best, [SIGNATURE]" to "Best," made a same-line
+        # signature look like a sign-off whose name is on the next line.
+        orig_lines = s_no_ts.split("\n")
+        for i, line in enumerate(orig_lines):
+            rest = [l for l in orig_lines[i + 1:] if l.strip()]
+            if "[SIGNATURE]" in line:
+                continue
             if rest and (_SIGNOFF_RE.match(line) or _SIGNOFF_TAIL_RE.search(line)) and not rest[0].strip().startswith("[SIGNATURE"):
                 if "[SIGNATURE]" not in "\n".join(rest):
                     add("signature", rest[0])
                 break
         for kind, pattern in _RESIDUAL_NAME_AFTER_CUE:
             for m in pattern.finditer(masked):
+                if pattern is _NAME_FROM_DEPT_RE and not all(w[0].isupper() for w in m.group(1).split()):
+                    continue  # same rule as redaction: "contact us at sales" is not a name
                 name = m.group(m.lastindex or 0)
-                words = [w.lower().strip(".") for w in name.split()]
+                gi = m.lastindex or 0
+                # If a placeholder (already redacted email, phone, ...) sits between the cue and
+                # the following word, that word is not the cued name ("Contact: [EMAIL]\nreach me").
+                if "[" in s[m.start(): m.start(gi)]:
+                    continue
+                toks = name.split()
+                while toks and toks[-1].lower().strip(".,;:") in _NOT_PERSON_WORDS | _GENERIC_GREETING_WORDS:
+                    toks.pop()
+                if not toks or any(t in _CN_NOT_PERSON for t in toks):
+                    continue
+                # "Sender: unknown", "Sender: none": not a person.
+                if name.strip().casefold().strip(".,;:") in _NOT_A_LABELLED_NAME or \
+                        " ".join(toks).casefold().strip(".,;:") in _NOT_A_LABELLED_NAME:
+                    continue
+                words = [w.lower().strip(".,;:") for w in toks]
                 if any(w in _NOT_PERSON_WORDS or w in _GENERIC_GREETING_WORDS for w in words):
                     continue
-                add(kind, m.group(0))
+                if not any(len(w) >= 2 for w in words) and not (
+                    pattern is _CN_PERSON_LABEL_RE and len(toks) >= 2 and all(_is_cjk(t) for t in toks)
+                ):
+                    continue  # "联系人：王 强": single-character tokens separated by a space
+                add(kind, m.group(0)[: m.group(0).rfind(toks[-1]) + len(toks[-1])] if toks[-1] in m.group(0) else m.group(0))
         for placeholder, lit, pattern in known_patterns:
             if pattern.search(masked):
                 add("known_" + placeholder.strip("[]").lower(), lit)
