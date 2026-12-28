@@ -421,7 +421,7 @@ def build_inquiryos_label_records(conn: sqlite3.Connection) -> Tuple[List[Dict[s
                 "record_id": f"R-{index:04d}",
                 "is_demo": bool(inq.get("is_demo")),
                 "source_type": inq.get("source_type"),
-                "country_or_region": red.text(_country_inquiryos(payload)),
+                "country_or_region": red.text(_country_inquiryos(payload), replace_lowercase_standalone=False),
                 "structured_input": {
                     "subject": red.text(inq.get("subject")),
                     "body": red.text(inq.get("body")),
@@ -587,7 +587,7 @@ def build_app_label_records(conn: sqlite3.Connection) -> Tuple[List[Dict[str, An
             {
                 "record_id": f"R-{index:04d}",
                 "source_type": inq.get("source_type"),
-                "country_or_region": red.text(company.get("country")),
+                "country_or_region": red.text(company.get("country"), replace_lowercase_standalone=False),
                 "structured_input": {
                     "subject": red.text(inq.get("subject")),
                     "body": red.text(inq.get("body_text")),

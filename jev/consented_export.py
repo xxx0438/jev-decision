@@ -2346,7 +2346,7 @@ class Redactor:
             self._count("[PERSON]", n)
         return text
 
-    def text(self, value: Any) -> Any:
+    def text(self, value: Any, *, replace_lowercase_standalone: bool = True) -> Any:
         if not isinstance(value, str) or not value:
             return value
         text = value
@@ -2410,7 +2410,7 @@ class Redactor:
         text = self._known(text)
         text = self._adjacent_surnames(text)
         text = self._contextual_names(text)
-        return _replace_remaining_names(self, text)
+        return _replace_remaining_names(self, text, replace_lowercase_standalone=replace_lowercase_standalone)
 
     def _extra_identifiers(self, text: str) -> str:
         def person_keep_label(m: "re.Match[str]") -> str:
@@ -2506,7 +2506,7 @@ class Redactor:
 
     def value(self, v: Any) -> Any:
         if isinstance(v, str):
-            return self.text(v)
+            return self.text(v, replace_lowercase_standalone=False)
         if isinstance(v, dict):
             return {k: self.value(x) for k, x in v.items()}
         if isinstance(v, list):
@@ -2655,8 +2655,8 @@ def build_inquiryos_export(conn: sqlite3.Connection) -> Dict[str, Any]:
                 "SELECT field, value, source, updated_at FROM taxonomy_assignments WHERE inquiry_id = ? ORDER BY field",
                 (inq["id"],),
             ):
-                taxonomy[red.text(t["field"])] = {
-                    "value": red.text(t["value"]),
+                taxonomy[red.text(t["field"], replace_lowercase_standalone=False)] = {
+                    "value": red.text(t["value"], replace_lowercase_standalone=False),
                     "source": t["source"],
                     "updated_at": t["updated_at"],
                 }
@@ -2667,9 +2667,9 @@ def build_inquiryos_export(conn: sqlite3.Connection) -> Dict[str, Any]:
                 "source_type": inq.get("source_type"),
                 "language": payload.get("language") if isinstance(payload, dict) and isinstance(payload.get("language"), str) else None,
                 "received_at": inq.get("received_at"),
-                "country_or_region": red.text(_country(payload)),
-                "crm_industry": red.text(inq.get("crm_industry")),
-                "crm_stage": red.text(inq.get("crm_stage")),
+                "country_or_region": red.text(_country(payload), replace_lowercase_standalone=False),
+                "crm_industry": red.text(inq.get("crm_industry"), replace_lowercase_standalone=False),
+                "crm_stage": red.text(inq.get("crm_stage"), replace_lowercase_standalone=False),
                 "input": {
                     "subject": red.text(inq.get("subject")),
                     "body": red.text(inq.get("body")),
@@ -2834,21 +2834,40 @@ _AMBIGUOUS_CN_COMMON = _CTX_CN_GENERIC | set(_CN_CITIES.split("|")) | set("""
 
 
 _INLINE_INITIAL_NAME_RE = re.compile(
-    rf"(?<![\w\[])(?P<full>[{_CTX_UP}][.．]?{_HS}+(?P<last>{_AMBIGUOUS_TITLE}))(?![\w\]])"
+    rf"(?<![\w\[])(?P<full>[{_CTX_UP}](?:[.．]{_HS}*|{_HS}+)(?P<last>{_AMBIGUOUS_TITLE}))(?![\w\]])"
 )
 _AMBIGUOUS_ALLCAPS_RE = re.compile(
     rf"(?:[{_CTX_UP}][.．]?|[{_CTX_UP}]{{2,}}(?:[-'’ʼ][{_CTX_UP}]+)*)"
-    rf"(?:{_HS}+(?:[{_CTX_UP}][.．]?|[{_CTX_UP}]{{2,}}(?:[-'’ʼ][{_CTX_UP}]+)*)){{0,3}}"
+    rf"(?:(?:(?<=[.．]){_HS}*|{_HS}+)(?:[{_CTX_UP}][.．]?|[{_CTX_UP}]{{2,}}(?:[-'’ʼ][{_CTX_UP}]+)*)){{0,3}}"
 )
 _AMBIGUOUS_ALLCAPS_WORD = rf"[{_CTX_UP}]{{2,}}(?:[-'’ʼ][{_CTX_UP}]+)*"
+_INLINE_ALLCAPS_INITIAL_RE = re.compile(
+    rf"(?<![\w\[])(?P<full>[{_CTX_UP}](?:[.．]{_HS}*|{_HS}+)(?P<last>{_AMBIGUOUS_ALLCAPS_WORD}))(?![\w\]])"
+)
 _AMBIGUOUS_ALLCAPS_INLINE_RE = re.compile(
     rf"(?<![\w\[])(?=(?P<full>(?P<first>{_AMBIGUOUS_ALLCAPS_WORD}){_HS}+"
     rf"(?:[{_CTX_UP}][.．]?{_HS}+)?(?P<last>{_AMBIGUOUS_ALLCAPS_WORD})(?![\w\]])))"
 )
 _SINGLE_CUED_ALLCAPS_RE = re.compile(
     rf"(?<![\w])(?:MENTIONS|MENTIONED|SPOKE WITH|SPOKEN WITH|TALKED WITH|TALKED TO|"
-    rf"MET WITH|MET|ASKED|TOLD|EMAILED|CALLED|ACCORDING TO|THANKS TO|COURTESY OF|REGARDING)"
-    rf"{_HS}+(?P<name>[{_CTX_UP}]{{4,}}(?:[-'’ʼ][{_CTX_UP}]+)*)(?![\w\]])"
+    rf"MET WITH|MET|ASKED|TOLD|EMAILED|CALLED|ACCORDING TO|THANKS TO|COURTESY OF|REGARDING|"
+    rf"FORWARD(?:ED|ING)? TO|SEND(?:ING)? TO|SENT TO|CC(?:ED)? TO|REPLY TO|REPLIED TO)"
+    rf"{_HS}+(?P<name>[{_CTX_UP}]{{3,}}(?:[-'’ʼ][{_CTX_UP}]+)*)(?![\w\]])"
+)
+_CTX_PAST_UP = _CTX_PAST.upper().replace(r"\S", r"\s")
+_CTX_PRESENT_UP = _CTX_PRESENT.upper().replace(r"\S", r"\s")
+_CTX_ACTION_UP = _CTX_ACTION.upper().replace(r"\S", r"\s")
+_ALLCAPS_ACTION_SINGLE_RE = re.compile(
+    rf"(?:^|[\r\n.!?]\s+|(?:YESTERDAY|TODAY|EARLIER|RECENTLY|THEN|ALSO)\s+)"
+    rf"(?P<name>{_AMBIGUOUS_ALLCAPS_WORD})"
+    rf"(?={_HS}+(?:{_CTX_PAST_UP}|{_CTX_PRESENT_UP}|"
+    rf"(?:WILL|WOULD|CAN|COULD|SHOULD|MAY|MIGHT|HAS|HAVE|HAD){_HS}+(?:{_CTX_ACTION_UP}|{_CTX_PAST_UP}))\b)"
+)
+_ALLCAPS_VOCATIVE_RE = re.compile(
+    rf"(?:^|[\r\n.!?]\s+)"
+    rf"(?P<name>{_AMBIGUOUS_ALLCAPS_WORD}(?:{_HS}+{_AMBIGUOUS_ALLCAPS_WORD})?)"
+    rf"{_HS}*,{_HS}+(?=(?:PLEASE|KINDLY|CAN|COULD|WOULD|WILL|DO|DID|HAVE|THANKS|THANK|"
+    rf"LET|WE|I|OUR|THE|ATTACHED|ENCLOSED|HERE|FYI|SORRY|HI|HELLO|HEY)\b)"
 )
 _ALLCAPS_VOWELS = set("AEIOUYÀÁÂÃÄÅÆÈÉÊËÌÍÎÏÒÓÔÕÖØÙÚÛÜÝ")
 _ALLCAPS_NON_NAME = {
@@ -2886,16 +2905,19 @@ _LOWER_INLINE_NAME_RE = re.compile(
     rf"(?P<last>[{_CTX_LO}]{{2,}}|[A-Z]{{2,}}))(?![\w\]])"
 )
 _CN_INLINE_NAME_RE = re.compile(
-    r"(?:(?P<cue>提到了|提到|提及|发给|转给|交给|寄给|告诉|通知了|通知|询问了|询问|"
-    r"拜访了|拜访|邀请了|邀请|见到了|见到|找到了|介绍了|介绍|代表|关于|由|和|与|跟|同)"
+    r"(?:(?P<cue>提到了|提到|提及|发给|转给|转交给|转交|交给|寄给|告诉|通知了|通知|询问了|询问|"
+    r"拜访了|拜访|邀请了|邀请|见到了|见到|找到了|介绍了|介绍|联系了|联系|抄送给|抄送|回复给|"
+    r"代表|关于|由|和|与|跟|同)"
     r"|(?P<start>^|[\r\n，,、。；;！!？?：:\s\]】）)]))"
     rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
-    rf"(?=的(?:要求|意见|邮件|电话|请求|报价|图纸|订单|建议|回复|信息|地址|签名|团队|同事|公司|问题)"
+    rf"(?=的(?:要求|意见|邮件|电话|请求|报价|图纸|订单|建议|回复|信息|地址|签名|团队|同事|公司|问题|"
+    rf"助理|秘书|助手|经理|主管|总监|老板|领导|代表|联系人|负责人|工程师|采购|销售|客户|朋友|"
+    rf"邮箱|微信|手机|座机|分机|名片|传真|账号|备注|安排|反馈|通知|消息|确认|审批|签字|授权)"
     rf"|(?:和|与|跟|同|、)[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]"
     r"|(?:都|也|已|已经|刚|刚刚|曾|曾经)?(?:看过|审过|审核过|确认过|签过|画过|做过|写过|发过|改过|"
     r"见过|聊过|谈过|问过|找过|联系过|对接过|跟进过|处理过|负责过|提过|说过|买过|订过)"
     r"|需要|负责|说明了|表示|要求|确认了|确认|回复了|回复|发送了|发来|寄来|提出|提到|说|"
-    r"已经|明天|今天|下周|先生|女士|经理|总|[\s，,、。；;！!？?]|$)"
+    r"已经|明天|今天|下周|先生|女士|经理|总|[\s，,、。；;！!？?（(【\[]|$)"
 )
 _CN_SHI_ACTION_NAME_RE = re.compile(
     rf"(?:是|由|被|让|请|叫|帮|替)"
@@ -2944,7 +2966,59 @@ factory factories plant plants shop shops team teams company companies
 engineer engineers manager managers director directors sales purchasing procurement
 system systems server servers email emails message messages machine machines
 equipment machinery vehicle vehicles part parts item items order orders
+ring rings slot slots belt belts beam beams channel channels clamp clamps groove grooves
+block blocks hook hooks axis thread threads code codes box boxes stock scratch
+trade show fair exhibition meeting conference deadline deadlines goal goals
+expectation expectations criteria demand demands feedback comment comments note notes
+memo letter mail call calls confirm review check reply approve sign forward share
+discuss let see ask tell give take keep find know think work help provide offer
+include require expect receive received all any some each every both more most many
+much few several other another such same different only just very really quite well
+still already yet soon now then later earlier before after during since until while
+when where why how into onto upon within without through between among around near
+next last first second third good best great fine sure clear ready available possible
+high low medium large small long short wide thick thin fast quick early late full
+total net gross unit units pcs pieces piece sets set lots lot case cases pallet pallets
+container containers cad step iges pdf dxf dwg stl bom qty cost costs discount discounts
+tax vat duty lead time times week weeks day days month months year years minute minutes
+date dates batch batches trial project projects product products model models type types
+size sizes weight weights length width height diameter thickness radius angle grade grades
+class series version revision rev number numbers ref reference references stage priority
+source region country city port airport office department dept division group staff
+person people recipient seller partner agent distributor dealer manufacturer workshop
+foundry mill spam noise bushing bushings sleeve sleeves collar collars spacer spacers
+screw screws rivet rivets spring springs stud studs insert inserts coupler couplers
+adapter adapters fitting fittings elbow elbows reducer reducers plug plugs cap caps
+manifold manifolds piston pistons rotor rotors stator stators impeller impellers
+nozzle nozzles sensor sensors switch switches relay relays cable cables harness
+connector connectors terminal terminals panel panels cabinet cabinets enclosure enclosures
+rack racks rail rails track tracks roller rollers pulley pulleys sprocket sprockets
+chain chains conveyor conveyors filter filters cooler coolers heater heaters fan fans
+compressor compressors engine engines gearbox gearboxes axle axles hub hubs drum drums
+chassis boom bucket buckets arm arms blade blades tool tools wheel wheels disc discs
+disk disks pad pads shoe shoes liner liners pin pins cover covers frame frames mount mounts
+motor motors
 """.split())
+
+
+def _is_allcaps_name_word(word: str) -> bool:
+    low = word.casefold()
+    if len(word) < 3 or word in _ALLCAPS_NON_NAME:
+        return False
+    pieces = re.split(r"[-'’ʼ]", low)
+    if low in _LOWER_NAME_STOP or low in _STANDALONE_PLACES or all(p in _LOWER_NAME_STOP for p in pieces):
+        return False
+    return (
+        any(ch in _ALLCAPS_VOWELS for ch in word)
+        and any(ch.isalpha() and ch not in _ALLCAPS_VOWELS for ch in word)
+    )
+
+
+def _is_lower_name_word(word: str) -> bool:
+    if len(word) < 3 or word in _LOWER_NAME_STOP or word in _STANDALONE_PLACES:
+        return False
+    pieces = re.split(r"[-'’ʼ]", word)
+    return not all(p in _LOWER_NAME_STOP for p in pieces)
 
 
 def _additional_name_candidates(text: str) -> List[str]:
@@ -2994,17 +3068,50 @@ def _additional_name_candidates(text: str) -> List[str]:
         if name.casefold() not in _AMBIGUOUS_COMMON and name.casefold() not in _STANDALONE_PLACES:
             found.append(name)
 
+    for m in _INLINE_ALLCAPS_INITIAL_RE.finditer(masked):
+        full, last = m.group("full"), m.group("last")
+        if full[0] in {"A", "I"} and full[1:2] not in {".", "．"}:
+            continue
+        if _is_allcaps_name_word(last):
+            found.append(full)
+
     for m in _SINGLE_CUED_ALLCAPS_RE.finditer(masked):
         name = m.group("name")
-        low = name.casefold()
-        if (
-            name not in _ALLCAPS_NON_NAME
-            and low not in _LOWER_NAME_STOP
-            and low not in _STANDALONE_PLACES
-            and any(ch in _ALLCAPS_VOWELS for ch in name)
-            and any(ch.isalpha() and ch not in _ALLCAPS_VOWELS for ch in name)
-        ):
+        if _is_allcaps_name_word(name):
             found.append(name)
+            pos = m.end()
+            while True:
+                cm = re.match(
+                    rf"(?:{_HS}+(?:AND|OR|&){_HS}+|,{_HS}*(?:AND{_HS}+)?)(?P<next>{_AMBIGUOUS_ALLCAPS_WORD})(?![\w\]])",
+                    masked[pos:],
+                )
+                if not cm or not _is_allcaps_name_word(cm.group("next")):
+                    break
+                found.append(cm.group("next"))
+                pos += cm.end()
+
+    for m in re.finditer(
+        rf"(?<![\w\[])(?P<name>{_AMBIGUOUS_ALLCAPS_WORD})['’]S(?![\w])", masked
+    ):
+        name = m.group("name")
+        if _is_allcaps_name_word(name):
+            found.append(name)
+
+    for m in _ALLCAPS_ACTION_SINGLE_RE.finditer(masked):
+        name = m.group("name")
+        if _is_allcaps_name_word(name):
+            found.append(name)
+
+    for m in _ALLCAPS_VOCATIVE_RE.finditer(masked):
+        raw_name = " ".join(m.group("name").split())
+        words = raw_name.split()
+        if len(words) == 1:
+            if _is_allcaps_name_word(words[0]) and words[0].casefold() not in _LOWER_VOCATIVE_STOP:
+                found.append(raw_name)
+        elif all(_is_allcaps_name_word(w) or w.casefold() in _CTX_GIVEN_NAMES for w in words) and any(
+            _is_allcaps_name_word(w) for w in words
+        ):
+            found.append(raw_name)
 
     for m in re.finditer(
         rf"(?<![\w\[])(?P<name>{_AMBIGUOUS_TITLE})['’]s(?![\w])", masked
@@ -3045,14 +3152,40 @@ _LOWER_STANDALONE_RE = re.compile(
     rf"[{_CTX_LO}]{{2,}}(?:[-'’ʼ][{_CTX_LO}]+)*"
     rf"(?:{_HS}+[{_CTX_LO}]{{2,}}(?:[-'’ʼ][{_CTX_LO}]+)*){{0,2}}"
 )
+_LOWER_PERSON_CUES = (
+    r"mentions|mentioned|spoke with|spoken with|talked with|talked to|"
+    r"met with|met|asked|told|emailed|called|according to|thanks to|courtesy of|"
+    r"forward(?:ed|ing)? to|send(?:ing)? to|sent to|cc(?:'d|ed)? to|copy(?:ing)? to|copied to|"
+    r"reply(?:ing)? to|replied to|assign(?:ed|ing)? to|pass(?:ed|ing)? to|hand(?:ed|ing)? to|"
+    r"route(?:d|ing)? to|escalate(?:d|ing)? to|reach(?:ed|ing)? out to|get(?:ting)? back to|"
+    r"write to|wrote to|check(?:ed|ing)? with|confirm(?:ed|ing)? with|coordinate(?:d|ing)? with|"
+    r"follow(?:ed|ing)? up with|share(?:d|ing)? with|discuss(?:ed|ing)? with|sync(?:ed|ing)? with|"
+    r"connect(?:ed|ing)? with|"
+    r"(?:note|message|email|mail|call|reply|letter|memo|update|feedback|comment|greeting|regards|"
+    r"thanks|quote|drawing|file|request|inquiry|enquiry)" + _HS + r"+from|"
+    r"(?:quoted|drawn|designed|checked|reviewed|approved|signed|prepared|written|sent|forwarded|"
+    r"emailed|handled|managed|created|made|built|provided|submitted|verified|confirmed|requested|"
+    r"ordered|updated|revised|edited|drafted|compiled|reported|uploaded|shared|assigned|"
+    r"recommended|suggested)" + _HS + r"+by"
+)
 _LOWER_CUED_PAIR_RE = re.compile(
-    rf"(?<![\w])(?:mentions|mentioned|spoke with|spoken with|talked with|talked to|"
-    rf"met with|according to|courtesy of)"
-    rf"{_HS}+(?P<first>[{_CTX_LO}]{{2,}}){_HS}+(?P<last>[{_CTX_LO}]{{2,}})(?![\w\]])"
+    rf"(?<![\w])(?:{_LOWER_PERSON_CUES})"
+    rf"{_HS}+(?P<first>[{_CTX_LO}]{{2,}}(?:[-'’ʼ][{_CTX_LO}]+)*){_HS}+(?P<last>[{_CTX_LO}]{{2,}}(?:[-'’ʼ][{_CTX_LO}]+)*)(?![\w\]])"
 )
 _LOWER_CUED_SINGLE_RE = re.compile(
-    rf"(?<![\w])(?:courtesy of|spoke with|spoken with|talked with|talked to|met with)"
-    rf"{_HS}+(?P<name>[{_CTX_LO}]{{2,}})(?![\w\]])"
+    rf"(?<![\w])(?:{_LOWER_PERSON_CUES})"
+    rf"{_HS}+(?P<name>[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*)(?![\w\]])"
+)
+_LOWER_FROM_DELIM_RE = re.compile(
+    rf"(?<![\w])from{_HS}+(?P<name>[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*(?:{_HS}+[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*)?)"
+    rf"(?={_HS}*[:;,\r\n]|$)"
+)
+_LOWER_COORD_NEXT_RE = re.compile(
+    rf"(?:{_HS}+(?:and|or|&){_HS}+|,{_HS}*(?:and{_HS}+)?)"
+    rf"(?P<name>[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*(?:{_HS}+[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*)?)(?![\w\]])"
+)
+_LOWER_INITIAL_NAME_RE = re.compile(
+    rf"(?<![\w\[])(?P<full>(?P<init>[{_CTX_LO}])(?P<sep>[.．]{_HS}*|{_HS}+)(?P<last>[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*))(?![\w\]])"
 )
 _LOWER_ACTION_PAIR_RE = re.compile(
     rf"(?<![\w\[])(?P<first>[{_CTX_LO}]{{2,}}){_HS}+(?P<last>[{_CTX_LO}]{{2,}})"
@@ -3087,15 +3220,58 @@ def _uncertain_case_names(text: str, *, include_standalone: bool = True) -> List
     found: List[str] = []
     masked = _PLACEHOLDER_RE.sub("\n", text)
 
+    def _collect_coordinated(end_pos: int) -> None:
+        pos = end_pos
+        while True:
+            cm = _LOWER_COORD_NEXT_RE.match(masked, pos)
+            if not cm:
+                break
+            raw = " ".join(cm.group("name").split())
+            words = raw.split()
+            if len(words) == 1:
+                if _is_lower_name_word(words[0]):
+                    found.append(words[0])
+                    pos = cm.end()
+                    continue
+            elif _is_lower_name_word(words[0]) and _is_lower_name_word(words[1]):
+                found.append(raw)
+                pos = cm.end()
+                continue
+            elif _is_lower_name_word(words[0]):
+                found.append(words[0])
+                pos = cm.start("name") + len(words[0])
+                continue
+            break
+
+    for m in _LOWER_INITIAL_NAME_RE.finditer(masked):
+        init, sep, last = m.group("init"), m.group("sep"), m.group("last")
+        if init in {"a", "i"} and not sep.startswith((".", "．")):
+            continue
+        if _is_lower_name_word(last):
+            found.append(m.group("full"))
+
     for m in _LOWER_CUED_PAIR_RE.finditer(masked):
         first, last = m.group("first"), m.group("last")
-        if first not in _LOWER_NAME_STOP and last not in _LOWER_NAME_STOP:
+        if _is_lower_name_word(first) and _is_lower_name_word(last):
             found.append(first + " " + last)
+            _collect_coordinated(m.end())
 
     for m in _LOWER_CUED_SINGLE_RE.finditer(masked):
         name = m.group("name")
-        if name not in _LOWER_NAME_STOP and name not in _STANDALONE_PLACES:
+        if _is_lower_name_word(name):
             found.append(name)
+            _collect_coordinated(m.end())
+
+    for m in _LOWER_FROM_DELIM_RE.finditer(masked):
+        raw = " ".join(m.group("name").split())
+        words = raw.split()
+        if len(words) == 1:
+            if _is_lower_name_word(words[0]):
+                found.append(words[0])
+                _collect_coordinated(m.end())
+        elif _is_lower_name_word(words[0]) and _is_lower_name_word(words[1]):
+            found.append(raw)
+            _collect_coordinated(m.end())
 
     for m in _LOWER_ACTION_PAIR_RE.finditer(masked):
         first, last = m.group("first"), m.group("last")
@@ -3136,8 +3312,16 @@ def _uncertain_case_names(text: str, *, include_standalone: bool = True) -> List
         elif len(unknown) >= 2 or (words[0] in _STANDALONE_GIVEN_NAMES and unknown):
             found.append(raw_name)
 
+    for m in re.finditer(
+        rf"(?<![\w\[])(?P<name>[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*)['’]s(?![\w])",
+        masked,
+    ):
+        name = m.group("name")
+        if _is_lower_name_word(name):
+            found.append(name)
+
     if include_standalone:
-        for raw in re.split(r"[\r\n]+", masked):
+        for raw in re.split(r"[\r\n/]+", masked):
             a, b = _standalone_trim(raw, 0, len(raw))
             seg = raw[a:b].strip()
             if not seg or len(seg) > 80:
@@ -3211,7 +3395,7 @@ def _ambiguous_name_residuals(text: str) -> List[str]:
                 found.append(seg)
             continue
         if _AMBIGUOUS_ALLCAPS_RE.fullmatch(seg):
-            words = [w.rstrip(".．") for w in seg.split()]
+            words = [w.rstrip(".．") for w in re.split(r"(?<=[.．])\s*|\s+", seg) if w]
             if len(words[-1]) < 2:
                 continue
             unknown = []
@@ -3280,8 +3464,17 @@ def _ambiguous_name_residuals(text: str) -> List[str]:
     return found
 
 
-def _replace_remaining_names(redactor: "Redactor", text: str) -> str:
-    candidates = sorted(set(_ambiguous_name_residuals(text)), key=lambda x: (-len(x), x))
+def _replace_remaining_names(
+    redactor: "Redactor",
+    text: str,
+    *,
+    replace_lowercase_standalone: bool = True,
+) -> str:
+    candidates = sorted(
+        set(_ambiguous_name_residuals(text))
+        | set(_uncertain_case_names(text, include_standalone=replace_lowercase_standalone)),
+        key=lambda x: (-len(x), x),
+    )
     if not candidates:
         return text
 
