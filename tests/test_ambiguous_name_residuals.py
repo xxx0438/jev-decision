@@ -136,6 +136,16 @@ CASES = (
     ("Remind Novak about the delay.", "Remind [PERSON] about the delay."),
     ("Advise Novak of the delay.", "Advise [PERSON] of the delay."),
     ("Ping Novak.", "Ping [PERSON]."),
+    ("给王强发短信。", "给[PERSON]发短信。"),
+    ("给王强回电话。", "给[PERSON]回电话。"),
+    ("客户需要王强打样。", "客户需要[PERSON]打样。"),
+    ("销售要求王强报价。", "销售要求[PERSON]报价。"),
+    ("Loop Novak in.", "Loop [PERSON] in."),
+    ("把王强拉进来。", "把[PERSON]拉进来。"),
+    ("采购部王强已回复。", "采购部[PERSON]已回复。"),
+    ("客户那边王强要求打样。", "客户那边[PERSON]要求打样。"),
+    ("Copy Novak.", "Copy [PERSON]."),
+    ("Include Novak.", "Include [PERSON]."),
 )
 
 INDUSTRIES = ("重型机械", "机械设备", "工程设备", "交通运输设备", "工程车")
@@ -201,6 +211,9 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
         self.assertEqual(ce.Redactor().text("from Acme Precision"), "from [COMPANY]")
         self.assertEqual(ce.Redactor().text("Attached is the PO from Novak Ltd."), "Attached is the PO from [COMPANY].")
         self.assertEqual(ce.Redactor().text("from Novak Ltd."), "from [COMPANY].")
+        self.assertEqual(ce.Redactor().text("Novak Ltd. confirmed."), "[COMPANY] confirmed.")
+        self.assertEqual(ce.Redactor().text("Novak Inc. confirmed."), "[COMPANY] confirmed.")
+        self.assertEqual(ce.Redactor().text("Novak Ltd confirmed."), "[COMPANY] confirmed.")
         self.assertEqual(ce.Redactor().text("We are Acme Precision"), "We are [COMPANY]")
         self.assertEqual(ce.Redactor().text("This is Acme Precision"), "This is [COMPANY]")
         self.assertEqual(ce.Redactor().text("Company: Acme Precision"), "Company: [COMPANY]")
@@ -305,6 +318,16 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             "Remind purchasing about the delay.",
             "Advise purchasing of the delay.",
             "Ping purchasing.",
+            "给采购发短信。",
+            "给采购回电话。",
+            "客户需要打样。",
+            "销售要求报价。",
+            "Loop purchasing in.",
+            "把采购拉进来。",
+            "采购部已回复。",
+            "客户那边要求打样。",
+            "Copy purchasing.",
+            "Include purchasing.",
             "Contact [PERSON].", "[PERSON]",
         ):
             with self.subTest(text=text):
