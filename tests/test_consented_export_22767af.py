@@ -32,11 +32,11 @@ CASES = (
     ("mi dotted joined", "Please contact Peter J.R. Novak", PETER, "", ("Novak", "R."), None),
     ("mi dotted full known", "Please contact Peter J. Novak", "Peter Novak <p-fixture@x-fixture.example>", "", ("Novak", "J."), None),
     ("mi later surname", "My colleague Anja J Weiss will follow up. Weiss is away.", "Anja", "", ("Weiss",), None),
-    # 2. Sentence boundary: the next sentence keeps its full name instead of being split.
-    ("sb email style", "Contact [EMAIL] style. Peter Novak will follow up.", "", "", (), "Contact [EMAIL] style. Peter Novak will follow up."),
-    ("sb look at", "Look at example dot com style. Peter Novak will follow up.", "", "", (), "Look at example dot com style. Peter Novak will follow up."),
-    ("sb known", "Please contact Anja. Peter Novak will follow up.", ANJA, "", (), "Please contact [PERSON]. Peter Novak will follow up."),
-    ("sb replied", "Anja replied yesterday. Peter Novak will follow up.", "Anja", "", (), "[PERSON] replied yesterday. Peter Novak will follow up."),
+    # 2. Sentence boundary: the next sentence keeps its boundary and its full name is replaced.
+    ("sb email style", "Contact [EMAIL] style. Peter Novak will follow up.", "", "", ("Peter", "Novak"), "Contact [EMAIL] style. [PERSON] will follow up."),
+    ("sb look at", "Look at example dot com style. Peter Novak will follow up.", "", "", ("Peter", "Novak"), "Look at example dot com style. [PERSON] will follow up."),
+    ("sb known", "Please contact Anja. Peter Novak will follow up.", ANJA, "", ("Peter", "Novak"), "Please contact [PERSON]. [PERSON] will follow up."),
+    ("sb replied", "Anja replied yesterday. Peter Novak will follow up.", "Anja", "", ("Peter", "Novak"), "[PERSON] replied yesterday. [PERSON] will follow up."),
     # 3. Same class of surname leaks.
     ("apos lower", "My colleague Anja d'Arcy will follow up.", ANJA, "", ("Arcy", "d'"), None),
     ("apos lower curly", "My colleague Anja d\u2019Arcy will follow up.", "Anja", "", ("Arcy",), None),

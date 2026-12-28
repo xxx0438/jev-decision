@@ -598,11 +598,12 @@ _NOT_SURNAME_EXTRA = {
     "fao", "cc", "attn.", "to", "by", "from:", "sincerely", "cheers", "ask", "call", "re",
     "fw", "fwd", "subject", "signature", "signed", "your", "our", "attn",
     # Contractions are not surnames: "I'm Sarah Connor" (surname-before rule).
-    "herr", "herrn", "frau", "heer", "mevrouw", "monsieur", "madame", "sig", "sr", "sra",
+    "herr", "herrn", "frau", "heer", "mevrouw", "monsieur", "madame", "mme", "mmes", "mlle", "mlles",
+    "mademoiselle", "bonjour", "bonsoir", "merci", "sig", "sr", "sra",
     "i'm", "i\u2019m", "it's", "it\u2019s", "he's", "she's", "that's", "we're", "you're", "they're",
     "i've", "we've", "let's",
     # Ordinary words that follow a first name in running text, not surnames.
-    "replied", "replies", "reply", "yesterday", "nicht", "style", "styles", "also", "then",
+    "know", "replied", "replies", "reply", "yesterday", "nicht", "style", "styles", "also", "then",
     "just", "still", "already", "not", "only", "very", "too", "well", "about", "confirmed",
     "confirm", "confirms", "approved", "approves", "reviewed", "mentioned", "noted", "likes",
     "wants", "needs", "knows", "thinks", "prefers", "handles", "managed", "visited", "agreed",
@@ -986,6 +987,531 @@ _LISTED_LAST_FIRST_RE = re.compile(
 _EMAIL_PLACEHOLDER_DOMAIN_RE = re.compile(
     r"\[EMAIL\]\s*@\s*[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"
 )
+
+# --- Names without a contact cue, and names with joined middle initials ---
+# These are contextual heuristics shared by redaction and the residual check.
+# They do not prove that every identifier has been removed.
+_CTX_UP = "A-ZÀ-ÖØ-Þ"
+_CTX_LO = "a-zß-öø-ÿ"
+_CTX_L = _CTX_UP + _CTX_LO
+_CTX_WORD = (
+    rf"(?:[dD]['’ʼ])?(?:[{_CTX_UP}]['’ʼ\x60´][{_CTX_UP}][{_CTX_L}]+|[{_CTX_UP}][{_CTX_L}]+)(?:[-'’ʼ][{_CTX_L}]+)*"
+)
+_CTX_ATOM = rf"(?:{_CTX_WORD}|[{_CTX_UP}][.．]|[{_CTX_UP}](?![\w]))"
+_CTX_PARTICLE = r"(?:van|von|de|da|di|del|della|der|den|la|le|du|dos)"
+_CTX_CHAIN_RE = re.compile(
+    rf"(?<![\w\[\]@./'’\-]){_CTX_ATOM}"
+    rf"(?:(?:{_HS}+{_CTX_PARTICLE}(?={_HS})){{0,3}}{_HS}+{_CTX_ATOM}"
+    rf"|(?<=[.．]){_CTX_ATOM})*"
+)
+_CTX_TOKEN_RE = re.compile(rf"{_CTX_WORD}|[{_CTX_UP}][.．]?|{_CTX_PARTICLE}")
+
+_CTX_LEAD_WORDS = set("""
+please thanks thank regards signed email e-mail mail also however then yesterday today tomorrow
+yes no and but so if when after before now later meanwhile finally additionally otherwise
+dear hi hello hey bonjour merci kindly note update ps re fw fwd attn attention contact
+mr mrs ms miss dr monsieur madame mme mlle herr herrn frau
+""".split())
+
+_CTX_GENERIC = set("""
+the a an this that these those our your their his her its my we they he she it i you who what
+which everyone everybody someone somebody anyone anybody nobody each every all both some many
+none other another same such here there team teams staff department departments office offices
+sales support service services customer customers client clients supplier suppliers vendor vendors
+buyer buyers manufacturer manufacturers factory factories plant plants company companies group
+purchasing procurement purchase purchases purchasing-team engineering engineer engineers quality
+control assurance inspection inspector inspectors production manufacturing logistics shipping
+shipment shipments transport transportation delivery deliveries customs warehouse warehouses
+finance financial accounting accounts account payable receivables management manager managers
+director directors admin administration hr human resources technical technician technicians
+maintenance operations operation marketing legal security reception headquarters headquarter
+board committee partner partners contractor contractors carrier carriers forwarder forwarders
+agent agents distributor distributors oem odms odm
+steel stainless carbon aluminum aluminium alloy alloys brass copper iron titanium zinc plastic
+plastics rubber metal metals sheet sheets plate plates material materials product products part
+parts component components spare spares machine machines machinery equipment equipment-maker
+heavy mechanical engineering construction vehicle vehicles truck trucks excavator excavators
+injection molding moulding mould moulds mold molds casting cast forging machining cnc laser
+cutting welding assembly assemblies tooling tool tools hardware hydraulic hydraulics pneumatic
+electrical electronic electronics power motor motors engine engines pump pumps valve valves
+bearing bearings gear gears transmission industrial industry industries precision standard
+standards specification specifications spec specs drawing drawings design designs prototype
+prototypes sample samples testing test tests certificate certification certificates inspection
+order orders quotation quotations quote quotes invoice invoices payment payments contract
+contracts agreement agreements price prices pricing cost costs discount tax taxes tariff tariffs
+offer offers request requests inquiry inquiries enquiry rfq po project projects batch batches
+stock inventory goods cargo freight container containers package packages packaging packing
+document documents documentation report reports data information details detail system systems
+software platform website email emails message messages letter letters form forms
+new old good morning afternoon evening night welcome hello happy best kind warm many
+first second third final next last previous current upcoming original revised updated
+north northern south southern east eastern west western central united states state states
+kingdom union european europe asia asian africa american america china chinese germany german
+france french italy italian japan japanese korea korean india indian canada canadian mexico
+brazil australia russia spain netherlands belgium switzerland austria poland turkey vietnam
+thailand singapore malaysia indonesia taiwan hong kong uk usa us eu uae
+new-york york london paris berlin tokyo beijing shanghai shenzhen guangzhou suzhou ningbo
+monday tuesday wednesday thursday friday saturday sunday week weeks month months year years
+january february march april may june july august september october november december
+spring summer autumn winter holiday holidays christmas
+type grade class model series category option version revision size color colour black white
+red blue green yellow gray grey duplex high low medium large small quick express air sea
+road rail ocean international national local global general public private government
+bank banks insurance authority authorities ministry council agency court embassy
+fedex dhl ups tnt maersk siemens bosch alibaba amazon
+iso din astm ansi ce rohs reach cad pdf
+client cliente clientèle directeur directrice direction équipe equipe équipe monsieur madame
+kunde kundin kunden customer service-team
+bonjour salut cordialement
+one two three total net gross minimum maximum
+""".split()) | _NOT_PERSON_WORDS | _GENERIC_GREETING_WORDS | _NOT_SURNAME_WORDS
+
+_CTX_ACTION = (
+    r"follow\s+up|call|contact|reply|respond|send|confirm|check|review|sign|visit|arrange|handle|"
+    r"provide|quote|join|attend|reach|email|e-mail|write|get\s+back|take\s+care|be\s+in\s+touch|"
+    r"assist|help|discuss|approve|update|inform|coordinate|prepare|return|come|meet|share|forward|"
+    r"process|inspect|pay|pick\s+up|let\s+(?:you|us|me|them)\s+know|be\s+responsible|"
+    r"be\s+in\s+charge|be\s+away|be\s+on\s+leave"
+)
+_CTX_PAST = (
+    r"confirmed|approved|signed|replied|responded|wrote|written|called|sent|asked|said|agreed|"
+    r"reviewed|requested|checked|forwarded|informed|answered|visited|joined|accepted|rejected|"
+    r"declined|authorized|authorised|verified|submitted|ordered|paid|recommended|suggested|"
+    r"mentioned|noted|acknowledged|contacted|emailed|notified|advised|clarified|promised|"
+    r"cancelled|canceled|followed\s+up|left|returned"
+)
+_CTX_PRESENT = (
+    r"confirms|approves|signs|replies|responds|writes|calls|sends|asks|says|agrees|reviews|"
+    r"requests|checks|handles|recommends|suggests|needs|wants|prefers|knows|thinks|works|"
+    r"will\s+follow\s+up"
+)
+_CTX_PRED_RE = re.compile(
+    rf"(?:{_HS}*\((?:purchasing|procurement|sales|engineering|quality|buying|sourcing|purchase|service|support)\)"
+    rf"|{_HS}+from{_HS}+\[COMPANY\])?"
+    rf"[\"'”’)]?{_HS}+"
+    rf"(?:(?:also|then|already|just|later|soon|personally|kindly|still|now|today|tomorrow|yesterday){_HS}+)*"
+    rf"(?:"
+    rf"(?:will|would|can|could|shall|should|may|might|must){_HS}+(?:not{_HS}+)?"
+    rf"(?:(?:also|then|soon|later|directly|personally|still){_HS}+)?(?:{_CTX_ACTION})"
+    rf"|(?:has|have|had){_HS}+(?:(?:not|already|also|just|now){_HS}+)?(?:{_CTX_PAST})"
+    rf"|is{_HS}+(?:also{_HS}+)?(?:on{_HS}+(?:leave|vacation|holiday|business{_HS}+trip)|away|"
+    rf"out{_HS}+of{_HS}+(?:the{_HS}+)?office|responsible|in{_HS}+charge|sick|unavailable)"
+    rf"|(?:{_CTX_PAST})|(?:{_CTX_PRESENT})"
+    rf")\b",
+    re.IGNORECASE,
+)
+
+_CTX_SIGN_RE = re.compile(
+    rf"(?<!\w)(?P<cue>(?i:best\s+regards|kind\s+regards|warm\s+regards|regards|best\s+wishes|"
+    rf"many\s+thanks|thanks|thank\s+you|sincerely|cheers|signed(?:\s+by)?|cordialement))"
+    rf"(?P<sep>{_HS}*[,:：]?{_HS}*)"
+)
+_CTX_OBJECT_RE = re.compile(
+    rf"(?<!\w)(?i:email|e-mail|mail|notify|inform|let|met|meet|meeting\s+with|according\s+to|"
+    rf"approved\s+by|signed\s+by|sent\s+by|reviewed\s+by|confirmed\s+by){_HS}+"
+)
+_CTX_SUBJECT_RE = re.compile(
+    rf"{_HS}*(?:[-–—:|]){_HS}*(?i:quotation|quote|rfq|inquiry|enquiry|order|purchase\s+order|"
+    rf"request|follow[- ]up|meeting)\b"
+)
+
+_CTX_FRENCH_RE = re.compile(
+    rf"(?<![\w.．])(?P<title>M[.．]|MM[.．]|Mmes?\.?|Mlles?\.?|Monsieur|Madame|Mademoiselle)"
+    rf"(?P<sep>{_HS}*)(?P<name>{_CTX_WORD}(?:{_HS}+(?:(?:de|du|des|la|le|van|von){_HS}+)?{_CTX_WORD}){{0,1}})"
+    rf"(?![\w])"
+)
+_CTX_GERMAN_PAIR_RE = re.compile(
+    rf"(?<!\w)(?P<title>(?:Herrn?|Frau|Monsieur|Madame|M[.．]|Mme){_HS}+(?:und|oder|and|et){_HS}+"
+    rf"(?:Herrn?|Frau|Monsieur|Madame|M[.．]|Mme){_HS}+(?:(?:Dr|Prof)\.?{_HS}+)?)"
+    rf"(?P<name>{_CTX_WORD}(?:{_HS}+{_CTX_WORD})?)(?![\w])"
+)
+_CTX_SECOND_TITLE_RE = re.compile(
+    rf"(?<!\w)(?P<title>(?:Herrn?|Frau){_HS}+(?:(?:Dr|Prof)\.?{_HS}+)?)"
+    rf"(?P<name>{_CTX_WORD})(?![\w])"
+)
+
+_CTX_LWORD = rf"(?:[dD]['’ʼ])?(?:[{_CTX_L}]['’ʼ\x60´][{_CTX_L}]{{2,}}|[{_CTX_L}]{{2,}})(?:[-'’ʼ][{_CTX_L}]+)*"
+_CTX_CUED_INITIAL_RE = re.compile(
+    r"(?<![\w\[])(?P<cue>(?i:" + _PERSON_CUE + r"|contacts|contact\s+name|name|buyer|from))"
+    r"(?P<sep>\s*[:：]\s*|\.\s*:?\s*|[ \t]+[-–—][ \t]+|[ \t]+)"
+    rf"(?P<name>(?P<first>{_CTX_LWORD})"
+    rf"(?P<initials>(?:(?:{_HS}+|[,，]{_HS}*|\r?\n{_HS}*|[.．]{_HS}*|(?<=[.．]))"
+    rf"[{_CTX_L}](?:[.．]|(?={_HS}|\r?\n))){{1,5}})"
+    rf"(?:{_HS}+|\r?\n{_HS}*|(?<=[.．]))"
+    rf"(?P<sur>(?:{_CTX_PARTICLE}{_HS}+){{0,3}}{_CTX_LWORD}))"
+    r"(?![\w])"
+)
+_CTX_ATTACHED_RE = re.compile(rf"\[PERSON\](?P<name>{_CTX_WORD})(?![\w])")
+
+_CTX_CN_SURNAMES = (
+    "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤"
+)
+_CTX_CN_RE = re.compile(
+    rf"(?<![\u4e00-\u9fff])(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
+    r"(?=(?:明天|今天|后天|稍后|下午|上午|下周|已经|已|会|将)"
+    r"(?:会|将|再)?(?:来电|回电|联系|回复|确认|跟进|打电话|拜访|发邮件))"
+)
+_CTX_CN_GENERIC = set("""
+苏州 工厂 客户 我们 你们 他们 采购 仓库 上海 宁波 铝板 钢板 样品 产品 货物 物流 公司 厂家
+供应商 工程师 经理 销售 财务 质检 车间 部门 团队 人员 同事 老板 领导 对方 双方 各方
+金工 白班 高工 马达 钢材 石材 方向 方案 方式 方管 金钱 金额 黄金 黄铜 白色 高峰 高压
+周末 周期 周一 周二 周三 周四 周五 周六 周日 夏天 夏季 龙门 龙头 田地 林业 木材
+""".split())
+
+
+_CTX_GENERIC |= set("""
+operator operators driver drivers accountant accountants salesperson salespeople salesmen
+salesman worker workers supervisor supervisors planner planners dispatcher dispatchers
+mechanic mechanics welder welders buyer-team crew crews personnel colleague colleagues
+representative representatives rep reps specialist specialists consultant consultants
+crane cranes forklift forklifts vessel vessels ship ships boat boats bus buses train trains
+trailer trailers loader loaders bulldozer bulldozers tractor tractors generator generators
+compressor compressors robot robots sensor sensors controller controllers unit units
+device devices tool toolset fixture fixtures housing housings bearing bearing
+nothing everything anything something later earlier recently currently
+merci bonjour directrice directeurs responsable responsables
+""".split())
+
+
+def _ctx_is_name_word(word: str) -> bool:
+    w = re.sub(r"['’ʼ]s$", "", word)
+    if len(w) < 2:
+        return False
+    letters = [c for c in w if c.isalpha()]
+    if letters and all(c.isupper() for c in letters):
+        return False
+    if not (w[0].isupper() or _is_apostrophe_surname(w)):
+        return False
+    low = w.casefold()
+    if low in _CTX_GENERIC or low in _NOT_SURNAME_EXTRA or low in _LABEL_WORDS_NOT_SURNAME:
+        return False
+    return True
+
+
+def _ctx_trim_chain(text: str, start: int, end: int):
+    """Return a plausible personal-name span from a chain of capitalized words."""
+    chunk = text[start:end]
+    tokens = list(_CTX_TOKEN_RE.finditer(chunk))
+    if not tokens:
+        return None
+    while tokens and tokens[0].group(0).casefold().strip(".．") in _CTX_LEAD_WORDS:
+        tokens.pop(0)
+    if not tokens:
+        return None
+    # A possessive ends the name.
+    possessive = False
+    for i, t in enumerate(tokens):
+        w = t.group(0)
+        if re.search(r"['’ʼ]s$", w):
+            tokens = tokens[:i + 1]
+            possessive = True
+            break
+    words = [t.group(0) for t in tokens]
+    if len(words) > 6:
+        return None
+    name_words = 0
+    for i, w in enumerate(words):
+        base = re.sub(r"['’ʼ]s$", "", w) if i == len(words) - 1 else w
+        if w in {"van", "von", "de", "da", "di", "del", "della", "der", "den", "la", "le", "du", "dos"}:
+            if i == 0 or i == len(words) - 1:
+                return None
+            continue
+        if re.fullmatch(rf"[{_CTX_UP}][.．]?", w):
+            if i == len(words) - 1:
+                return None
+            continue
+        if not _ctx_is_name_word(base):
+            return None
+        name_words += 1
+    if not name_words:
+        return None
+    s = start + tokens[0].start()
+    last = tokens[-1]
+    e = start + last.end()
+    if possessive:
+        e -= 2
+    return s, e, name_words
+
+
+def _ctx_surname(name: str) -> Optional[str]:
+    parts = re.findall(_CTX_WORD, name)
+    if not parts:
+        return None
+    return re.sub(r"['’ʼ]s$", "", parts[-1])
+
+
+_CTX_COORDINATED_SALUTATION_RE = re.compile(
+    rf"(?<!\w)(?P<prefix>(?i:sehr\s+geehrte[r]?|liebe[r]?|hallo|guten\s+(?:tag|morgen|abend)|dear|bonjour|cher|chère)"
+    rf"{_HS}+(?:Herrn?|Frau|Monsieur|Madame|Mme|Mlle|M[.．]){_HS}+)"
+    rf"(?P<first>{_CTX_WORD})(?P<middle>{_HS}+(?:und|oder|and|et){_HS}+"
+    rf"(?:Herrn?|Frau|Monsieur|Madame|Mme|Mlle|M[.．]){_HS}+)(?P<second>{_CTX_WORD})(?![\w])"
+)
+
+
+_CTX_GIVEN_NAMES = set("""
+alex alexander alexandra alice amy ana andrew anja anna anne brian carlos catherine chen
+chloe chloé chris christopher claire daniel david diego edward elena emma eric erik
+francois françois george giovanni giulia greta hans henry hiroshi jacques james jan jane
+janis jean john jonas jose joseph josé juan julia karen kate kenji kevin klaus laura li
+linda lisa luca luis luke marco maria marie mark marta martin mary matthew michael ming
+nancy natalie nicole olivia pablo paul pedro peter pierre rachel rebecca richard robert
+ruth sarah simon sophia sophie stephen steven susan thomas tom tomasz wei william
+""".lower().split())
+_CTX_OTHER_CASE_RE = re.compile(
+    rf"(?<![\w\[\]@./'’\-])(?P<first>[{_CTX_L}]{{2,}}){_HS}+(?P<sur>[{_CTX_L}]{{2,}})(?![\w\]@])"
+)
+_CTX_INTRO_REVERSED_RE = re.compile(
+    rf"(?i:\b(?:it's|it’s|it is|this is|i'm|i’m|i am)){_HS}+"
+    rf"(?P<name>(?P<sur>{_CTX_WORD}),{_HS}*(?P<first>{_CTX_WORD}))(?={_HS}*(?:$|[.!?\n]))"
+)
+
+
+def _contextual_name_spans(text: str, include_cued: bool = True, cued_only: bool = False) -> List[Tuple[int, int]]:
+    """Spans of likely personal names. Shared by redaction and residual scanning."""
+    spans: List[Tuple[int, int]] = []
+
+    def add(s: int, e: int) -> None:
+        if e > s:
+            spans.append((s, e))
+
+    if include_cued:
+        for m in _CTX_CUED_INITIAL_RE.finditer(text):
+            first, sur, initials = m.group("first"), m.group("sur"), m.group("initials")
+            sur_last = sur.split()[-1]
+            if first.casefold() in _CTX_GENERIC or first.casefold() in _CTX_LEAD_WORDS:
+                continue
+            if sur_last.casefold() in _CTX_GENERIC or sur_last.casefold() in _NOT_SURNAME_EXTRA:
+                continue
+            if sur_last.casefold() in _LOWER_AFTER_INITIAL_NOT_SURNAME:
+                continue
+            dotted = "." in initials or "．" in initials
+            if not dotted:
+                letters = [c for c in initials if c.isalpha()]
+                # Only extend the existing rules for undotted initials when I or A is an initial.
+                if not any(c in ("I", "A") for c in letters):
+                    continue
+                if not sur_last[0].isupper():
+                    continue
+                tail = text[m.end():]
+                if not (re.match(r"\s*(?:$|[.,;:!?，。；：！？)\]])", tail) or _CTX_PRED_RE.match(tail)
+                        or re.match(rf"{_HS}+(?:about|regarding|for|from|at|on|before|after)\b", tail)):
+                    continue
+            if sur_last.islower() and first[0].isupper() and not dotted:
+                continue
+            # Consistent capitalization: title case, all caps, or all lowercase.
+            if first.islower() and not sur_last.islower():
+                continue
+            if first.isupper() and len(first) > 1 and not sur_last.isupper():
+                continue
+            add(m.start("name"), m.end("name"))
+
+    if cued_only:
+        return sorted(set(spans))
+
+    for m in _CTX_ATTACHED_RE.finditer(text):
+        if _ctx_is_name_word(m.group("name")):
+            add(m.start(), m.end())
+
+    for pattern in (_CTX_FRENCH_RE, _CTX_GERMAN_PAIR_RE, _CTX_SECOND_TITLE_RE):
+        for m in pattern.finditer(text):
+            title = m.group("title")
+            if pattern is _CTX_FRENCH_RE:
+                if not m.group("sep") and not title.endswith((".", "．")):
+                    continue
+                before = text[:m.start()]
+                # Measurements such as "5 M. Duplex ..." are not French salutations.
+                if re.search(r"\d[\d.,]*\s*$", before):
+                    continue
+                if title in ("M.", "M．", "MM.", "MM．"):
+                    french_greeting = re.search(
+                        r"(?i)(?:bonjour|bonsoir|salut|merci|cher|chère|chers|cordialement|"
+                        r"contactez|contacter|avec|pour|chez|à|et)\s*$", before
+                    )
+                    # Outside a French greeting, still accept "M. Dupont" but not a
+                    # measurement or a generic capitalized business term.
+                    if not french_greeting and re.search(r"(?i)\b(?:mm|cm|km|m|meters?|metres?|length|width|height)\s*$", before):
+                        continue
+            if pattern is _CTX_SECOND_TITLE_RE:
+                before = text[:m.start()]
+                # Only the second person in "Herr Müller und Frau Schmidt".
+                if not re.search(r"(?:\[PERSON\]|[A-ZÀ-ÖØ-Þ][\w'’-]+)\s+(?:und|oder|and)\s+$", before):
+                    continue
+                if not re.search(r"(?i)(?:herrn?|frau)\b", before):
+                    continue
+            name = m.group("name")
+            toks = list(_CTX_TOKEN_RE.finditer(name))
+            kept = []
+            for t in toks:
+                w = t.group(0)
+                if w in {"de", "du", "des", "la", "le", "van", "von"}:
+                    kept.append(t)
+                    continue
+                base = re.sub(r"['’ʼ]s$", "", w)
+                if not _ctx_is_name_word(base):
+                    break
+                kept.append(t)
+                if base != w:
+                    break
+            while kept and kept[-1].group(0) in {"de", "du", "des", "la", "le", "van", "von"}:
+                kept.pop()
+            if not kept:
+                continue
+            end = kept[-1].end()
+            if re.search(r"['’ʼ]s$", kept[-1].group(0)):
+                end -= 2
+            add(m.start("name"), m.start("name") + end)
+
+    for m in _CTX_CHAIN_RE.finditer(text):
+        trimmed = _ctx_trim_chain(text, m.start(), m.end())
+        if not trimmed:
+            continue
+        s, e, count = trimmed
+        possessive = re.match(r"['’ʼ]s\b", text[e:])
+        before = text[:s]
+        if possessive:
+            after = text[e + possessive.end():]
+            if re.match(
+                rf"{_HS}+(?:team|office|colleagues?|assistant|manager|department|company|email|"
+                r"phone|number|request|approval|signature|reply|message|staff|order|quote|quotation)\b",
+                after, re.IGNORECASE,
+            ):
+                if not re.search(r"(?i)\b(?:the|our|your|their|this|that)\s+$", before):
+                    add(s, e)
+            continue
+
+        pred = _CTX_PRED_RE.match(text, e)
+        if pred:
+            # "The Supplier confirmed", "our local ..." : determiners indicate a role or thing.
+            if count == 1:
+                if re.search(
+                    r"(?i)\b(?:the|our|your|their|his|her|its|my|this|that|these|those|a|an|"
+                    r"each|every|local|whole|entire|in|from|at|to|of)\s+$", before
+                ):
+                    continue
+                # A single capitalized word after a redacted placeholder may be a department.
+            add(s, e)
+            # Coordinated subjects: "Novak and Weiss confirmed it."
+            # or "Peter Novak, Sarah Connor and Jan Berg will call."
+            cursor = s
+            for _ in range(5):
+                prefix = text[:cursor]
+                sep = re.search(rf"(?:{_HS}*,{_HS}*(?:(?:and|or){_HS}+)?|{_HS}+(?:and|or|&){_HS}+)$", prefix)
+                if not sep:
+                    break
+                previous = None
+                for pm in _CTX_CHAIN_RE.finditer(text, max(0, sep.start() - 120), sep.start()):
+                    if pm.end() == sep.start():
+                        previous = pm
+                if previous is None:
+                    break
+                pt = _ctx_trim_chain(text, previous.start(), previous.end())
+                if not pt:
+                    break
+                ps, pe, pc = pt
+                # Do not treat a comma-separated single word as a person unless both are single names.
+                if "," in sep.group(0) and pc < 2:
+                    break
+                if pc != count and pc < 2:
+                    break
+                add(ps, pe)
+                cursor = ps
+            continue
+
+        if count == 1 and re.search(r"(?i)\blet\s+$", before) and re.match(rf"{_HS}+know\b", text[e:]):
+            add(s, e)
+            continue
+
+        if count >= 2:
+            # "Peter Novak from [COMPANY]." at the end of a sentence.
+            if re.match(rf"{_HS}+from{_HS}+\[COMPANY\]{_HS}*(?:$|[.,;!?\n])", text[e:]):
+                add(s, e)
+                continue
+            # Subject line: "Sarah Connor - quotation".
+            if (not before.strip() or re.search(r"(?:^|\n)\s*$", before)) and _CTX_SUBJECT_RE.match(text, e):
+                add(s, e)
+                continue
+            # Object of a verb that takes a person: "Email Peter Novak".
+            obj = None
+            for om in _CTX_OBJECT_RE.finditer(text, max(0, s - 30), s):
+                if om.end() == s:
+                    obj = om
+            if obj is not None:
+                cue = obj.group(0).strip().casefold()
+                tail = text[e:]
+                if cue == "let":
+                    if re.match(rf"{_HS}+know\b", tail):
+                        add(s, e)
+                elif re.match(r"\s*(?:$|[.,;:!?)\n])", tail) or re.match(
+                    rf"{_HS}+(?:about|regarding|for|at|on|before|after|tomorrow|today|yesterday|directly|please)\b", tail
+                ):
+                    add(s, e)
+
+    for m in _CTX_SIGN_RE.finditer(text):
+        if not m.group("sep"):
+            continue
+        chain = _CTX_CHAIN_RE.match(text, m.end())
+        if not chain:
+            continue
+        trimmed = _ctx_trim_chain(text, chain.start(), chain.end())
+        if not trimmed:
+            continue
+        s, e, count = trimmed
+        if s != m.end():
+            continue
+        tail = text[e:]
+        if not (re.match(r"\s*(?:$|[.!?;,\n])", tail) or _CTX_PRED_RE.match(tail)):
+            continue
+        cue = m.group("cue").casefold()
+        # A single word is accepted only after an explicit signature cue.
+        if count >= 2 or cue.startswith("signed") or "regards" in cue:
+            add(s, e)
+
+    # Lowercase or uppercase full names are ambiguous; require a common given name
+    # and a following personal action.
+    for m in _CTX_OTHER_CASE_RE.finditer(text):
+        first, sur = m.group("first"), m.group("sur")
+        if first.casefold() not in _CTX_GIVEN_NAMES:
+            continue
+        if not ((first.islower() and sur.islower()) or (first.isupper() and sur.isupper())):
+            continue
+        if sur.casefold() in _CTX_GENERIC or sur.casefold() in _NOT_SURNAME_EXTRA:
+            continue
+        if sur.casefold() in _LOWER_AFTER_INITIAL_NOT_SURNAME or sur.casefold() in {
+            "ist", "und", "der", "die", "das", "nicht", "has", "have", "said", "sent",
+            "will", "would", "can", "could", "was", "were", "are", "is", "the",
+        }:
+            continue
+        tail = text[m.end():]
+        if _CTX_PRED_RE.match(tail) or re.match(r"\s+(?i:ist\s+im\s+urlaub)\b", tail):
+            add(m.start(), m.end())
+
+    # "It's Novak, Peter."
+    for m in _CTX_INTRO_REVERSED_RE.finditer(text):
+        if _ctx_is_name_word(m.group("sur")) and _ctx_is_name_word(m.group("first")) \
+                and m.group("first").casefold() in _CTX_GIVEN_NAMES:
+            add(m.start("name"), m.end("name"))
+
+    for m in _CTX_CN_RE.finditer(text):
+        name = m.group("name")
+        if name in _CTX_CN_GENERIC or name in _CN_NOT_PERSON_PAREN:
+            continue
+        if re.fullmatch(_CN_CITIES, name) or any(name.startswith(c) for c in _CN_CITIES.split("|")):
+            continue
+        if name in {"高工", "总工", "技工"} or name.endswith(("工", "工程师", "经理")):
+            continue
+        if any(ch in name for ch in "厂库货品板料件司"):
+            continue
+        add(m.start("name"), m.end("name"))
+
+    # Merge overlapping spans.
+    merged: List[Tuple[int, int]] = []
+    for s, e in sorted(set(spans)):
+        if merged and s < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(e, merged[-1][1]))
+        else:
+            merged.append((s, e))
+    return merged
+
 
 def _cn_company_is_generic(g: str) -> bool:
     """"苏州工厂", "我们的工厂": a city or generic word plus "工厂" is not a company name."""
@@ -1375,6 +1901,40 @@ class Redactor:
         text = _CN_COMPANY_PERSON_RE.sub(cn_person, text)
         return text
 
+    def _coordinated_salutation(self, m: "re.Match[str]") -> str:
+        first, second = m.group("first"), m.group("second")
+        if not (_ctx_is_name_word(first) and _ctx_is_name_word(second)):
+            return m.group(0)
+        self._count("[PERSON]", 2)
+        return m.group("prefix") + "[PERSON]" + m.group("middle") + "[PERSON]"
+
+    def _contextual_names(self, text: str, cued_only: bool = False) -> str:
+        """Redact names identified by context, preserving the surrounding sentence."""
+        surnames: List[str] = []
+        for _ in range(3):
+            spans = _contextual_name_spans(text, cued_only=cued_only)
+            if not spans:
+                break
+            out = []
+            pos = 0
+            for start, end in spans:
+                name = text[start:end]
+                out.append(text[pos:start])
+                out.append("[PERSON]")
+                pos = end
+                self._count("[PERSON]")
+                sur = _ctx_surname(name.replace("[PERSON]", " "))
+                if sur and len(sur) >= 3 and _ctx_is_name_word(sur):
+                    surnames.append(sur)
+            out.append(text[pos:])
+            text = "".join(out)
+        # Later capitalized mentions of a surname found in this same text.
+        for sur in sorted(set(surnames), key=lambda x: (-len(x), x)):
+            pat = re.compile(r"(?<![\w\[])" + re.escape(sur) + r"(?![\w\]])")
+            text, n = pat.subn("[PERSON]", text)
+            self._count("[PERSON]", n)
+        return text
+
     def text(self, value: Any) -> Any:
         if not isinstance(value, str) or not value:
             return value
@@ -1387,6 +1947,9 @@ class Redactor:
         text = self._sub(_HANDLE_RE, text, "[HANDLE]")
         text = self._sub(_COMPANY_SUFFIX_RE, text, "[COMPANY]")
         text = _CN_COMPANY_RE.sub(self._cn_company, text)
+        # Capture whole names with middle initials before a partial match can leave a surname.
+        text = self._contextual_names(text, cued_only=True)
+        text = _CTX_COORDINATED_SALUTATION_RE.sub(self._coordinated_salutation, text)
         text = self._known(text)
         text = self._sub(_OBFUSCATED_EMAIL_RE, text, "[EMAIL]")
         text = self._adjacent_surnames(text)
@@ -1435,6 +1998,7 @@ class Redactor:
         # Known identifiers again, in case a later pattern exposed one.
         text = self._known(text)
         text = self._adjacent_surnames(text)
+        text = self._contextual_names(text)
         return text
 
     def _extra_identifiers(self, text: str) -> str:
@@ -1866,8 +2430,12 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
             add("person", m.group(0))
         for m in _ADJACENT_HYPHEN_SURNAME_RE.finditer(s):
             add("person", m.group(0))
+        for start, end in _contextual_name_spans(s):
+            add("person", s[start:end])
         for m in _SALUTATION_NAME_RE.finditer(s):
             words = m.group(2).split()
+            if any(w.casefold() in {"kunde", "kundin", "kunden", "customer"} for w in words):
+                continue
             if all(w[0].isupper() for w in words) and not any(
                 w.casefold() in _NOT_PERSON_WORDS or w.casefold() in _GENERIC_GREETING_WORDS for w in words
             ):

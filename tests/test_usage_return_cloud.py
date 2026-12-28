@@ -101,6 +101,29 @@ class UsageReturnCloudTest(unittest.TestCase):
         self.assertNotIn("anja-fixture", blob)
         self.assertNotIn("Fictional Works", blob)
 
+    def test_unknown_sender_names_are_removed_before_local_test_upload(self):
+        conn = store.connect(str(self.db))
+        try:
+            store.import_paste(
+                conn,
+                subject="Third inquiry",
+                body=("Please contact Peter J.Novak. Thanks. Sarah Connor will follow up. "
+                      "The shipment is ready. Dupont confirmed it. Bonjour M. Martin"),
+                sender="",
+                company="",
+                source_name="fictional_usage",
+            )
+        finally:
+            conn.close()
+        lr.agree(str(self.db), confirmed=True)
+        result = lr.send_usage(str(self.db), channel="cli")
+        self.assertEqual(result["status"], "sent", result)
+        package = json.loads(self._stored()[0].read_text(encoding="utf-8"))
+        blob = json.dumps(package, ensure_ascii=False)
+        for name in ("Peter", "Novak", "Sarah", "Connor", "Dupont", "Martin"):
+            self.assertNotIn(name, blob)
+        self.assertFalse(package["fully_deidentified_claimed"])
+
     def test_residual_blocks_send(self):
         lr.agree(str(self.db), confirmed=True)
         original = lr.build_usage_package_if_consented
