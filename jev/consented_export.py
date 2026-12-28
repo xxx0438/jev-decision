@@ -242,7 +242,7 @@ _DOMAIN_RE = re.compile(
 _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,7}(?:\s?[A-Z0-9]{1,3})?\b")
 _ACCOUNT_LABEL_RE = re.compile(
-    r"(?:account\s*(?:no\.?|number|#)|acct\.?\s*(?:no\.?)?|bank\s*account|账号|账户|帐号)\s*[:：#]?\s*[A-Z0-9][A-Z0-9\- ]{5,}[A-Z0-9]",
+    r"(?:account\s*(?:no\b\.?|number\b|#)|acct\.?\s*(?:no\b\.?)?|bank\s*account|账号|账户|帐号)\s*[:：#]?\s*[A-Z0-9][A-Z0-9\- ]{5,}[A-Z0-9]",
     re.IGNORECASE,
 )
 _HANDLE_RE = re.compile(
@@ -580,6 +580,10 @@ _LABEL_WORDS_NOT_SURNAME = {
     "contact", "contacts", "sender", "from", "attn", "attention", "name", "buyer", "cc", "fao",
     "subject", "email", "phone", "tel", "company",
     "send", "sent", "give", "gave", "forward", "pass", "hand", "mail", "as",
+    "sales", "quality", "logistics", "production", "finance", "sourcing",
+    "engineering", "technical", "purchasing", "procurement", "service", "support",
+    "account", "operations", "manager", "engineer", "buyer",
+    "warehouse", "shipping", "export", "import", "department", "control", "team", "office",
 }
 _SURNAME_BEFORE_RE = re.compile(
     r"(?<![\w\]])(?P<sur>[A-ZÀ-Þ][^\W\d_]*(?:['\u2019\-][^\W\d_]+)*)(?P<sep>,[ \t]*|[ \t]+|"
@@ -2910,7 +2914,8 @@ _ROLE_NOUN_CUES_LO = (
     r"(?:buyer|purchaser|contact(?:" + _HS + r"+person)?|colleague|engineer|manager|"
     r"director|lead|specialist|coordinator|representative|rep|assistant|planner|"
     r"supervisor|inspector|technician|designer|boss|founder|owner|partner|"
-    r"purchasing|procurement)"
+    r"purchasing|procurement|sales|quality|logistics|production|finance|sourcing|"
+    r"engineering|technical|service|support|account|operations)"
     r"(?:" + _HS + r"+is)?"
 )
 _TO_OBJ_VERBS_UP = _TO_OBJ_VERBS_LO.upper()
@@ -2988,6 +2993,14 @@ _SINGLE_CUED_ALLCAPS_MIXED_RE = re.compile(
 _LATIN_NAME_ANYCASE = (
     rf"(?:{_AMBIGUOUS_TITLE}|{_AMBIGUOUS_ALLCAPS_WORD}|[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*)"
 )
+_DEPT_ROLE_CUE = (
+    r"buyer|purchaser|colleague|engineer|manager|director|purchasing|procurement|"
+    r"sales|quality|logistics|production|finance|sourcing|engineering|technical|"
+    r"service|support|account|operations|department|warehouse|shipping|export|import"
+)
+_DEPT_ROLE_NAME_RE = re.compile(
+    rf"(?<![\w])(?i:{_DEPT_ROLE_CUE})(?:{_HS}+(?i:team|department|control|office))?{_HS}+(?P<name>{_LATIN_NAME_ANYCASE})(?![\w\]])"
+)
 _DITRANS_NAME_RE = re.compile(
     rf"(?<![\w])(?i:e-?mail(?:ed|ing)?|mail(?:ed|ing)?|send(?:ing)?|sent|give|gave|giving|"
     rf"forward(?:ed|ing)?|pass(?:ed|ing)?|hand(?:ed|ing)?)"
@@ -3015,8 +3028,9 @@ _LOWER_INLINE_NAME_RE = re.compile(
 _CN_INLINE_NAME_RE = re.compile(
     r"(?:(?P<cue>提到了|提到|提及|发给|转给|转交给|转交|交给|寄给|告诉|通知了|通知|询问了|询问|"
     r"拜访了|拜访|邀请了|邀请|见到了|见到|找到了|介绍了|介绍|联系了|联系|抄送给|抄送|回复给|"
-    r"代表|关于|由|请问一下|请问|请教一下|请教|麻烦一下|麻烦|请一下|请|让一下|让|叫一下|叫|"
-    r"帮一下|帮|替一下|替|找一下|找|问一下|问|给|和|与|跟|同)"
+    r"代表|关于|由|请问(?:一下|下)?|请教(?:一下|下)?|麻烦(?:一下|下)?|请(?:一下|下)?|"
+    r"让(?:一下|下)?|叫(?:一下|下)?|帮(?:一下|下)?|替(?:一下|下)?|找(?:一下|下)?|"
+    r"问(?:一下|下)?|给|和|与|跟|同)"
     r"|(?P<start>^|[\r\n，,、。；;！!？?：:\s\]】）)]))"
     rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
     rf"(?=的(?:要求|意见|邮件|电话|请求|报价|图纸|订单|建议|回复|信息|地址|签名|团队|同事|公司|问题|"
@@ -3295,7 +3309,7 @@ def _additional_name_candidates(text: str) -> List[str]:
                 found.append(nxt)
                 pos += cm.end()
 
-    for pattern in (_DITRANS_NAME_RE, _WAITING_NAME_RE, _AS_MENTIONED_NAME_RE, _PAREN_ROLE_NAME_RE):
+    for pattern in (_DITRANS_NAME_RE, _WAITING_NAME_RE, _AS_MENTIONED_NAME_RE, _PAREN_ROLE_NAME_RE, _DEPT_ROLE_NAME_RE):
         for m in pattern.finditer(masked):
             name = m.group("name")
             if _accept_cued_latin_name(name):

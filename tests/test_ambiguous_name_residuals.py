@@ -111,6 +111,13 @@ CASES = (
     ("找王强确认交期。", "找[PERSON]确认交期。"),
     ("请问一下王强交期。", "请问一下[PERSON]交期。"),
     ("找一下王强确认交期。", "找一下[PERSON]确认交期。"),
+    ("SALES NOVAK ASKED FOR SAMPLES.", "SALES [PERSON] ASKED FOR SAMPLES."),
+    ("QUALITY NOVAK ASKED FOR SAMPLES.", "QUALITY [PERSON] ASKED FOR SAMPLES."),
+    ("LOGISTICS NOVAK ASKED FOR SAMPLES.", "LOGISTICS [PERSON] ASKED FOR SAMPLES."),
+    ("sales novak asked for samples.", "sales [PERSON] asked for samples."),
+    ("问下王强交期。", "问下[PERSON]交期。"),
+    ("请问下王强交期。", "请问下[PERSON]交期。"),
+    ("找下王强确认交期。", "找下[PERSON]确认交期。"),
 )
 
 INDUSTRIES = ("重型机械", "机械设备", "工程设备", "交通运输设备", "工程车")
@@ -251,8 +258,14 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             "BUYER ASKED FOR SAMPLES.",
             "PURCHASING ASKED FOR SAMPLES.",
             "SALES ASKED FOR SAMPLES.",
+            "QUALITY ASKED FOR SAMPLES.",
+            "SALES TEAM ASKED FOR SAMPLES.",
+            "QUALITY CONTROL CONFIRMED IT.",
+            "Quality Control confirmed it.",
             "问一下交期。",
             "问一下采购交期。",
+            "问下交期。",
+            "问下采购交期。",
             "This is urgent",
             "This is CNC machining",
             "Please contact Purchasing Department.",
