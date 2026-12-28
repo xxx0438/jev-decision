@@ -146,6 +146,32 @@ CASES = (
     ("客户那边王强要求打样。", "客户那边[PERSON]要求打样。"),
     ("Copy Novak.", "Copy [PERSON]."),
     ("Include Novak.", "Include [PERSON]."),
+    ("给王强发传真。", "给[PERSON]发传真。"),
+    ("给王强发报价。", "给[PERSON]发报价。"),
+    ("给王强发图纸。", "给[PERSON]发图纸。"),
+    ("给王强回邮件。", "给[PERSON]回邮件。"),
+    ("销售需要王强打样。", "销售需要[PERSON]打样。"),
+    ("客户希望王强打样。", "客户希望[PERSON]打样。"),
+    ("技术需要王强确认。", "技术需要[PERSON]确认。"),
+    ("把王强加上。", "把[PERSON]加上。"),
+    ("把王强拉入群。", "把[PERSON]拉入群。"),
+    ("把王强加进来。", "把[PERSON]加进来。"),
+    ("技术部王强已回复。", "技术部[PERSON]已回复。"),
+    ("质量部王强已回复。", "质量部[PERSON]已回复。"),
+    ("生产部王强已回复。", "生产部[PERSON]已回复。"),
+    ("工程部王强已回复。", "工程部[PERSON]已回复。"),
+    ("供应商那边王强要求打样。", "供应商那边[PERSON]要求打样。"),
+    ("工厂那边王强要求打样。", "工厂那边[PERSON]要求打样。"),
+    ("对方那边王强要求打样。", "对方那边[PERSON]要求打样。"),
+    ("Add Novak.", "Add [PERSON]."),
+    ("Invite Novak.", "Invite [PERSON]."),
+    ("Add Novak to the thread.", "Add [PERSON] to the thread."),
+    ("Invite Novak to the call.", "Invite [PERSON] to the call."),
+    ("Please add Novak.", "Please add [PERSON]."),
+    ("invite novak to the call.", "invite [PERSON] to the call."),
+    ("Add NOVAK.", "Add [PERSON]."),
+    ("ADD NOVAK TO THE THREAD.", "ADD [PERSON] TO THE THREAD."),
+    ("INVITE NOVAK.", "INVITE [PERSON]."),
 )
 
 INDUSTRIES = ("重型机械", "机械设备", "工程设备", "交通运输设备", "工程车")
@@ -213,6 +239,13 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
         self.assertEqual(ce.Redactor().text("from Novak Ltd."), "from [COMPANY].")
         self.assertEqual(ce.Redactor().text("Novak Ltd. confirmed."), "[COMPANY] confirmed.")
         self.assertEqual(ce.Redactor().text("Novak Inc. confirmed."), "[COMPANY] confirmed.")
+        self.assertEqual(ce.Redactor().text("Novak GmbH. confirmed."), "[COMPANY] confirmed.")
+        self.assertEqual(ce.Redactor().text("Novak LLC. confirmed."), "[COMPANY] confirmed.")
+        self.assertEqual(ce.Redactor().text("Novak Corp. confirmed."), "[COMPANY] confirmed.")
+        self.assertEqual(ce.Redactor().text("Novak Co. confirmed."), "[COMPANY] confirmed.")
+        self.assertEqual(ce.Redactor().text("Novak GmbH."), "[COMPANY].")
+        self.assertEqual(ce.Redactor().text("Novak LLC."), "[COMPANY].")
+        self.assertEqual(ce.Redactor().text("Attached is the PO from Novak GmbH."), "Attached is the PO from [COMPANY].")
         self.assertEqual(ce.Redactor().text("Novak Ltd confirmed."), "[COMPANY] confirmed.")
         self.assertEqual(ce.Redactor().text("We are Acme Precision"), "We are [COMPANY]")
         self.assertEqual(ce.Redactor().text("This is Acme Precision"), "This is [COMPANY]")
@@ -328,6 +361,28 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             "客户那边要求打样。",
             "Copy purchasing.",
             "Include purchasing.",
+            "给采购发传真。",
+            "给采购发报价。",
+            "给采购回邮件。",
+            "销售需要打样。",
+            "客户希望打样。",
+            "技术需要确认。",
+            "把采购加上。",
+            "把销售加上。",
+            "把采购拉入群。",
+            "技术部已回复。",
+            "质量部已回复。",
+            "生产部已回复。",
+            "工程部已回复。",
+            "供应商那边要求打样。",
+            "工厂那边要求打样。",
+            "对方那边要求打样。",
+            "Add purchasing.",
+            "Invite purchasing.",
+            "Add the thread.",
+            "Invite the team.",
+            "给采购回邮件。",
+            "把采购拉入群。",
             "Contact [PERSON].", "[PERSON]",
         ):
             with self.subTest(text=text):
