@@ -579,6 +579,7 @@ _SURNAME_WORD_RE = re.compile(
 _LABEL_WORDS_NOT_SURNAME = {
     "contact", "contacts", "sender", "from", "attn", "attention", "name", "buyer", "cc", "fao",
     "subject", "email", "phone", "tel", "company",
+    "send", "sent", "give", "gave", "forward", "pass", "hand", "mail",
 }
 _SURNAME_BEFORE_RE = re.compile(
     r"(?<![\w\]])(?P<sur>[A-ZÀ-Þ][^\W\d_]*(?:['\u2019\-][^\W\d_]+)*)(?P<sep>,[ \t]*|[ \t]+|"
@@ -2421,6 +2422,9 @@ class Redactor:
                     ):
                         self._count("[PERSON]")
                         return m.group(1) + "[PERSON]"
+                if _intro_candidate_is_person(cand):
+                    self._count("[PERSON]")
+                    return m.group(1) + "[PERSON]"
             self._count("[COMPANY]")
             return m.group(1) + "[COMPANY]"
 
@@ -2833,6 +2837,12 @@ _AMBIGUOUS_COMMON = (
     specifications specification specs requirements requirement
     tolerance tolerances quantity quantities
     please quote send need want
+    give gave giving forward forwarded pass passed hand handed mail mailed
+    process processing inspect inspection verify verification proceed proceeding
+    start starting continue continuing deliver delivering manufacture manufacturing
+    produce producing warehouse warehouses logistics finance accounting
+    confirmation confirmations approval approvals reviewing checking
+    approve approving update updating shipping quoting ordering
     """.split())
 )
 _AMBIGUOUS_CN_COMMON = _CTX_CN_GENERIC | set(_CN_CITIES.split("|")) | set("""
@@ -2951,6 +2961,41 @@ _SINGLE_CUED_SURNAME_RE = re.compile(
     rf"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|{_ROLE_NOUN_CUES_LO})"
     rf"{_HS}+(?P<name>{_AMBIGUOUS_TITLE})(?![\w\]])"
 )
+_CUED_LATIN_CUES = (
+    r"mentions|mentioned|spoke with|spoken with|talked with|talked to|"
+    r"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|regarding|"
+    r"(?:" + _TO_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+to|"
+    r"(?:" + _WITH_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+with|"
+    r"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|"
+    + _ROLE_NOUN_CUES_LO
+)
+_SINGLE_CUED_ALLCAPS_MIXED_RE = re.compile(
+    rf"(?<![\w])(?i:{_CUED_LATIN_CUES})"
+    rf"{_HS}+(?P<name>{_AMBIGUOUS_ALLCAPS_WORD})(?![\w\]])"
+)
+_LATIN_NAME_ANYCASE = (
+    rf"(?:{_AMBIGUOUS_TITLE}|{_AMBIGUOUS_ALLCAPS_WORD}|[{_CTX_LO}]{{3,}}(?:[-'’ʼ][{_CTX_LO}]+)*)"
+)
+_DITRANS_NAME_RE = re.compile(
+    rf"(?<![\w])(?i:e-?mail(?:ed|ing)?|mail(?:ed|ing)?|send(?:ing)?|sent|give|gave|giving|"
+    rf"forward(?:ed|ing)?|pass(?:ed|ing)?|hand(?:ed|ing)?)"
+    rf"{_HS}+(?P<name>{_LATIN_NAME_ANYCASE})"
+    rf"(?={_HS}+(?:the|a|an|this|that|these|those|our|your|my|his|her|their|"
+    rf"updated|revised|attached|new|latest)\b)"
+)
+_WAITING_NAME_RE = re.compile(
+    rf"(?<![\w])(?i:waiting|wait){_HS}+(?:for|on){_HS}+(?P<name>{_LATIN_NAME_ANYCASE})(?![\w\]])"
+)
+_AS_MENTIONED_NAME_RE = re.compile(
+    rf"(?<![\w])(?i:as){_HS}+(?P<name>{_LATIN_NAME_ANYCASE})"
+    rf"{_HS}+(?i:mentioned|said|noted|requested|confirmed|asked|wrote|replied|suggested)\b"
+)
+_PAREN_ROLE_NAME_RE = re.compile(
+    rf"(?<![\w\[])(?P<name>{_LATIN_NAME_ANYCASE})"
+    rf"{_HS}*[（(](?:purchasing|procurement|sales|engineering|quality|buying|sourcing|purchase|"
+    rf"production|logistics|finance|technical|service|support)[）)]",
+    re.IGNORECASE,
+)
 _LOWER_INLINE_NAME_RE = re.compile(
     rf"(?<![\w\[])(?P<full>(?P<first>[{_CTX_LO}]{{2,}}|[A-Z]{{2,}}){_HS}+"
     rf"(?P<last>[{_CTX_LO}]{{2,}}|[A-Z]{{2,}}))(?![\w\]])"
@@ -2958,7 +3003,7 @@ _LOWER_INLINE_NAME_RE = re.compile(
 _CN_INLINE_NAME_RE = re.compile(
     r"(?:(?P<cue>提到了|提到|提及|发给|转给|转交给|转交|交给|寄给|告诉|通知了|通知|询问了|询问|"
     r"拜访了|拜访|邀请了|邀请|见到了|见到|找到了|介绍了|介绍|联系了|联系|抄送给|抄送|回复给|"
-    r"代表|关于|由|请|让|叫|帮|替|找|问|给|和|与|跟|同)"
+    r"代表|关于|由|请问|请教|麻烦|请|让|叫|帮|替|找|问|给|和|与|跟|同)"
     r"|(?P<start>^|[\r\n，,、。；;！!？?：:\s\]】）)]))"
     rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
     rf"(?=的(?:要求|意见|邮件|电话|请求|报价|图纸|订单|建议|回复|信息|地址|签名|团队|同事|公司|问题|"
@@ -2970,10 +3015,11 @@ _CN_INLINE_NAME_RE = re.compile(
     r"|需要|负责|说明了|说明|解释|表示|要求|确认了|确认|回复了|回复|发送了|发来|寄来|提出|提到|说|"
     r"报价|看看|看下|看一下|查一下|核对|核实|审核|审批|评估|处理|安排|跟进|对接|联系|提供|准备|整理|"
     r"修改|更新|补充|通知|告知|协助|配合|支持|签字|签署|打样|出图|下单|发货|尽快|及时|直接|帮忙|把|将|给|"
-    r"已经|明天|今天|下周|先生|女士|经理|总|[\s，,、。；;！!？?（(【\[]|$)"
+    r"已经|明天|今天|下周|先生|女士|经理|总|那边|这边|在吗|在么|在嘛|在不在|"
+    r"[\s，,、。；;！!？?（(【\[]|$)"
 )
 _CN_SHI_ACTION_NAME_RE = re.compile(
-    rf"(?:是|由|被|让|请|叫|帮|替)"
+    rf"(?:是|由|被|让|请问|麻烦|请|叫|帮|替)"
     rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
     r"(?=(?:画|绘|设计|做|写|编|编写|起草|整理|准备|提供|发|发送|寄|转|交|改|修改|"
     r"审|审核|复核|检查|校对|确认|批准|签|签署|拍|测|算|建|提|提出|负责|对接|跟进|联系|安排|处理|带|买|订|"
@@ -3079,6 +3125,33 @@ def _is_lower_name_word(word: str) -> bool:
     return not all(p in _LOWER_NAME_STOP for p in pieces)
 
 
+def _accept_cued_latin_name(name: str) -> bool:
+    if not name:
+        return False
+    if name.isupper():
+        return _is_allcaps_name_word(name)
+    if name.islower():
+        return _is_lower_name_word(name)
+    low = name.casefold()
+    return low not in _AMBIGUOUS_COMMON and low not in _STANDALONE_PLACES and low not in _LOWER_NAME_STOP
+
+
+def _intro_candidate_is_person(cand: str) -> bool:
+    """True when a from/this-is candidate is a person name rather than a company."""
+    value = " ".join(cand.split())
+    if not value or value.startswith("["):
+        return False
+    if re.search(
+        r"(?i)(?:^|[\s,])(?:ltd|limited|inc|llc|gmbh|corp|corporation|company|co)\.?$",
+        value,
+    ):
+        return False
+    if value.casefold() in _STANDALONE_PLACES or value.casefold() in _AMBIGUOUS_COMMON:
+        return False
+    residuals = _ambiguous_name_residuals(value)
+    return any(item.casefold() == value.casefold() or item in value for item in residuals)
+
+
 def _additional_name_candidates(text: str) -> List[str]:
     """Additional inline names across capitalization and Chinese text."""
     found: List[str] = []
@@ -3128,16 +3201,46 @@ def _additional_name_candidates(text: str) -> List[str]:
             pos = m.end()
             while True:
                 cm = re.match(
-                    rf"(?:{_HS}+(?:and|or|&){_HS}+|,{_HS}*(?:and{_HS}+)?)(?P<next>{_AMBIGUOUS_TITLE})(?![\w\]])",
+                    rf"(?:{_HS}+(?:and|or|&){_HS}+|,{_HS}*(?:and{_HS}+)?)(?P<next>{_AMBIGUOUS_TITLE}|{_AMBIGUOUS_ALLCAPS_WORD})(?![\w\]])",
                     masked[pos:],
                 )
                 if not cm:
                     break
                 nxt = cm.group("next")
-                if nxt.casefold() in _AMBIGUOUS_COMMON or nxt.casefold() in _STANDALONE_PLACES:
+                if nxt.isupper():
+                    if not _is_allcaps_name_word(nxt):
+                        break
+                elif nxt.casefold() in _AMBIGUOUS_COMMON or nxt.casefold() in _STANDALONE_PLACES:
                     break
                 found.append(nxt)
                 pos += cm.end()
+
+    for m in _SINGLE_CUED_ALLCAPS_MIXED_RE.finditer(masked):
+        name = m.group("name")
+        if _is_allcaps_name_word(name):
+            found.append(name)
+            pos = m.end()
+            while True:
+                cm = re.match(
+                    rf"(?:{_HS}+(?:and|or|&|AND|OR){_HS}+|,{_HS}*(?:and{_HS}+|AND{_HS}+)?)(?P<next>{_AMBIGUOUS_ALLCAPS_WORD}|{_AMBIGUOUS_TITLE})(?![\w\]])",
+                    masked[pos:],
+                )
+                if not cm:
+                    break
+                nxt = cm.group("next")
+                if nxt.isupper():
+                    if not _is_allcaps_name_word(nxt):
+                        break
+                elif nxt.casefold() in _AMBIGUOUS_COMMON or nxt.casefold() in _STANDALONE_PLACES:
+                    break
+                found.append(nxt)
+                pos += cm.end()
+
+    for pattern in (_DITRANS_NAME_RE, _WAITING_NAME_RE, _AS_MENTIONED_NAME_RE, _PAREN_ROLE_NAME_RE):
+        for m in pattern.finditer(masked):
+            name = m.group("name")
+            if _accept_cued_latin_name(name):
+                found.append(name)
 
     for m in _INLINE_ALLCAPS_INITIAL_RE.finditer(masked):
         full, last = m.group("full"), m.group("last")
@@ -3751,6 +3854,11 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                 add(kind, m.group(0)[: m.group(0).rfind(toks[-1]) + len(toks[-1])] if toks[-1] in m.group(0) else m.group(0))
         for candidate in _ambiguous_name_residuals(s_no_ts):
             add("possible_person", candidate)
+        for m in _COMPANY_INTRO_RE.finditer(s_no_ts):
+            cue = m.group(1).strip().casefold()
+            cand = m.group(2)
+            if cue in {"from", "this is"} and _intro_candidate_is_person(cand):
+                add("possible_person", cand)
         for placeholder, lit, pattern in known_patterns:
             if pattern.search(masked):
                 add("known_" + placeholder.strip("[]").lower(), lit)
