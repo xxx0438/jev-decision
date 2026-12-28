@@ -1266,6 +1266,348 @@ _CTX_INTRO_REVERSED_RE = re.compile(
 )
 
 
+# Standalone full names: an entire field, line, or sentence containing only a name.
+_STANDALONE_GIVEN_NAMES = _CTX_GIVEN_NAMES | set("""
+may april june august joy hope faith lily daisy iris ivy jade amber pearl ruby
+
+aaron abdul adam adrian agnes ahmed alan albert alberto alicia amanda amir andrea andreas
+andrei angela angelica anita anthony antonio arthur ashley aubrey august austin barbara
+beatrice benjamin bernard betty bill bob brandon brenda brian bruno carl carla carmen carol
+caroline casey catherine charles charlotte cheryl christian christina christine cindy
+claudia colin connor cynthia daisy damian danielle danny dean deborah denise dennis diana
+dominic donald donna doris douglas dylan edgar edith edward eileen elena elias elizabeth
+ella ellen emily emmanuel eric erica esther ethan eva evan evelyn fabio fatima felix
+fernando fiona florence frances francis frank fred gabriel gabriella gary gemma geoffrey
+gerald gina giorgio grace greg gregory hannah harold harry hassan heather hector helen
+helena hugo ian ibrahim ilena ingrid irene isaac isabel isabella ivan jack jacob jacqueline
+jake jamie jared jason javier jeff jeffrey jennifer jeremy jerry jessica jill jim jimmy
+joan joanna joe joel johann johanna jonathan jordan jorge josef joshua joyce judith
+julian julien julius justin karl katarina katherine kathleen katrina keith kelly kenneth
+kim kyle lara larry laurent lawrence leah leo leon leonard lewis liam lillian lina
+logan louis louise lucas lucy ludwig luigi lukas lydia madeline maggie malcolm manuel
+marc marcel marcus margaret margot mario mark marlene martha martin mateo matteo max
+maxim megan melissa mia michelle miguel mike milan mohamed mohammed monica muhammad
+nadia naomi nathan neil nicholas nick nicola nigel nikolai nina noah nora norman
+oliver omar oscar otto owen pamela patricia patrick paula pedro peggy peter philip
+phillip rachel rafael ralph ramon randy raul raymond rebecca renata rene ricardo rita
+robin roger roland roman ron ronald rosa rose ruby rudolf russell ryan sabine sally
+samuel sandra sara scott sean sebastian serge sergei shane sharon shirley sienna silvia
+sofia solomon sonia stanley stefan stella stephanie steve stuart sylvia tanya tara
+teresa terry theo theodore timothy tina tobias todd tony tracy trevor tyler ulrich
+ursula valerie vanessa vera veronica victor victoria vincent viola walter wayne wendy
+will wilhelm wolfgang xavier yasmin yuki yusuf zachary zoe zara
+""".split())
+
+_STANDALONE_BUSINESS = set("""
+lead time times period periods weight weights volume volumes quantity quantities
+heat treatment treatments surface coating coatings powder powder-coating finishing
+finish finishes plating polishing grinding milling turning drilling bending stamping
+extrusion extrusions forming forming-process galvanized galvanizing anodized anodizing
+urgent urgently commercial packing package packaging transfer transfers terms term
+conditions condition warranty warranties guarantee guarantees certificate certificates
+catalog catalogue catalogs catalogues brochure manual manuals guide guides instruction
+instructions requirement requirements requirements-list item items units unit pieces
+pcs bracket brackets bolt bolts nut nuts screw screws fastener fasteners fitting fittings
+flange flanges pipe pipes tube tubes shaft shafts axle axles wheel wheels tire tires
+tyre tyres track tracks blade blades bucket buckets crane cranes forklift forklifts
+loader loaders bulldozer bulldozers tractor tractors trailer trailers vessel vessels
+railway rail automotive automobile automobiles agricultural agriculture mining mineral
+energy solar wind renewable battery batteries generator generators compressor compressors
+automation automated automatic manual-tools robotics robot robots sensor sensors
+controller controllers control-panel panel panels cable cables wire wires switch switches
+circuit circuits equipment-parts works workshop workshops facility facilities
+agricultural double single triple three four five six seven eight nine ten
+acting phase pressure temperature tolerance tolerances dimension dimensions length width
+height depth thickness diameter capacity capacity-rating rating ratings
+made custom customized customised premium economy basic advanced professional
+certified certified-product approved pending completed complete confirmed confirmed-order
+available unavailable ready received received-order sent shipped shipped-order
+follow follow-up up update updates status statuses progress progress-report
+thank thanks regards sincerely cheers goodbye bye
+please kindly need needs needed want wanted looking looking-for
+bill lading freight-forwarding supply supplies chain chains trading trade trades
+gold silver bronze bronze-alloy nickel cobalt chromium chrome manganese
+hard hardened soft cold hot rolled rolled-steel flat round square rectangular
+solid hollow seamless welded welded-steel perforated corrugated
+inner outer internal external front rear left right top bottom upper lower
+main auxiliary secondary primary additional extra optional optional-parts
+replacement replacements repair repairs maintenance-parts overhaul
+safety protective protection protection-equipment
+medical food pharmaceutical textile textiles wood wooden timber glass ceramic
+ceramics concrete cement chemical chemicals gas oil fuel
+meeting meetings call calls visit visits appointment appointments schedule schedules
+schedule-change change changes issue issues problem problems question questions
+answer answers response responses feedback feedback-form
+general-information overview summary summary-report attachment attachments attached
+enclosed enclosure enclosures reference references ref
+annual monthly weekly daily yearly quarterly
+winter-sale spring-sale black-friday
+john-deere deere caterpillar komatsu hitachi volvo doosan kubota
+republic island islands federation emirates arabia arabia-saudi
+san santa sao são los las el al abu new-zealand
+factory-direct direct original-equipment
+after before during within without with without
+not no yes ok okay done
+""".split())
+
+_STANDALONE_PLACES = {
+    p.strip() for p in """
+american samoa; bouvet island; british virgin islands; burkina faso; cabo verde; cayman islands;
+central african republic; christmas island; cook islands; costa rica; czech republic;
+côte d'ivoire; dominican republic; el salvador; equatorial guinea; faroe islands;
+french guiana; french polynesia; hong kong; new caledonia; new zealand; norfolk island;
+north korea; north macedonia; papua new guinea; puerto rico; russian federation; san marino;
+saudi arabia; sierra leone; slovak republic; solomon islands; south africa; south georgia;
+south korea; south sudan; sri lanka; united arab emirates; united kingdom; united states;
+western sahara; saint lucia; saint martin; saint barthélemy; saint helena; saint kitts;
+saint vincent; sao tome; são tomé; timor-leste; viet nam; north america; south america;
+latin america; middle east; southeast asia; south east asia; east asia; central asia;
+western europe; eastern europe; northern europe; southern europe; new york; los angeles;
+san francisco; san diego; san jose; são paulo; sao paulo; rio de janeiro; buenos aires;
+mexico city; abu dhabi; tel aviv; kuala lumpur; ho chi minh; ho chi minh city; cape town;
+johannesburg; new delhi; hong kong island; las vegas; washington dc; salt lake city;
+kansas city; st louis; saint louis; santa clara; silicon valley; british columbia;
+new south wales; western australia; south australia; north carolina; south carolina;
+north dakota; south dakota; west virginia; new jersey; new mexico; new hampshire;
+rhode island; district of columbia; lower saxony; north rhine-westphalia; baden-württemberg;
+inner mongolia; hong kong sar; john deere; general electric; general motors; rolls royce;
+rolls-royce; mercedes benz; mercedes-benz; land rover; alfa romeo; black friday;
+new year; chinese new year; labor day; labour day; independence day
+""".replace("\n", " ").split(";") if p.strip()
+}
+
+_STANDALONE_PARTICLES = {
+    "van", "von", "de", "da", "di", "del", "della", "der", "den", "la", "le", "du", "dos",
+    "das", "bin", "ibn", "al",
+}
+_STANDALONE_TOKEN_RE = re.compile(rf"[{_CTX_L}]+(?:[-'’ʼ\x60´][{_CTX_L}]+)*[.．]?")
+_STANDALONE_COLOR_SURNAMES = {"black", "white", "red", "blue", "green", "yellow", "gray", "grey"}
+
+
+def _standalone_trim(text: str, start: int, end: int) -> Tuple[int, int]:
+    pairs = {'"': '"', "'": "'", "“": "”", "‘": "’", "«": "»", "[": "]", "(": ")",
+             "（": "）", "【": "】", "<": ">", "「": "」"}
+    while start < end:
+        while start < end and text[start].isspace():
+            start += 1
+        while end > start and (text[end - 1].isspace() or text[end - 1] in ",;:!?，。；：！？、"):
+            end -= 1
+        if end > start and text[end - 1] in ".．":
+            # Keep the dot only internally; a final suffix dot can be left outside.
+            end -= 1
+            continue
+        if start < end and text[start] in "-–—*•·>":
+            start += 1
+            continue
+        if end - start >= 2 and text[start] in pairs and text[end - 1] == pairs[text[start]]:
+            start += 1
+            end -= 1
+            continue
+        break
+    return start, end
+
+
+def _standalone_full_name(text: str, start: int, end: int) -> bool:
+    s = text[start:end]
+    if not s or len(s) > 120:
+        return False
+    normalized = " ".join(s.casefold().split())
+    if normalized in _STANDALONE_PLACES:
+        return False
+    tokens = list(_STANDALONE_TOKEN_RE.finditer(s))
+    if len(tokens) < 2 or len(tokens) > 6:
+        return False
+    if tokens[0].start() != 0 or tokens[-1].end() != len(s):
+        return False
+    for a, b in zip(tokens, tokens[1:]):
+        gap = s[a.end():b.start()]
+        if gap:
+            if not all(c in _HS_CHARS for c in gap):
+                return False
+        elif not a.group(0).endswith((".", "．")):
+            return False
+
+    words = [t.group(0) for t in tokens]
+    if words[-1].casefold() in {"jr", "sr", "ii", "iii"} and len(words) >= 3:
+        words = words[:-1]
+
+    core = []
+    for i, w in enumerate(words):
+        if w in _STANDALONE_PARTICLES:
+            if i == 0 or i == len(words) - 1:
+                return False
+            continue
+        core.append(w)
+    if len(core) < 2 or len(core) > 4:
+        return False
+
+    letters_words = [w.rstrip(".．") for w in core]
+    title = all(
+        (w[0].isupper() and (len(w) == 1 or any(c.islower() for c in w)))
+        or (len(w) > 2 and w[0] in "dD" and w[1] in "'’ʼ" and w[2].isupper())
+        for w in letters_words
+    )
+    lower = all(w.islower() for w in letters_words)
+    upper = all(w.isupper() for w in letters_words)
+    if not (title or lower or upper):
+        return False
+
+    first = letters_words[0].casefold()
+    known_first = first in _STANDALONE_GIVEN_NAMES
+    if not known_first:
+        # Unfamiliar given names are recognized only with another signal of a personal name:
+        # a middle initial, a surname particle, or an apostrophe surname. This preserves
+        # ordinary capitalized business headings such as "Business Hours".
+        distinctive = any(
+            len(w.rstrip(".．")) == 1 or w in _STANDALONE_PARTICLES
+            or re.match(rf"[{_CTX_L}]['’ʼ\x60´][{_CTX_UP}]", w)
+            for w in words
+        )
+        if not title or not distinctive:
+            return False
+
+    full_words = 0
+    for i, w in enumerate(core):
+        base = w.rstrip(".．")
+        low = base.casefold()
+        if len(base) == 1:
+            if i == len(core) - 1:
+                return False
+            if i == 0 and not w.endswith((".", "．")):
+                return False
+            continue
+        if w.endswith((".", "．")):
+            return False
+        full_words += 1
+        if re.search(r"['’ʼ]s$", base):
+            return False
+        if i == 0 and known_first:
+            # Some given names are also ordinary words (Will, May, Mark, Grace).
+            continue
+        if i > 0 and known_first and low in _STANDALONE_COLOR_SURNAMES:
+            continue
+        pieces = [low] + re.split(r"[-'’ʼ]", low)
+        if any(
+            p in _CTX_GENERIC or p in _STANDALONE_BUSINESS or p in _NOT_SURNAME_EXTRA
+            or p in _LABEL_WORDS_NOT_SURNAME or p in _CTX_LEAD_WORDS
+            for p in pieces
+        ):
+            return False
+    if full_words < 1:
+        return False
+    # A single-letter first initial must be followed by a full surname.
+    if full_words == 1 and not (len(letters_words[0]) == 1 and len(core) == 2):
+        return False
+    return True
+
+
+_STANDALONE_ROLES = set("""
+purchasing procurement purchase sales service support engineering engineer engineers
+quality buying sourcing manager managers director directors representative rep
+assistant coordinator supervisor specialist technician officer owner founder ceo cto
+coo cfo president head lead chief executive general project account accounts
+accountant finance logistics production operations technical buyer supplier agent
+department team office contact person customer export import international regional
+senior junior mr ms
+""".split())
+
+
+def _standalone_name_spans(text: str) -> List[Tuple[int, int]]:
+    spans: List[Tuple[int, int]] = []
+
+    def check(start: int, end: int) -> bool:
+        s, e = _standalone_trim(text, start, end)
+        if _standalone_full_name(text, s, e):
+            spans.append((s, e))
+            return True
+        return False
+
+    def segment(start: int, end: int) -> None:
+        s, e = _standalone_trim(text, start, end)
+        if s >= e or e - s > 400:
+            return
+        if check(s, e):
+            return
+        chunk = text[s:e]
+        # "Novak, Peter": surname first.
+        rev = re.fullmatch(rf"({_CTX_WORD})[,，]{_HS}*({_CTX_WORD})", chunk)
+        if rev and rev.group(2).casefold() in _STANDALONE_GIVEN_NAMES:
+            reversed_name = rev.group(2) + " " + rev.group(1)
+            if _standalone_full_name(reversed_name, 0, len(reversed_name)):
+                spans.append((s, e))
+                return
+        # A standalone name followed by its business role.
+        role = re.fullmatch(
+            rf"({_CTX_WORD}(?:{_HS}+[{_CTX_L}][{_CTX_L}'’ʼ\-.]*){{1,4}}?)"
+            rf"(?:{_HS}*\((?P<paren>[^()\n]{{2,40}})\)|[,，]{_HS}*(?P<comma>.+))",
+            chunk,
+        )
+        if role:
+            role_text = (role.group("paren") or role.group("comma") or "").strip()
+            role_words = re.findall(r"[A-Za-z]+", role_text.casefold())
+            if role_words and any(w in _STANDALONE_ROLES for w in role_words) and all(
+                w in _STANDALONE_ROLES or w in _CTX_GENERIC or w in _STANDALONE_BUSINESS
+                for w in role_words
+            ):
+                if check(s + role.start(1), s + role.end(1)):
+                    return
+
+        # A standalone list of full names.
+        seps = list(re.finditer(rf"{_HS}*(?:[,，;/&、]|{_HS}+(?:and|or){_HS}+){_HS}*", chunk))
+        if not seps:
+            return
+        parts = []
+        pos = s
+        for sep in seps:
+            parts.append((pos, s + sep.start()))
+            pos = s + sep.end()
+        parts.append((pos, e))
+        cleaned = [_standalone_trim(text, a, b) for a, b in parts]
+        if len(cleaned) >= 2:
+            # Repeated surname-first pairs: "Novak, Peter, Weiss, Anja".
+            if len(cleaned) >= 4 and len(cleaned) % 2 == 0 and all(
+                sep.group(0).strip() in {",", "，"} for sep in seps
+            ):
+                reversed_pairs = []
+                for k in range(0, len(cleaned), 2):
+                    x, y = cleaned[k], cleaned[k + 1]
+                    sur, first = text[x[0]:x[1]], text[y[0]:y[1]]
+                    candidate = first + " " + sur
+                    if (
+                        re.fullmatch(_CTX_WORD, sur) and re.fullmatch(_CTX_WORD, first)
+                        and first.casefold() in _STANDALONE_GIVEN_NAMES
+                        and _standalone_full_name(candidate, 0, len(candidate))
+                    ):
+                        reversed_pairs.append((x[0], y[1]))
+                    else:
+                        break
+                else:
+                    spans.extend(reversed_pairs)
+                    return
+            spans.extend((a, b) for a, b in cleaned if _standalone_full_name(text, a, b))
+
+    start = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        boundary = ch in "\r\n。！？"
+        if ch in ".．!?" and (i + 1 == n or text[i + 1].isspace()):
+            # Do not split after an initial: "Peter J. Novak", "P. Novak".
+            initial = (
+                ch in ".．" and i > 0 and text[i - 1].isalpha()
+                and (i == 1 or not text[i - 2].isalpha())
+            )
+            if not initial:
+                boundary = True
+        if boundary:
+            segment(start, i)
+            start = i + 1
+        i += 1
+    segment(start, n)
+    return spans
+
+
 def _contextual_name_spans(text: str, include_cued: bool = True, cued_only: bool = False) -> List[Tuple[int, int]]:
     """Spans of likely personal names. Shared by redaction and residual scanning."""
     spans: List[Tuple[int, int]] = []
@@ -1490,6 +1832,8 @@ def _contextual_name_spans(text: str, include_cued: bool = True, cued_only: bool
         if _ctx_is_name_word(m.group("sur")) and _ctx_is_name_word(m.group("first")) \
                 and m.group("first").casefold() in _CTX_GIVEN_NAMES:
             add(m.start("name"), m.end("name"))
+
+    spans.extend(_standalone_name_spans(text))
 
     for m in _CTX_CN_RE.finditer(text):
         name = m.group("name")
@@ -2411,9 +2755,20 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
         for item in find_residual_identifiers(s_no_ts):
             add(item["kind"], item["match"])
         for m in _PERSON_ANCHOR_RE.finditer(s):
-            consumed, _ = _surname_after(s, m.end(), m.group(0))
+            consumed, surnames_after = _surname_after(s, m.end(), m.group(0))
             if consumed:
-                add("person", s[m.start():m.end() + consumed])
+                following = s[m.end():m.end() + consumed]
+                # A new line that starts with an ordinary business word is not a leftover surname.
+                business_next_line = (
+                    bool(re.match(r"(?:\r?\n|[ \t]*[;,/][ \t]*)", following))
+                    and bool(surnames_after)
+                    and all(
+                        w.casefold() in _CTX_GENERIC or w.casefold() in _STANDALONE_BUSINESS
+                        for w in surnames_after
+                    )
+                )
+                if not business_next_line:
+                    add("person", s[m.start():m.end() + consumed])
             if m.group(0) == "[PERSON]":
                 bm = _SURNAME_BEFORE_RE.search(s[:m.end()])
                 if bm and bm.end() == m.end() and _looks_like_surname(bm.group("sur"), capitalized_required=True) \
