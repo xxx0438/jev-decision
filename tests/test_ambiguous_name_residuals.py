@@ -104,6 +104,13 @@ CASES = (
     ("Company: P. Novak", "Company: [PERSON]"),
     ("We are Peter Novak", "We are [PERSON]"),
     ("This is Peter Novak", "This is [PERSON]"),
+    ("PURCHASING NOVAK ASKED FOR SAMPLES.", "PURCHASING [PERSON] ASKED FOR SAMPLES."),
+    ("ENGINEER NOVAK ASKED FOR SAMPLES.", "ENGINEER [PERSON] ASKED FOR SAMPLES."),
+    ("purchasing novak asked for samples.", "purchasing [PERSON] asked for samples."),
+    ("问一下王强交期。", "问一下[PERSON]交期。"),
+    ("找王强确认交期。", "找[PERSON]确认交期。"),
+    ("请问一下王强交期。", "请问一下[PERSON]交期。"),
+    ("找一下王强确认交期。", "找一下[PERSON]确认交期。"),
 )
 
 INDUSTRIES = ("重型机械", "机械设备", "工程设备", "交通运输设备", "工程车")
@@ -242,8 +249,13 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             "问采购交期。",
             "As mentioned, we need 500 pcs.",
             "BUYER ASKED FOR SAMPLES.",
+            "PURCHASING ASKED FOR SAMPLES.",
+            "SALES ASKED FOR SAMPLES.",
+            "问一下交期。",
+            "问一下采购交期。",
             "This is urgent",
             "This is CNC machining",
+            "Please contact Purchasing Department.",
             "Contact [PERSON].", "[PERSON]",
         ):
             with self.subTest(text=text):

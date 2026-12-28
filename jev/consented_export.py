@@ -342,7 +342,7 @@ _PERSON_CUE = (
     r"(?:(?:my|our)\s+)?(?:colleague|contact\s+person|contact|attn|attention|fao|sender|"
     r"for\s+the\s+attention\s+of|"
     r"(?:sales|service|project|application|support|account)\s+(?:engineer|manager|representative|rep|contact)|"
-    r"engineer|cc|c\.c\.)"
+    r"engineer|purchasing|procurement|cc|c\.c\.)"
     r"|(?:please\s+|kindly\s+)?(?:contact|ask|call|reach\s+out\s+to|reach|speak\s+(?:to|with)|talk\s+to|"
     r"liaise\s+with)"
     r"|(?:our|the)\s+buyer\s+is"
@@ -2909,7 +2909,8 @@ _ROLE_NOUN_CUES_LO = (
     r"supply" + _HS + r"+chain)" + _HS + r"+)?"
     r"(?:buyer|purchaser|contact(?:" + _HS + r"+person)?|colleague|engineer|manager|"
     r"director|lead|specialist|coordinator|representative|rep|assistant|planner|"
-    r"supervisor|inspector|technician|designer|boss|founder|owner|partner)"
+    r"supervisor|inspector|technician|designer|boss|founder|owner|partner|"
+    r"purchasing|procurement)"
     r"(?:" + _HS + r"+is)?"
 )
 _TO_OBJ_VERBS_UP = _TO_OBJ_VERBS_LO.upper()
@@ -3014,7 +3015,8 @@ _LOWER_INLINE_NAME_RE = re.compile(
 _CN_INLINE_NAME_RE = re.compile(
     r"(?:(?P<cue>提到了|提到|提及|发给|转给|转交给|转交|交给|寄给|告诉|通知了|通知|询问了|询问|"
     r"拜访了|拜访|邀请了|邀请|见到了|见到|找到了|介绍了|介绍|联系了|联系|抄送给|抄送|回复给|"
-    r"代表|关于|由|请问|请教|麻烦|请|让|叫|帮|替|找|问|给|和|与|跟|同)"
+    r"代表|关于|由|请问一下|请问|请教一下|请教|麻烦一下|麻烦|请一下|请|让一下|让|叫一下|叫|"
+    r"帮一下|帮|替一下|替|找一下|找|问一下|问|给|和|与|跟|同)"
     r"|(?P<start>^|[\r\n，,、。；;！!？?：:\s\]】）)]))"
     rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
     rf"(?=的(?:要求|意见|邮件|电话|请求|报价|图纸|订单|建议|回复|信息|地址|签名|团队|同事|公司|问题|"
