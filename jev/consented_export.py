@@ -344,7 +344,7 @@ _PERSON_CUE = (
     r"(?:sales|service|project|application|support|account)\s+(?:engineer|manager|representative|rep|contact)|"
     r"engineer|purchasing|procurement|cc|c\.c\.)"
     r"|(?:please\s+|kindly\s+)?(?:contact|ask|call|reach\s+out\s+to|reach|speak\s+(?:to|with)|talk\s+to|"
-    r"liaise\s+with)"
+    r"liaise\s+with|update|tell|inform|notify|let)"
     r"|(?:our|the)\s+buyer\s+is"
 )
 _PERSON_CUE_RE = re.compile(
@@ -407,6 +407,7 @@ _NOT_PERSON_WORDS = {
     "forwarded", "provided", "submitted", "ordered", "created", "prepared", "handled",
     "managed", "reported", "shared", "assigned", "recommended", "suggested",
     "was", "has", "have", "had", "did", "does", "do", "could", "might", "must", "shall",
+    "know", "knows",
 }
 
 def _fold(value: str) -> str:
@@ -580,6 +581,7 @@ _LABEL_WORDS_NOT_SURNAME = {
     "contact", "contacts", "sender", "from", "attn", "attention", "name", "buyer", "cc", "fao",
     "subject", "email", "phone", "tel", "company",
     "send", "sent", "give", "gave", "forward", "pass", "hand", "mail", "as",
+    "let", "tell", "inform", "notify", "update", "kindly",
     "sales", "quality", "logistics", "production", "finance", "sourcing",
     "engineering", "technical", "purchasing", "procurement", "service", "support",
     "account", "operations", "manager", "engineer", "buyer",
@@ -1021,7 +1023,7 @@ _CTX_TOKEN_RE = re.compile(rf"{_CTX_WORD}|[{_CTX_UP}][.．]?|{_CTX_PARTICLE}")
 
 _CTX_LEAD_WORDS = set("""
 please thanks thank regards signed email e-mail mail also however then yesterday today tomorrow
-as
+as let tell inform notify kindly update
 yes no and but so if when after before now later meanwhile finally additionally otherwise
 dear hi hello hey bonjour merci kindly note update ps re fw fwd attn attention contact
 mr mrs ms miss dr monsieur madame mme mlle herr herrn frau
@@ -2300,7 +2302,9 @@ class Redactor:
                 or name in {
                     "我们", "你们", "他们", "她们", "客户", "采购", "销售", "技术", "财务", "物流",
                     "经理", "工程师", "回复", "交期", "确认", "报价", "图纸", "样品", "订单",
+                    "已回复", "打电话", "已确认", "已打样", "什么时候",
                 }
+                or name.startswith(("已", "打", "要", "请"))
             ):
                 return m.group(0)
             self._count("[PERSON]")
@@ -2424,15 +2428,19 @@ class Redactor:
 
         def intro(m: "re.Match[str]") -> str:
             cand = m.group(2)
+            trail = ""
+            if cand[-1:] in ".．" and not re.search(r"(?i)(?:ltd|inc|co|corp|llc|gmbh)\.$", cand):
+                trail = cand[-1]
+                cand = cand[:-1]
             if cand.startswith("["):
                 return m.group(0)
             if _intro_candidate_is_person(cand) or _intro_candidate_is_initial_person(cand):
                 self._count("[PERSON]")
-                return m.group(1) + "[PERSON]"
+                return m.group(1) + "[PERSON]" + trail
             if _intro_candidate_should_keep(cand):
                 return m.group(0)
             self._count("[COMPANY]")
-            return m.group(1) + "[COMPANY]"
+            return m.group(1) + "[COMPANY]" + trail
 
         text = _COMPANY_INTRO_RE.sub(intro, text)
         text = self._extra_identifiers(text)
@@ -2799,6 +2807,7 @@ _ADJACENT_HYPHEN_SURNAME_RE = re.compile(r"\[PERSON\]-[^\W\d_][^\W\d_']*\b")
 _CN_NOT_PERSON = {
     "报价", "谢谢", "负责", "采购", "我们", "你们", "他们", "她们", "一下", "确认", "回复",
     "销售", "技术", "客户", "经理", "工程师", "交期", "图纸", "样品", "订单", "财务", "物流",
+    "已回复", "打电话", "已确认", "已打样", "什么时候",
 }
 
 _KNOWN_STOPWORDS = {
@@ -2973,6 +2982,7 @@ _ALLCAPS_NON_NAME = {
 _SINGLE_CUED_SURNAME_RE = re.compile(
     rf"(?<![\w])(?i:mentions|mentioned|spoke with|spoken with|talked with|talked to|"
     rf"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|regarding|"
+    rf"kindly update|please update|update|tell|inform|notify|let|"
     rf"(?:{_TO_OBJ_VERBS_LO}){_OBJ_TOKENS_LO}{_HS}+to|"
     rf"(?:{_WITH_OBJ_VERBS_LO}){_OBJ_TOKENS_LO}{_HS}+with|"
     rf"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|{_ROLE_NOUN_CUES_LO})"
@@ -2981,6 +2991,7 @@ _SINGLE_CUED_SURNAME_RE = re.compile(
 _CUED_LATIN_CUES = (
     r"mentions|mentioned|spoke with|spoken with|talked with|talked to|"
     r"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|regarding|"
+    r"kindly update|please update|update|tell|inform|notify|let|"
     r"(?:" + _TO_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+to|"
     r"(?:" + _WITH_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+with|"
     r"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|"
@@ -3000,6 +3011,10 @@ _DEPT_ROLE_CUE = (
 )
 _DEPT_ROLE_NAME_RE = re.compile(
     rf"(?<![\w])(?i:{_DEPT_ROLE_CUE})(?:{_HS}+(?i:team|department|control|office))?{_HS}+(?P<name>{_LATIN_NAME_ANYCASE})(?![\w\]])"
+)
+_NAME_FROM_DEPT_SINGLE_RE = re.compile(
+    rf"(?<![\w\[])(?P<name>{_LATIN_NAME_ANYCASE}){_HS}+from{_HS}+(?i:purchasing|procurement|sales|"
+    rf"engineering|quality|buying|sourcing|purchase|production|logistics|finance|technical|service|support)\b"
 )
 _DITRANS_NAME_RE = re.compile(
     rf"(?<![\w])(?i:e-?mail(?:ed|ing)?|mail(?:ed|ing)?|send(?:ing)?|sent|give|gave|giving|"
@@ -3028,9 +3043,9 @@ _LOWER_INLINE_NAME_RE = re.compile(
 _CN_INLINE_NAME_RE = re.compile(
     r"(?:(?P<cue>提到了|提到|提及|发给|转给|转交给|转交|交给|寄给|告诉|通知了|通知|询问了|询问|"
     r"拜访了|拜访|邀请了|邀请|见到了|见到|找到了|介绍了|介绍|联系了|联系|抄送给|抄送|回复给|"
-    r"代表|关于|由|请问(?:一下|下)?|请教(?:一下|下)?|麻烦(?:一下|下)?|请(?:一下|下)?|"
+    r"代表|关于|由|麻烦问(?:一下|下)?|请问(?:一下|下)?|请教(?:一下|下)?|麻烦(?:一下|下)?|请(?:一下|下)?|"
     r"让(?:一下|下)?|叫(?:一下|下)?|帮(?:一下|下)?|替(?:一下|下)?|找(?:一下|下)?|"
-    r"问(?:一下|下)?|给|和|与|跟|同)"
+    r"问(?:一下|下)?|给|客户|采购|销售|和|与|跟|同)"
     r"|(?P<start>^|[\r\n，,、。；;！!？?：:\s\]】）)]))"
     rf"(?P<name>[{_CTX_CN_SURNAMES}][\u4e00-\u9fff]{{1,2}}?)"
     rf"(?=的(?:要求|意见|邮件|电话|请求|报价|图纸|订单|建议|回复|信息|地址|签名|团队|同事|公司|问题|"
@@ -3042,7 +3057,8 @@ _CN_INLINE_NAME_RE = re.compile(
     r"|需要|负责|说明了|说明|解释|表示|要求|确认了|确认|回复了|回复|发送了|发来|寄来|提出|提到|说|"
     r"报价|看看|看下|看一下|查一下|核对|核实|审核|审批|评估|处理|安排|跟进|对接|联系|提供|准备|整理|"
     r"修改|更新|补充|通知|告知|协助|配合|支持|签字|签署|打样|出图|下单|发货|尽快|及时|直接|帮忙|把|将|给|"
-    r"已经|明天|今天|下周|先生|女士|经理|总|那边|这边|在吗|在么|在嘛|在不在|交期|"
+    r"已经|已|明天|今天|下周|先生|女士|经理|总|那边|这边|在吗|在么|在嘛|在不在|交期|"
+    r"打电话|什么时候|何时|"
     r"[\s，,、。；;！!？?（(【\[]|$)"
 )
 _CN_SHI_ACTION_NAME_RE = re.compile(
@@ -3309,7 +3325,7 @@ def _additional_name_candidates(text: str) -> List[str]:
                 found.append(nxt)
                 pos += cm.end()
 
-    for pattern in (_DITRANS_NAME_RE, _WAITING_NAME_RE, _AS_MENTIONED_NAME_RE, _PAREN_ROLE_NAME_RE, _DEPT_ROLE_NAME_RE):
+    for pattern in (_DITRANS_NAME_RE, _WAITING_NAME_RE, _AS_MENTIONED_NAME_RE, _PAREN_ROLE_NAME_RE, _DEPT_ROLE_NAME_RE, _NAME_FROM_DEPT_SINGLE_RE):
         for m in pattern.finditer(masked):
             name = m.group("name")
             if _accept_cued_latin_name(name):
@@ -3404,6 +3420,7 @@ _LOWER_STANDALONE_RE = re.compile(
 _LOWER_PERSON_CUES = (
     r"mentions|mentioned|spoke with|spoken with|talked with|talked to|"
     r"met with|met|asked|told|emailed|called|contact(?:ed|ing)?|according to|thanks to|courtesy of|"
+    r"kindly update|please update|update|tell|inform|notify|let|"
     r"(?:" + _TO_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+to|"
     r"(?:" + _WITH_OBJ_VERBS_LO + r")" + _OBJ_TOKENS_LO + _HS + r"+with|"
     r"reach(?:ed|ing)? out to|get(?:ting)? back to|copy(?:ing)?|copied|cc(?:'d|ed)?|"
@@ -3934,6 +3951,8 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
         for m in _COMPANY_INTRO_RE.finditer(s_no_ts):
             cue = m.group(1).strip().casefold()
             cand = m.group(2)
+            if cand[-1:] in ".．" and not re.search(r"(?i)(?:ltd|inc|co|corp|llc|gmbh)\.$", cand):
+                cand = cand[:-1]
             if _intro_candidate_is_person(cand) or _intro_candidate_is_initial_person(cand):
                 add("possible_person", cand)
         for placeholder, lit, pattern in known_patterns:

@@ -142,7 +142,7 @@ class ConsentedExport22767afFixesTest(unittest.TestCase):
     def test_self_introduction_keeps_the_contraction(self):
         for text, expected in (
             ("Anja weiss nicht", "[PERSON] weiss nicht"),
-            ("I'm Sarah Connor from Cyberdyne Systems.", "I'm [PERSON] from [COMPANY]"),
+            ("I'm Sarah Connor from Cyberdyne Systems.", "I'm [PERSON] from [COMPANY]."),
             ("I'm Peter Novak.", "I'm [PERSON]."),
             ("I’m Peter Novak.", "I’m [PERSON]."),
         ):

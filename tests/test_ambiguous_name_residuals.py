@@ -118,6 +118,17 @@ CASES = (
     ("问下王强交期。", "问下[PERSON]交期。"),
     ("请问下王强交期。", "请问下[PERSON]交期。"),
     ("找下王强确认交期。", "找下[PERSON]确认交期。"),
+    ("Kindly update Novak.", "Kindly update [PERSON]."),
+    ("Novak from purchasing confirmed.", "[PERSON] from purchasing confirmed."),
+    ("给王强打电话。", "给[PERSON]打电话。"),
+    ("客户王强要求打样。", "客户[PERSON]要求打样。"),
+    ("采购王强已回复。", "采购[PERSON]已回复。"),
+    ("麻烦问下王强什么时候发货。", "麻烦问下[PERSON]什么时候发货。"),
+    ("Let Novak know the lead time.", "Let [PERSON] know the lead time."),
+    ("Tell Novak we can ship Friday.", "Tell [PERSON] we can ship Friday."),
+    ("Inform Novak about the delay.", "Inform [PERSON] about the delay."),
+    ("Notify Novak.", "Notify [PERSON]."),
+    ("Attached is the PO from Novak.", "Attached is the PO from [PERSON]."),
 )
 
 INDUSTRIES = ("重型机械", "机械设备", "工程设备", "交通运输设备", "工程车")
@@ -269,6 +280,16 @@ class AmbiguousNameResidualsTest(unittest.TestCase):
             "This is urgent",
             "This is CNC machining",
             "Please contact Purchasing Department.",
+            "QUALITY CHECKED THE SAMPLE.",
+            "Let us know the lead time.",
+            "Tell us we can ship Friday.",
+            "Inform purchasing about the delay.",
+            "Notify purchasing.",
+            "Kindly update the quote.",
+            "客户要求打样。",
+            "采购已回复。",
+            "给采购打电话。",
+            "麻烦问下什么时候发货。",
             "Contact [PERSON].", "[PERSON]",
         ):
             with self.subTest(text=text):
