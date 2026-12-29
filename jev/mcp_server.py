@@ -52,22 +52,27 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "jev_decide",
         "description": (
-            "Run a Jev structured decision scenario and return the validated v1 JSON envelope. "
-            "For inquiry_classification, default confidence 0.628 is the mean overall confidence "
-            "from a local run over the HubSpot company backup (not real-world accuracy, not agreement "
-            "with manual sorting, and not a model probability; probabilities_available is false)."
+            "Run one Jev structured decision for a named scenario (inquiry_triage, inquiry_classification, lead_qualification, routing, agent_decision, content_moderation, search_rag, user_behavior, workflow_branch) and return the validated v1 decision envelope. Use it when the input is already a scenario payload, or for any scenario other than classifying one inquiry from flat fields. For one industrial inquiry given as subject/body/sender/company, jev_classify_inquiry is simpler; to classify and save an inquiry in the local store, use jev_import_inquiry; to see a scenario's payload fields, use jev_list_schemas. Stateless and read-only for local data: it does not save the result, write the inquiry database, send email, or write to HubSpot. The default heuristic backend runs locally; only when the server is started with the optional llm backend does it send the payload to the configured model API. Returns the envelope with schema_version, scenario, decision_id, decision, confidence, reason_codes, engine, and evaluated. An unknown scenario or a payload that fails scenario validation returns an error. For inquiry_classification, default confidence 0.628 is the mean overall confidence from a local run over the HubSpot company backup, not real-world accuracy, not agreement with manual sorting, and not a model probability (probabilities_available is false)."
         ),
+        "title": 'Run Jev Decision',
+        "annotations": {
+            "title": 'Run Jev Decision',
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
                 "scenario": {
                     "type": "string",
                     "enum": sorted(VALID_SCENARIOS),
-                    "description": "Jev decision scenario name.",
+                    "description": "Decision scenario to run. Required. inquiry_triage sorts an inquiry email; inquiry_classification labels an industrial inquiry; lead_qualification, routing, agent_decision, content_moderation, search_rag, user_behavior, and workflow_branch are the other scenarios. Use jev_list_schemas to see each scenario's payload fields.",
                 },
                 "payload": {
                     "type": "object",
-                    "description": "Scenario input JSON object.",
+                    "description": "Scenario input as a JSON object, validated against the scenario schema. Required. Common shape for inquiry scenarios: {\"email\": {\"subject\": \"RFQ\", \"body\": \"Please quote 50 CNC lathes.\"}, \"crm\": {\"company\": \"Acme Works\"}}.",
                 },
             },
             "required": ["scenario", "payload"],
@@ -76,25 +81,29 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "jev_classify_inquiry",
         "description": (
-            "Classify an industrial B2B inquiry across InquiryOS dimensions (inquiry_type, "
-            "customer_type, industry, product_category, buying_stage, purchase_intent_score, "
-            "urgency_score, is_spam) plus original inquiry_triage fields. Default confidence 0.628 "
-            "is the mean overall confidence from a local run over the HubSpot company backup, not real-world accuracy, "
-            "not agreement with manual sorting, and not a model probability."
+            'Classify one industrial B2B inquiry with the inquiry_classification scenario and return the decision envelope: inquiry_type, customer_type, industry, product_category, buying_stage, purchase_intent_score, urgency_score, is_spam, plus the original inquiry_triage fields. Use it to triage or label a single inquiry supplied in the call. Do not use it to save the inquiry (use jev_import_inquiry), to search inquiries already stored (use jev_list_inquiries), or to run other scenarios such as lead_qualification (use jev_decide). Stateless and read-only for local data: the result is not stored, and no email is sent or HubSpot record changed. The default heuristic backend runs locally; only the optional llm backend sends the payload to the configured model API. All parameters are optional, but an empty inquiry gives an uninformative result. If payload is given, the flat fields are ignored. Invalid payload fields return an error. For inquiry_classification, default confidence 0.628 is the mean overall confidence from a local run over the HubSpot company backup, not real-world accuracy, not agreement with manual sorting, and not a model probability.'
         ),
+        "title": 'Classify Industrial Inquiry',
+        "annotations": {
+            "title": 'Classify Industrial Inquiry',
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
-                "subject": {"type": "string"},
-                "body": {"type": "string"},
-                "sender": {"type": "string"},
-                "company": {"type": "string"},
-                "industry": {"type": "string"},
-                "stage": {"type": "string"},
-                "received_at": {"type": "string"},
+                "subject": {"type": "string", "description": "Inquiry subject line. Example: \"RFQ: 200 pcs CNC housings\"."},
+                "body": {"type": "string", "description": "Inquiry message text, the main classification input. Example: \"Please quote 200 pcs CNC aluminum housings.\""},
+                "sender": {"type": "string", "description": "Sender name or email address, if known."},
+                "company": {"type": "string", "description": "Sender's company name, if known. Example: \"Acme Works\"."},
+                "industry": {"type": "string", "description": "Sender's industry as known from CRM, free text hint. Example: \"machinery\"."},
+                "stage": {"type": "string", "description": "CRM deal or lifecycle stage, free text hint. Example: \"lead\"."},
+                "received_at": {"type": "string", "description": "When the inquiry was received, as text (ISO 8601 recommended). Example: \"2026-12-30T09:00:00+08:00\"."},
                 "payload": {
                     "type": "object",
-                    "description": "Optional full Jev payload (email/crm); overrides flat fields if provided.",
+                    "description": "Optional full inquiry_classification payload with email and crm objects, as for jev_decide. When provided, all flat fields above are ignored.",
                 },
             },
         },
@@ -102,40 +111,53 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "jev_list_inquiries",
         "description": (
-            "List, search, and filter inquiries in the local InquiryOS SQLite store. Read-only."
+            "List, search, and filter inquiries stored in the local InquiryOS SQLite database, with sorting and paging, and return matching rows plus a summary of the whole store. Use it to find stored inquiries, review queues (review_status), spam, demo records, or high-intent inquiries, and to get IDs for jev_get_inquiry. Do not use it to classify new text (use jev_classify_inquiry) or to read one inquiry's full review history (use jev_get_inquiry). Does not modify inquiry records and makes no network calls. All filters are optional and combine with AND; with no arguments it returns the first 50 inquiries ordered by id. Returns total (matching count), limit, offset, items, and summary. A filter value outside its enum simply matches no rows; an unknown sort value returns an error."
         ),
+        "title": 'List Stored Inquiries',
+        "annotations": {
+            "title": 'List Stored Inquiries',
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
-                "q": {"type": "string", "description": "Substring search across subject, body, company, sender."},
-                "inquiry_type": {"type": "string", "enum": list(INQUIRY_TYPES)},
-                "customer_type": {"type": "string", "enum": list(CUSTOMER_TYPES)},
-                "industry": {"type": "string", "enum": list(INDUSTRIES)},
-                "product_category": {"type": "string", "enum": list(PRODUCT_CATEGORIES)},
-                "buying_stage": {"type": "string", "enum": list(BUYING_STAGES)},
-                "review_status": {"type": "string", "enum": list(store.REVIEW_FILTER_STATUSES)},
-                "is_spam": {"type": "boolean"},
-                "is_demo": {"type": "boolean"},
-                "min_intent": {"type": "integer", "minimum": 1, "maximum": 5},
-                "min_urgency": {"type": "integer", "minimum": 1, "maximum": 5},
-                "sort": {"type": "string", "enum": ["id", "newest", "intent", "urgency"]},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 500},
-                "offset": {"type": "integer", "minimum": 0},
+                "q": {"type": "string", "description": "Case-insensitive substring search across subject, body, company, and sender. Example: \"CNC\"."},
+                "inquiry_type": {"type": "string", "enum": list(INQUIRY_TYPES), "description": "Keep only inquiries with this effective inquiry type."},
+                "customer_type": {"type": "string", "enum": list(CUSTOMER_TYPES), "description": "Keep only inquiries with this effective customer type."},
+                "industry": {"type": "string", "enum": list(INDUSTRIES), "description": "Keep only inquiries with this effective industry."},
+                "product_category": {"type": "string", "enum": list(PRODUCT_CATEGORIES), "description": "Keep only inquiries with this effective product category."},
+                "buying_stage": {"type": "string", "enum": list(BUYING_STAGES), "description": "Keep only inquiries with this effective buying stage."},
+                "review_status": {"type": "string", "enum": list(store.REVIEW_FILTER_STATUSES), "description": "Keep only inquiries with this human review status: unreviewed, approved, corrected, or rejected."},
+                "is_spam": {"type": "boolean", "description": "true returns only spam inquiries, false only non-spam. Omit to include both."},
+                "is_demo": {"type": "boolean", "description": "true returns only demo records, false only real imported records. Omit to include both."},
+                "min_intent": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Keep only inquiries whose purchase intent score is at least this value, 1 (lowest) to 5 (highest)."},
+                "min_urgency": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Keep only inquiries whose urgency score is at least this value, 1 (lowest) to 5 (highest)."},
+                "sort": {"type": "string", "enum": ["id", "newest", "intent", "urgency"], "description": "Sort order: id (ascending ID), newest (most recently received first), intent (highest purchase intent first), or urgency (highest urgency first). Default id."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum number of inquiries to return, 1 to 500. Default 50."},
+                "offset": {"type": "integer", "minimum": 0, "description": "Number of matching inquiries to skip before returning results, for paging. Default 0."},
             },
         },
     },
     {
         "name": "jev_get_inquiry",
         "description": (
-            "Fetch a single inquiry by numeric ID from the local SQLite store, including original "
-            "Jev predictions and human review history stored append-only, and the effective classification. "
-            "Append-only protection is enforced by database triggers, is not cryptographic, and can be bypassed "
-            "by someone who can edit the database file."
+            'Fetch one stored inquiry by its numeric ID from the local InquiryOS SQLite database, including the original inquiry text, the original Jev predictions, the append-only human review history, and the effective classification after review. Use it after jev_list_inquiries to inspect one inquiry in detail or see how reviewers corrected it. Do not use it to search or filter many inquiries (use jev_list_inquiries). Does not modify the inquiry and makes no network calls. Requires id. Returns an error with not_found when no inquiry has that ID, and validation_error when id is not a positive integer. Append-only protection is enforced by database triggers, is not cryptographic, and can be bypassed by someone who can edit the database file.'
         ),
+        "title": 'Get Stored Inquiry',
+        "annotations": {
+            "title": 'Get Stored Inquiry',
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
-                "id": {"type": "integer", "minimum": 1, "description": "Inquiry ID."},
+                "id": {"type": "integer", "minimum": 1, "description": "Numeric inquiry ID, a positive integer as returned in the ids of jev_import_inquiry or the items of jev_list_inquiries. Required. Example: 12."},
             },
             "required": ["id"],
         },
@@ -143,35 +165,46 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "jev_import_inquiry",
         "description": (
-            "Safely import inquiry content into the local InquiryOS SQLite store via paste, EML, "
-            "or CSV. Performs duplicate detection and Jev classification locally. Never connects "
-            "to email providers or HubSpot."
+            'Import inquiries into the local InquiryOS SQLite database from pasted fields, raw EML text, or CSV text, classify each one locally with Jev, skip duplicates, and return the new IDs. Use it when inquiries should be saved for later listing, review, or consented export. Do not use it to classify without saving (use jev_classify_inquiry or jev_decide), and it cannot fetch mail: it never connects to email providers or HubSpot. Writes new inquiry rows to the local database; duplicates are detected and skipped, so re-importing the same content adds nothing. If an operators file is configured, the server environment must supply an operator allowed to import, otherwise the call is denied and logged. mode defaults to paste. Returns imported, duplicates_skipped, invalid, and ids. mode=eml without eml text, mode=csv without csv text, or an unknown mode returns a validation error.'
         ),
+        "title": 'Import Inquiries Into Local Store',
+        "annotations": {
+            "title": 'Import Inquiries Into Local Store',
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
-                "mode": {"type": "string", "enum": ["paste", "eml", "csv"], "default": "paste"},
-                "subject": {"type": "string"},
-                "body": {"type": "string"},
-                "sender": {"type": "string"},
-                "company": {"type": "string"},
-                "received_at": {"type": "string"},
-                "eml": {"type": "string", "description": "Raw RFC 5322 EML text when mode='eml'."},
-                "csv": {"type": "string", "description": "UTF-8 CSV text with header when mode='csv'."},
-                "is_demo": {"type": "boolean", "default": False},
-                "demo_label": {"type": "string"},
-                "source_name": {"type": "string"},
+                "mode": {"type": "string", "enum": ["paste", "eml", "csv"], "default": "paste", "description": "Input format: paste uses subject/body/sender/company/received_at, eml uses the eml text, csv uses the csv text. Default paste."},
+                "subject": {"type": "string", "description": "Inquiry subject line, for mode=paste."},
+                "body": {"type": "string", "description": "Inquiry message text, for mode=paste."},
+                "sender": {"type": "string", "description": "Sender name or email address, for mode=paste."},
+                "company": {"type": "string", "description": "Sender's company name, for mode=paste."},
+                "received_at": {"type": "string", "description": "When the inquiry was received, as text (ISO 8601 recommended), for mode=paste."},
+                "eml": {"type": "string", "description": "Raw RFC 5322 email text, including headers, required when mode=eml."},
+                "csv": {"type": "string", "description": "CSV text with a header row and at least one data row, required when mode=csv. Column names are mapped by the standard Jev CSV header mapping."},
+                "is_demo": {"type": "boolean", "default": False, "description": "Mark imported records as demo data so they can be filtered with is_demo in jev_list_inquiries. Default false."},
+                "demo_label": {"type": "string", "description": "Optional label stored on demo records when is_demo=true."},
+                "source_name": {"type": "string", "description": "Optional name recorded as the import source. Default mcp_<mode>, for example mcp_paste."},
             },
         },
     },
     {
         "name": "jev_export_consent",
         "description": (
-            "Consented de-identified export: show the purpose and consent status, agree to turn it on, "
-            "or turn it off. Export is OFF by default. 'agree' requires agree=true as the user's explicit "
-            "confirmation. Records whether and when the user agreed or turned it off. Never opens the "
-            "inquiry database and never uploads anything."
+            "Read or change the user's consent for the local de-identified export: explain the purpose, show consent status, agree to turn it on, or turn it off. Consented export is OFF by default. Use it before jev_export_deidentified, which refuses to run until consent is on, or when the user wants to withdraw consent. It is separate from label-return consent; for sending labels to MachineryAEO use jev_label_return_consent. explain and status only read; agree and disable record the consent state and time locally. agree requires agree=true as the user's explicit confirmation and is refused otherwise. Never opens the inquiry database and never uploads anything. Returns the current consent status."
         ),
+        "title": 'Manage De-identified Export Consent',
+        "annotations": {
+            "title": 'Manage De-identified Export Consent',
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -179,6 +212,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "type": "string",
                     "enum": ["explain", "status", "agree", "disable"],
                     "default": "status",
+                    "description": "explain returns the purpose text and default (off); status returns the current consent state; agree turns it on and requires agree=true; disable turns it off. Default status.",
                 },
                 "agree": {
                     "type": "boolean",
@@ -190,12 +224,16 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "jev_export_deidentified",
         "description": (
-            "Write de-identified structured inquiry data (structured fields, Jev classifications, human "
-            "review corrections) to a local file chosen by the user. Only works after the user agreed "
-            "with jev_export_consent action='agree'. Opens the inquiry database read-only. Writes a local "
-            "file only and uploads nothing. Returns counts and the path, not the records. De-identification "
-            "follows docs/RFQ_LABELING_SPEC.md; a person must review the file before sharing it."
+            'Write de-identified structured inquiry data (structured fields, Jev classifications, human review corrections) from the local InquiryOS database to a new local file chosen by the user. Use it only after the user agreed with jev_export_consent action=agree; otherwise it fails with consent_required. To change consent use jev_export_consent; to send labels to the configured MachineryAEO collection address use jev_label_return_send. Opens the inquiry database read-only and creates one new local file; it uploads nothing and never overwrites an existing file. output_path must be an absolute path that does not already exist. Returns status, output path, record_count, and uploaded=false, not the records. De-identification follows docs/RFQ_LABELING_SPEC.md and cannot prove full de-identification; a person must review the file before sharing it.'
         ),
+        "title": 'Write Local De-identified Export File',
+        "annotations": {
+            "title": 'Write Local De-identified Export File',
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -210,11 +248,16 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "jev_label_return_consent",
         "description": (
-            "Consented label return to MachineryAEO (for later training): show the purpose and consent status, "
-            "agree to turn it on, or turn it off. Label return is OFF by default and separate from the local "
-            "export consent. 'agree' requires agree=true as the user's explicit confirmation. Records whether "
-            "and when the user agreed or turned it off. Never opens the inquiry database and sends nothing."
+            "Read or change the user's consent for returning de-identified customer labels to MachineryAEO for later training: explain the purpose, show consent status, agree to turn it on, or turn it off. Label return is OFF by default. Use it before jev_label_return_send, which refuses to send until this consent is on, or when the user wants to withdraw it. It is separate from the local export consent; for writing a local export file use jev_export_consent. explain and status only read; agree and disable record the consent state and time locally. agree requires agree=true as the user's explicit confirmation and is refused otherwise. Never opens the inquiry database and sends nothing. Returns the current consent status."
         ),
+        "title": 'Manage Label Return Consent',
+        "annotations": {
+            "title": 'Manage Label Return Consent',
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -222,6 +265,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "type": "string",
                     "enum": ["explain", "status", "agree", "disable"],
                     "default": "status",
+                    "description": "explain returns the purpose text and default (off); status returns the current consent state; agree turns it on and requires agree=true; disable turns it off. Default status.",
                 },
                 "agree": {
                     "type": "boolean",
@@ -233,15 +277,16 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "jev_label_return_send",
         "description": (
-            "Send the de-identified customer labels and structured inquiry data to the configured collection "
-            "address (JEV_LABEL_RETURN_URL). The destination cannot be chosen by the caller: this tool takes no "
-            "arguments, and a call that passes destination_url (or any other argument) is refused without "
-            "contacting any address. Only works after the user agreed with jev_label_return_consent "
-            "action='agree', and only when the user asks. Opens the inquiry database read-only. Keeps the "
-            "original model prediction and the customer's label separately. Sends nothing if consent is off, "
-            "if no destination is configured, or if the residual identifier check finds anything. Automatic "
-            "de-identification cannot prove full de-identification. Returns counts, not the records."
+            "Send the de-identified customer labels and structured inquiry data to the collection address configured in JEV_LABEL_RETURN_URL, over the network. Use it only after the user agreed with jev_label_return_consent action=agree and only when the user asks to send. To write a local file instead, use jev_export_deidentified; to change consent, use jev_label_return_consent. Takes no arguments: the destination cannot be chosen by the caller, and a call that passes destination_url or any other argument is refused without reading or sending anything. Opens the inquiry database read-only and keeps the original model prediction and the customer's label separately. Sends nothing if consent is off, if no destination is configured, or if the residual identifier check finds anything. Returns status and counts, not the records. Automatic de-identification cannot prove full de-identification."
         ),
+        "title": 'Send Consented Labels To Collection Address',
+        "annotations": {
+            "title": 'Send Consented Labels To Collection Address',
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {},
@@ -250,14 +295,24 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "jev_list_schemas",
-        "description": "Return Jev decision envelope and scenario schemas (enums, ranges, and types).",
+        "description": (
+            "Return the Jev v1 decision envelope schema and the input schemas of Jev decision scenarios, including field names, enums, ranges, and types. Use it before jev_decide to learn which payload fields a scenario accepts. It does not run a decision (use jev_decide) and does not read inquiries (use jev_list_inquiries). Read-only and static: it reads no database and makes no network calls. Pass scenario to get one scenario's schema; omit it to get the full registry. An unknown scenario returns a validation error."
+        ),
+        "title": 'List Jev Decision Schemas',
+        "annotations": {
+            "title": 'List Jev Decision Schemas',
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "inputSchema": {
             "type": "object",
             "properties": {
                 "scenario": {
                     "type": "string",
                     "enum": sorted(VALID_SCENARIOS),
-                    "description": "Optional scenario name to filter the schema registry.",
+                    "description": "Return only this scenario's input schema. Omit to return the envelope schema and all scenario schemas.",
                 },
             },
         },
