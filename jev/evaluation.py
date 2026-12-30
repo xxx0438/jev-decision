@@ -668,6 +668,7 @@ def evaluate_store(
         "FROM inquiries i "
         "LEFT JOIN classifications c ON c.inquiry_id = i.id AND c.scenario = 'inquiry_classification' AND c.is_latest = 1 "
         "LEFT JOIN reviews r ON r.id = (SELECT MAX(r2.id) FROM reviews r2 WHERE r2.inquiry_id = i.id) "
+        "WHERE i.id NOT IN (SELECT inquiry_id FROM inquiry_deletions) "
         "ORDER BY i.id"
     ).fetchall()
     samples: List[Dict[str, Any]] = []

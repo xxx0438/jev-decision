@@ -645,7 +645,7 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
 def build_inquiryos_export(conn: sqlite3.Connection) -> Dict[str, Any]:
     """Build the de-identified export document from an open InquiryOS connection."""
     red = Redactor()
-    inquiries = [dict(r) for r in conn.execute("SELECT * FROM inquiries ORDER BY id")]
+    inquiries = [dict(r) for r in conn.execute("SELECT * FROM inquiries" + (" WHERE id NOT IN (SELECT inquiry_id FROM inquiry_deletions)" if _table_exists(conn, "inquiry_deletions") else "") + " ORDER BY id")]
     reviews_all = [dict(r) for r in conn.execute("SELECT * FROM reviews ORDER BY id")]
 
     for inq in inquiries:
