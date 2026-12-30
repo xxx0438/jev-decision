@@ -364,7 +364,7 @@ def _country_inquiryos(payload: Any) -> Optional[str]:
 def build_inquiryos_label_records(conn: sqlite3.Connection) -> Tuple[List[Dict[str, Any]], Redactor]:
     """InquiryOS (plugin / MCP): latest human review per inquiry, with the reviewed prediction."""
     red = Redactor()
-    inquiries = [dict(r) for r in conn.execute("SELECT * FROM inquiries ORDER BY id")]
+    inquiries = [dict(r) for r in conn.execute("SELECT * FROM inquiries" + (" WHERE id NOT IN (SELECT inquiry_id FROM inquiry_deletions)" if _table_exists(conn, "inquiry_deletions") else "") + " ORDER BY id")]
     reviews_all = [dict(r) for r in conn.execute("SELECT * FROM reviews ORDER BY inquiry_id, id")]
     for inq in inquiries:
         red.add_known(inq.get("sender"), "[EMAIL]")

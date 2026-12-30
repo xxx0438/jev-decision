@@ -294,6 +294,106 @@ TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "jev_submit_review",
+        "description": (
+            "Append one human review or correction to a stored inquiry in the local InquiryOS SQLite database and return the new review plus the inquiry's resulting review_status. Use it when a person has approved, corrected, or rejected the classification of an inquiry found with jev_list_inquiries or jev_get_inquiry, for example to record corrected labels before a consented export. Do not use it to edit the inquiry text or metadata (use jev_update_inquiry), to remove an inquiry (use jev_delete_inquiry), or to read earlier reviews (use jev_get_inquiry). Writes: it appends one row to the review history and never changes or deletes earlier reviews or the original Jev predictions; the inquiry's review_status becomes the status of the latest review. status is approved, corrected, or rejected. corrections may set inquiry_type, customer_type, industry, product_category, buying_stage, purchase_intent_score (1-5), urgency_score (1-5), and is_spam, and only take effect with status corrected; approved or rejected with a changed field is refused. corrected requires at least one changed field or a note. If an operators file is configured, the server environment must supply an admin or reviewer, and that operator's name is recorded as reviewer. Returns the appended review (id, status, corrected_fields with from/to, effective_decision, reviewer, note, created_at), review_status, and review_count. Unknown inquiry IDs, including inquiries removed with jev_delete_inquiry, return not_found; invalid status or correction values return validation_error. Append-only protection is enforced by database triggers, is not cryptographic, and can be bypassed by someone who can edit the database file."
+        ),
+        "title": "Submit Human Review For Stored Inquiry",
+        "annotations": {
+            "title": "Submit Human Review For Stored Inquiry",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer", "minimum": 1, "description": "Numeric ID of the stored inquiry to review, as returned by jev_list_inquiries or jev_import_inquiry. Required. Example: 12."},
+                "status": {"type": "string", "enum": list(store.REVIEW_STATUSES), "description": "Review outcome. Required. approved: the current classification is right; corrected: a person changed one or more fields or left a correction note; rejected: the classification or inquiry is rejected."},
+                "corrections": {
+                    "type": "object",
+                    "description": "Corrected classification values, only with status corrected. Allowed keys: inquiry_type, customer_type, industry, product_category, buying_stage (taxonomy enum values), purchase_intent_score and urgency_score (integers 1-5), is_spam (boolean). Example: {\"inquiry_type\": \"rfq\", \"is_spam\": false}.",
+                    "properties": {
+                        "inquiry_type": {"type": "string", "enum": list(INQUIRY_TYPES), "description": "Corrected inquiry type."},
+                        "customer_type": {"type": "string", "enum": list(CUSTOMER_TYPES), "description": "Corrected customer type."},
+                        "industry": {"type": "string", "enum": list(INDUSTRIES), "description": "Corrected industry."},
+                        "product_category": {"type": "string", "enum": list(PRODUCT_CATEGORIES), "description": "Corrected product category."},
+                        "buying_stage": {"type": "string", "enum": list(BUYING_STAGES), "description": "Corrected buying stage."},
+                        "purchase_intent_score": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Corrected purchase intent score, 1 to 5."},
+                        "urgency_score": {"type": "integer", "minimum": 1, "maximum": 5, "description": "Corrected urgency score, 1 to 5."},
+                        "is_spam": {"type": "boolean", "description": "Corrected spam flag."},
+                    },
+                    "additionalProperties": False,
+                },
+                "reviewer": {"type": "string", "description": "Name or initials of the person who reviewed. Ignored when an operators file is configured, because the authenticated operator name is recorded instead."},
+                "note": {"type": "string", "description": "Optional review note explaining the decision or correction."},
+            },
+            "required": ["id", "status"],
+        },
+    },
+    {
+        "name": "jev_update_inquiry",
+        "description": (
+            "Edit stored text and metadata of one inquiry in the local InquiryOS SQLite database (subject, body, sender, received_at, company, crm_industry, crm_stage, and demo_label on demo records) and return what changed. Use it to fix imported inquiry details, for example a wrong company name or a truncated body. Do not use it to change classification labels or review_status (use jev_submit_review, which records a correction without rewriting the original prediction), to read an inquiry (use jev_get_inquiry), or to remove one (use jev_delete_inquiry). Writes: it updates the inquiry row and its stored payload, recomputes the duplicate-detection hash, and appends one row to the inquiry's edit history with the old and new value of each changed field; the edit history is returned by jev_get_inquiry as edit_history. It does not rerun Jev, so stored predictions and reviews stay as they were and may no longer match edited text. Fields that identify the record or are derived are not editable: id, content_hash, source_type, source_name, created_at, is_demo, payload, classifications, reviews, review_status, effective_classification, and taxonomy. Passing any of them returns validation_error. If an operators file is configured, the server environment must supply an admin or reviewer. Returns inquiry_id, changed, changes (from/to per field), and edit_id; changed is false and nothing is written when every value already equals the stored value. Unknown or removed inquiry IDs return not_found; an edit that would make the inquiry identical to another stored inquiry is refused."
+        ),
+        "title": "Update Stored Inquiry Fields",
+        "annotations": {
+            "title": "Update Stored Inquiry Fields",
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer", "minimum": 1, "description": "Numeric ID of the stored inquiry to edit. Required. Example: 12."},
+                "fields": {
+                    "type": "object",
+                    "description": "Fields to change, as field: new value. Required, at least one. A string replaces the value; null or an empty string clears it. Example: {\"company\": \"Fictional Works Ltd\", \"subject\": \"RFQ: 200 pcs\"}.",
+                    "properties": {
+                        "subject": {"type": ["string", "null"], "description": "Inquiry subject line."},
+                        "body": {"type": ["string", "null"], "description": "Inquiry message text."},
+                        "sender": {"type": ["string", "null"], "description": "Sender name or email address."},
+                        "received_at": {"type": ["string", "null"], "description": "When the inquiry was received, as text (ISO 8601 recommended)."},
+                        "company": {"type": ["string", "null"], "description": "Sender's company name."},
+                        "crm_industry": {"type": ["string", "null"], "description": "Industry as recorded from CRM."},
+                        "crm_stage": {"type": ["string", "null"], "description": "CRM deal or lifecycle stage."},
+                        "demo_label": {"type": ["string", "null"], "description": "Demo label; only allowed on demo records."},
+                    },
+                    "additionalProperties": False,
+                },
+                "editor": {"type": "string", "description": "Name or initials of the person making the edit, stored in the edit history. Ignored when an operators file is configured, because the authenticated operator name is recorded instead."},
+            },
+            "required": ["id", "fields"],
+        },
+    },
+    {
+        "name": "jev_delete_inquiry",
+        "description": (
+            "Remove one stored inquiry from the local InquiryOS SQLite database after explicit confirmation, and report what was kept. Use it only when the user asks to delete a specific inquiry, for example a mistaken import or a record that must be removed. Do not use it to reject a classification (use jev_submit_review with status rejected) or to fix inquiry details (use jev_update_inquiry). Destructive write, requires confirm=true, otherwise it is refused and nothing changes. Because classifications and reviews are append-only and reference the inquiry, the inquiry row is kept as an empty tombstone: its subject, body, sender, company, CRM fields, received time, source location, demo label, and stored payload are erased, and its taxonomy values are deleted. The inquiry then disappears from jev_list_inquiries, jev_get_inquiry, summaries, evaluation, and future consented exports and label returns, and it can no longer be reviewed or edited. Its classification and review rows, and the tamper-evidence hash chain over them, are kept unchanged so the append-only history and database checks stay valid; review notes written earlier are not erased. Earlier edit-history values for the inquiry are redacted. Consent records are per database, not per inquiry, and are not changed. Deletion does not recall data already written to an export file or already sent with jev_label_return_send, and does not remove copies in existing database backups. The content hash of the inquiry as stored at deletion is kept, so re-importing that same content later is skipped as a duplicate; text that was edited before deletion can be imported again as a new inquiry. If an operators file is configured, only an admin may delete. Returns inquiry_id, deleted, deleted_at, reviews_retained, classifications_retained, and these notes. Unknown or already removed IDs return not_found. Erasing is done with SQL UPDATE; SQLite may keep old bytes in free pages or the WAL until they are overwritten."
+        ),
+        "title": "Delete Stored Inquiry",
+        "annotations": {
+            "title": "Delete Stored Inquiry",
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer", "minimum": 1, "description": "Numeric ID of the stored inquiry to remove. Required. Example: 12."},
+                "confirm": {"type": "boolean", "description": "Must be true: the user's explicit confirmation that this inquiry should be deleted. Required. Any other value refuses the deletion."},
+                "deleted_by": {"type": "string", "description": "Name or initials of the person requesting the deletion, recorded in the deletion record. Replaced by the authenticated operator name when an operators file is configured."},
+                "reason": {"type": "string", "description": "Optional short reason for the deletion, recorded in the deletion record."},
+            },
+            "required": ["id", "confirm"],
+        },
+    },
+    {
         "name": "jev_list_schemas",
         "description": (
             "Return the Jev v1 decision envelope schema and the input schemas of Jev decision scenarios, including field names, enums, ranges, and types. Use it before jev_decide to learn which payload fields a scenario accepts. It does not run a decision (use jev_decide) and does not read inquiries (use jev_list_inquiries). Read-only and static: it reads no database and makes no network calls. Pass scenario to get one scenario's schema; omit it to get the full registry. An unknown scenario returns a validation error."
@@ -513,6 +613,9 @@ class JevMCPServer:
                     return True, {"error": "label_return_error", "message": str(exc), "sent": False}
                 return (result.get("status") == "failed"), result
 
+            if name in ("jev_submit_review", "jev_update_inquiry", "jev_delete_inquiry"):
+                return self._maintenance_tool(name, args)
+
             if name == "jev_list_schemas":
                 reg = get_schema_registry()
                 scenario = args.get("scenario")
@@ -534,6 +637,133 @@ class JevMCPServer:
             return True, {"error": type(exc).__name__, "message": str(exc)}
 
         return True, {"error": "unknown_tool", "message": f"Unknown tool: {name}"}
+
+    def _authorize_action(self, action: str):
+        """Operator check for MCP review/update/delete when an operators file is configured.
+
+        Same source of credentials as MCP import: JEV_OPERATOR_NAME and JEV_OPERATOR_TOKEN.
+        Returns None when no operators file is configured, otherwise (error_or_None, operator_or_None).
+        """
+        from .access_control import (
+            OPERATOR_TOKEN_ENV,
+            AccessControlError,
+            AccessDenied,
+            authorize,
+            load_registry,
+            record_action,
+        )
+
+        try:
+            registry = load_registry(None)
+        except AccessControlError as exc:
+            return {"error": "access_control_error", "message": str(exc)}, None
+        if registry is None:
+            return None
+        name = os.environ.get("JEV_OPERATOR_NAME")
+        try:
+            op = registry.authenticate_named(name, os.environ.get(OPERATOR_TOKEN_ENV))
+            authorize(op, action)
+        except AccessDenied as exc:
+            record_action(
+                self.db_path,
+                action=action,
+                operator=None,
+                outcome="denied",
+                channel="mcp",
+                reason=exc.reason,
+                detail={"claimed_operator": name} if name else None,
+            )
+            return {"error": "access_denied", "action": action, "message": str(exc)}, None
+        return None, op
+
+    def _maintenance_tool(self, name: str, args: Dict[str, Any]) -> Tuple[bool, Any]:
+        from .access_control import load_registry, record_action
+
+        action = {"jev_submit_review": "review", "jev_update_inquiry": "update_inquiry",
+                  "jev_delete_inquiry": "delete_inquiry"}[name]
+        raw_id = args.get("id")
+        if isinstance(raw_id, bool) or not isinstance(raw_id, int) or raw_id < 1:
+            return True, {"error": "validation_error", "message": "'id' must be a positive integer."}
+        if name == "jev_delete_inquiry" and args.get("confirm") is not True:
+            return True, {
+                "error": "confirmation_required",
+                "message": "Deleting an inquiry requires confirm=true. Nothing was changed.",
+                "deleted": False,
+            }
+        guard = self._authorize_action(action)
+        operator = None
+        if guard is not None:
+            if guard[0] is not None:
+                return True, guard[0]
+            operator = guard[1]
+        who = operator.name if operator is not None else None
+
+        def log(outcome: str) -> None:
+            if operator is not None:
+                record_action(self.db_path, action=action, operator=operator, outcome=outcome,
+                              channel="mcp", target=f"inquiry:{raw_id}")
+
+        conn = store.connect(self.db_path)
+        try:
+            if name == "jev_submit_review":
+                status = args.get("status")
+                if not isinstance(status, str):
+                    log("failed")
+                    return True, {"error": "validation_error", "message": "'status' must be a string: approved, corrected, or rejected."}
+                corrections = args.get("corrections")
+                if corrections is not None and not isinstance(corrections, dict):
+                    log("failed")
+                    return True, {"error": "validation_error", "message": "'corrections' must be an object."}
+                try:
+                    review = store.add_review(
+                        conn, raw_id, status=status, corrections=corrections,
+                        reviewer=who or args.get("reviewer"), note=args.get("note"),
+                    )
+                except KeyError:
+                    log("failed")
+                    return True, {"error": "not_found", "id": raw_id}
+                item = store.get_inquiry(conn, raw_id) or {}
+                log("ok")
+                return False, {
+                    "review": review,
+                    "review_status": item.get("review_status"),
+                    "review_count": len(item.get("reviews") or []),
+                    "effective_classification": item.get("effective_classification"),
+                }
+            if name == "jev_update_inquiry":
+                try:
+                    result = store.update_inquiry(conn, raw_id, args.get("fields"), editor=who or args.get("editor"))
+                except KeyError:
+                    log("failed")
+                    return True, {"error": "not_found", "id": raw_id}
+                result["edit_history_count"] = len(store.get_inquiry_edits(conn, raw_id))
+                result["classification_rerun"] = False
+                log("ok")
+                return False, result
+            try:
+                result = store.delete_inquiry(
+                    conn, raw_id, deleted_by=who or args.get("deleted_by"), reason=args.get("reason")
+                )
+            except KeyError:
+                log("failed")
+                return True, {"error": "not_found", "id": raw_id, "deleted": False}
+            log("ok")
+            result["review_history"] = (
+                "Retained unchanged in the append-only reviews table and hash chain, but no longer "
+                "readable through jev_get_inquiry."
+            )
+            result["consent_records"] = "Unchanged: consent is recorded per database, not per inquiry."
+            result["already_exported_or_sent"] = (
+                "Not recalled: copies already written to an export file or sent by label return stay where they are. "
+                "Existing database backups also keep the inquiry until those backups are removed."
+            )
+            result["reimport"] = "The content hash is kept, so re-importing the identical inquiry is skipped as a duplicate."
+            return False, result
+        except ValueError as exc:
+            log("failed")
+            return True, {"error": "validation_error", "message": str(exc)}
+        finally:
+            conn.close()
 
     def _authorize_import(self):
         """Reuse the operator registry check for MCP imports when operators are configured.

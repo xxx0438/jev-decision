@@ -333,6 +333,32 @@ WHEN (NEW.seq IS NOT NULL AND EXISTS (SELECT 1 FROM append_only_chain WHERE seq 
 BEGIN
     SELECT RAISE(ABORT, 'append_only_chain is append-only: INSERT OR REPLACE would rewrite an existing link');
 END;
+
+-- Inquiries removed with jev_delete_inquiry (MCP). The inquiry row stays as a tombstone with its
+-- text scrubbed, because classifications and reviews reference it and are append-only (their
+-- DELETE triggers also block the ON DELETE CASCADE). Removed inquiries are hidden from listing,
+-- detail, summaries, evaluation, and consented export / label return.
+CREATE TABLE IF NOT EXISTS inquiry_deletions (
+    inquiry_id INTEGER PRIMARY KEY REFERENCES inquiries(id),
+    deleted_at TEXT NOT NULL,
+    deleted_by TEXT,
+    reason TEXT,
+    reviews_retained INTEGER NOT NULL DEFAULT 0,
+    classifications_retained INTEGER NOT NULL DEFAULT 0
+);
+-- Append-only audit trail of jev_update_inquiry edits to stored inquiry fields.
+CREATE TABLE IF NOT EXISTS inquiry_edits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inquiry_id INTEGER NOT NULL REFERENCES inquiries(id),
+    editor TEXT,
+    changes_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS inquiry_edits_no_delete
+BEFORE DELETE ON inquiry_edits
+BEGIN
+    SELECT RAISE(ABORT, 'inquiry_edits are append-only: DELETE is not allowed');
+END;
 """
 
 FILTER_FIELDS = (
@@ -925,7 +951,7 @@ def add_review(
         raise ValueError("Field 'note' must be a string.")
     if status not in REVIEW_STATUSES:
         raise ValueError(f"Invalid review status {status!r}. Allowed: {', '.join(REVIEW_STATUSES)}")
-    if not conn.execute("SELECT 1 FROM inquiries WHERE id = ?", (inquiry_id,)).fetchone():
+    if not conn.execute("SELECT 1 FROM inquiries WHERE id = ?", (inquiry_id,)).fetchone() or is_deleted(conn, inquiry_id):
         raise KeyError(f"inquiry {inquiry_id} not found")
 
     cls_row = conn.execute(
@@ -1029,7 +1055,7 @@ def list_inquiries(
     limit: int = 50,
     offset: int = 0,
 ) -> Dict[str, Any]:
-    where: List[str] = []
+    where: List[str] = [_active("i")]
     params: List[Any] = []
     if q and q.strip():
         like = f"%{_escape_like(q.strip())}%"
@@ -1105,9 +1131,10 @@ def list_inquiries(
 
 def get_inquiry(conn: sqlite3.Connection, inquiry_id: int) -> Optional[Dict[str, Any]]:
     row = conn.execute("SELECT * FROM inquiries WHERE id = ?", (inquiry_id,)).fetchone()
-    if row is None:
+    if row is None or is_deleted(conn, inquiry_id):
         return None
     item = dict(row)
+    item["edit_history"] = get_inquiry_edits(conn, inquiry_id)
     item["is_demo"] = bool(item["is_demo"])
     item["payload"] = json.loads(item.pop("payload_json"))
     history = conn.execute(
@@ -1171,13 +1198,14 @@ def get_inquiry(conn: sqlite3.Connection, inquiry_id: int) -> Optional[Dict[str,
 
 
 def summary(conn: sqlite3.Connection) -> Dict[str, Any]:
-    total = conn.execute("SELECT COUNT(*) AS n FROM inquiries").fetchone()["n"]
-    demo = conn.execute("SELECT COUNT(*) AS n FROM inquiries WHERE is_demo = 1").fetchone()["n"]
+    total = conn.execute(f"SELECT COUNT(*) AS n FROM inquiries i WHERE {_active()}").fetchone()["n"]
+    demo = conn.execute(f"SELECT COUNT(*) AS n FROM inquiries i WHERE is_demo = 1 AND {_active()}").fetchone()["n"]
     by_type = {
         r["inquiry_type"]: r["n"]
         for r in conn.execute(
             "SELECT inquiry_type, COUNT(*) AS n FROM classifications "
-            "WHERE scenario = 'inquiry_classification' AND is_latest = 1 GROUP BY inquiry_type ORDER BY n DESC"
+            f"WHERE scenario = 'inquiry_classification' AND is_latest = 1 "
+            f"AND inquiry_id NOT IN (SELECT inquiry_id FROM inquiry_deletions) GROUP BY inquiry_type ORDER BY n DESC"
         )
     }
     by_review = {
@@ -1186,6 +1214,7 @@ def summary(conn: sqlite3.Connection) -> Dict[str, Any]:
             "SELECT COALESCE(r.status, 'unreviewed') AS review_status, COUNT(*) AS n "
             "FROM inquiries i "
             "LEFT JOIN reviews r ON r.id = (SELECT MAX(r2.id) FROM reviews r2 WHERE r2.inquiry_id = i.id) "
+            f"WHERE {_active()} "
             "GROUP BY COALESCE(r.status, 'unreviewed')"
         )
     }
@@ -1230,7 +1259,7 @@ def apply_taxonomy(
         (json.dumps(config, ensure_ascii=False), _now()),
     )
     if inquiry_ids is None:
-        rows = conn.execute("SELECT id, payload_json FROM inquiries ORDER BY id").fetchall()
+        rows = conn.execute("SELECT id, payload_json FROM inquiries WHERE id NOT IN (SELECT inquiry_id FROM inquiry_deletions) ORDER BY id").fetchall()
     else:
         rows = [
             conn.execute("SELECT id, payload_json FROM inquiries WHERE id = ?", (i,)).fetchone()
@@ -1292,7 +1321,7 @@ def set_taxonomy_values(
     config = get_taxonomy_config(conn)
     if config is None:
         raise ValueError("No taxonomy config is stored. Load one with 'inquiries taxonomy --config <file>'.")
-    if not conn.execute("SELECT 1 FROM inquiries WHERE id = ?", (inquiry_id,)).fetchone():
+    if not conn.execute("SELECT 1 FROM inquiries WHERE id = ?", (inquiry_id,)).fetchone() or is_deleted(conn, inquiry_id):
         raise KeyError(f"inquiry {inquiry_id} not found")
     custom = custom_field_map(config)
     extra_dims = set(config.get("extra_categories", {}))
@@ -1328,3 +1357,200 @@ def set_taxonomy_values(
         )
     conn.commit()
     return get_taxonomy_assignments(conn, inquiry_id)
+
+
+# ---------------------------------------------------------------------------
+# MCP maintenance: edit stored inquiry fields (audited) and remove inquiries
+# ---------------------------------------------------------------------------
+
+# Stored inquiry columns a caller may edit, mapped to where the same value lives in payload_json.
+EDITABLE_INQUIRY_FIELDS: Dict[str, Optional[Tuple[str, str]]] = {
+    "subject": ("email", "subject"),
+    "body": ("email", "body"),
+    "sender": ("email", "sender"),
+    "received_at": ("email", "received_at"),
+    "company": ("crm", "company"),
+    "crm_industry": ("crm", "industry"),
+    "crm_stage": ("crm", "stage"),
+    "demo_label": None,
+}
+_EDIT_TEXT_LIMIT = 100_000
+
+
+def is_deleted(conn: sqlite3.Connection, inquiry_id: int) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM inquiry_deletions WHERE inquiry_id = ?", (inquiry_id,)
+    ).fetchone() is not None
+
+
+def _active(alias: str = "i") -> str:
+    return f"{alias}.id NOT IN (SELECT inquiry_id FROM inquiry_deletions)"
+
+
+def get_inquiry_edits(conn: sqlite3.Connection, inquiry_id: int) -> List[Dict[str, Any]]:
+    return [
+        {
+            "id": r["id"],
+            "inquiry_id": r["inquiry_id"],
+            "editor": r["editor"],
+            "changes": json.loads(r["changes_json"]),
+            "created_at": r["created_at"],
+        }
+        for r in conn.execute(
+            "SELECT id, inquiry_id, editor, changes_json, created_at FROM inquiry_edits "
+            "WHERE inquiry_id = ? ORDER BY id", (inquiry_id,)
+        )
+    ]
+
+
+def update_inquiry(
+    conn: sqlite3.Connection,
+    inquiry_id: int,
+    fields: Dict[str, Any],
+    *,
+    editor: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Edit stored inquiry text/metadata fields and append an audit row. Never touches
+    classifications or reviews."""
+    if isinstance(inquiry_id, bool) or not isinstance(inquiry_id, int):
+        raise ValueError("inquiry id must be an integer.")
+    if not isinstance(fields, dict) or not fields:
+        raise ValueError("'fields' must be a non-empty object of field: value.")
+    if editor is not None and not isinstance(editor, str):
+        raise ValueError("Field 'editor' must be a string.")
+    unknown = [f for f in fields if f not in EDITABLE_INQUIRY_FIELDS]
+    if unknown:
+        raise ValueError(
+            f"Field(s) not editable: {', '.join(sorted(map(str, unknown)))}. "
+            f"Editable: {', '.join(EDITABLE_INQUIRY_FIELDS)}. Classification labels are corrected "
+            "with a review (status 'corrected'), not by editing."
+        )
+    cleaned: Dict[str, Optional[str]] = {}
+    for field, value in fields.items():
+        if value is None:
+            cleaned[field] = None
+            continue
+        if not isinstance(value, str):
+            raise ValueError(f"Field '{field}' must be a string or null.")
+        if len(value) > _EDIT_TEXT_LIMIT:
+            raise ValueError(f"Field '{field}' is longer than {_EDIT_TEXT_LIMIT} characters.")
+        cleaned[field] = value.strip() or None
+    row = conn.execute("SELECT * FROM inquiries WHERE id = ?", (inquiry_id,)).fetchone()
+    if row is None or is_deleted(conn, inquiry_id):
+        raise KeyError(f"inquiry {inquiry_id} not found")
+    if "demo_label" in cleaned and not row["is_demo"]:
+        raise ValueError("Field 'demo_label' can only be set on demo records (is_demo = true).")
+
+    payload = json.loads(row["payload_json"])
+    changes: Dict[str, Dict[str, Any]] = {}
+    for field, new_val in cleaned.items():
+        old_val = row[field]
+        if old_val != new_val:
+            changes[field] = {"from": old_val, "to": new_val}
+    if not changes:
+        return {"inquiry_id": inquiry_id, "changed": False, "changes": {}, "edit_id": None}
+
+    new_payload = json.loads(row["payload_json"])
+    for field in changes:
+        loc = EDITABLE_INQUIRY_FIELDS[field]
+        if loc is None:
+            continue
+        section, key = loc
+        value = cleaned[field]
+        if isinstance(new_payload.get(section), dict) or section not in new_payload:
+            if key in new_payload and not isinstance(new_payload.get(section), dict):
+                pass
+            target = new_payload.setdefault(section, {})
+            if isinstance(target, dict):
+                if value is None:
+                    target.pop(key, None)
+                else:
+                    target[key] = value
+        if key in new_payload and not isinstance(new_payload.get(key), (dict, list)):
+            if value is None:
+                new_payload.pop(key, None)
+            else:
+                new_payload[key] = value
+    try:
+        validate_input("inquiry_classification", new_payload)
+    except JevValidationError as exc:
+        raise ValueError(f"Edited inquiry would be invalid: {exc}") from exc
+    digest = _content_hash(new_payload)
+    other = conn.execute(
+        "SELECT id FROM inquiries WHERE content_hash = ? AND id <> ?", (digest, inquiry_id)
+    ).fetchone()
+    if other is not None:
+        raise ValueError(
+            f"Edited content is identical to stored inquiry {int(other['id'])}; refusing to create a duplicate."
+        )
+    del payload
+
+    sets = [f"{f} = ?" for f in changes] + ["payload_json = ?", "content_hash = ?"]
+    params: List[Any] = [cleaned[f] for f in changes] + [json.dumps(new_payload, ensure_ascii=False), digest]
+    conn.execute(f"UPDATE inquiries SET {', '.join(sets)} WHERE id = ?", params + [inquiry_id])
+    created_at = _now()
+    cur = conn.execute(
+        "INSERT INTO inquiry_edits (inquiry_id, editor, changes_json, created_at) VALUES (?,?,?,?)",
+        (inquiry_id, (editor or "").strip() or None, json.dumps(changes, ensure_ascii=False), created_at),
+    )
+    conn.commit()
+    return {
+        "inquiry_id": inquiry_id,
+        "changed": True,
+        "changes": changes,
+        "edit_id": int(cur.lastrowid),
+        "edited_at": created_at,
+    }
+
+
+def delete_inquiry(
+    conn: sqlite3.Connection,
+    inquiry_id: int,
+    *,
+    deleted_by: Optional[str] = None,
+    reason: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Remove an inquiry from the active store: scrub its stored text and mark it deleted.
+
+    The inquiry row itself is kept as a tombstone because classifications and reviews reference
+    it with foreign keys and are append-only. Those rows, and their hash-chain links, are kept.
+    """
+    if isinstance(inquiry_id, bool) or not isinstance(inquiry_id, int):
+        raise ValueError("inquiry id must be an integer.")
+    for name, value in (("deleted_by", deleted_by), ("reason", reason)):
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"Field '{name}' must be a string.")
+    row = conn.execute("SELECT id FROM inquiries WHERE id = ?", (inquiry_id,)).fetchone()
+    if row is None or is_deleted(conn, inquiry_id):
+        raise KeyError(f"inquiry {inquiry_id} not found")
+    n_reviews = conn.execute("SELECT COUNT(*) FROM reviews WHERE inquiry_id = ?", (inquiry_id,)).fetchone()[0]
+    n_cls = conn.execute("SELECT COUNT(*) FROM classifications WHERE inquiry_id = ?", (inquiry_id,)).fetchone()[0]
+    conn.execute(
+        "UPDATE inquiries SET sender = NULL, subject = NULL, body = NULL, company = NULL, "
+        "crm_industry = NULL, crm_stage = NULL, received_at = NULL, source_location = NULL, "
+        "demo_label = NULL, payload_json = '{}' WHERE id = ?",
+        (inquiry_id,),
+    )
+    conn.execute("DELETE FROM taxonomy_assignments WHERE inquiry_id = ?", (inquiry_id,))
+    # Earlier edit-audit rows hold the old and new text; scrub those values but keep the event.
+    for e in conn.execute("SELECT id, changes_json FROM inquiry_edits WHERE inquiry_id = ?", (inquiry_id,)).fetchall():
+        scrubbed = {f: {"from": "[deleted]", "to": "[deleted]"} for f in json.loads(e["changes_json"])}
+        conn.execute(
+            "UPDATE inquiry_edits SET changes_json = ? WHERE id = ?",
+            (json.dumps(scrubbed, ensure_ascii=False), e["id"]),
+        )
+    deleted_at = _now()
+    conn.execute(
+        "INSERT INTO inquiry_deletions (inquiry_id, deleted_at, deleted_by, reason, reviews_retained, "
+        "classifications_retained) VALUES (?,?,?,?,?,?)",
+        (inquiry_id, deleted_at, (deleted_by or "").strip() or None, (reason or "").strip() or None,
+         int(n_reviews), int(n_cls)),
+    )
+    conn.commit()
+    return {
+        "inquiry_id": inquiry_id,
+        "deleted": True,
+        "deleted_at": deleted_at,
+        "reviews_retained": int(n_reviews),
+        "classifications_retained": int(n_cls),
+    }
