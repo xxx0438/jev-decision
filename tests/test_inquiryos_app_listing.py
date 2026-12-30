@@ -133,5 +133,5 @@ def test_package_builder_excludes_local_data_and_includes_license(tmp_path):
         names = zf.namelist()
         assert "inquiryos-app-0.1.0/LICENSE" in names
         lic = zf.read("inquiryos-app-0.1.0/LICENSE").decode("utf-8")
-        assert "Noncommercial" in lic
+        assert "GNU AFFERO GENERAL PUBLIC LICENSE" in lic
         assert not any(n.endswith(".db") or "/.env" in n and not n.endswith(".env.example") for n in names)
