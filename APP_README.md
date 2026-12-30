@@ -3,7 +3,7 @@
 InquiryOS app 是 Jev 仓库里的 Inquiry Intelligence 网页应用，打包成可以单独安装和运行的本地应用。不需要 Docker。
 它复用本仓库已有的代码：Jev 决策引擎、询盘导入与分类、人工复核、人工反馈、经同意的本地脱敏导出、经同意的标签回传。
 
-许可：Personal Use, Noncommercial（见 LICENSE）。允许个人非商业使用；商业使用需要 MachineryAEO 事先书面许可。
+许可：Copyright (C) 2026 MachineryAEO. Licensed under the GNU Affero General Public License v3.0 only. 完整条款见 LICENSE 和 NOTICE。
 分类准确率未评测。
 
 ## 安装

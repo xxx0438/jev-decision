@@ -31,7 +31,8 @@ Jev 是为 MachineryAEO 开发的本地决策程序。它接收自然语言或�
 ```text
 jev-decision/
 ├── README.md                  # 本说明文档
-├── LICENSE                    # Personal Use, Noncommercial License（允许个人非商业使用，不允许商用）
+├── LICENSE                    # GNU AGPL v3.0 only 许可全文
+├── NOTICE                     # 版权与许可声明（Copyright (C) 2026 MachineryAEO，AGPL-3.0-only）
 ├── pyproject.toml             # 轻量打包配置（jev/ 只用 Python 标准库）
 ├── requirements.lock.txt      # app/ 使用的第三方依赖锁定
 ├── Dockerfile, docker-compose.yml, .dockerignore
@@ -281,7 +282,7 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
   python3 /path/to/jev-decision/plugin/run_mcp.py
   ```
   `python3 -m jev mcp --db data/inquiryos.db` 仍然可用，但只在工作目录是仓库根目录、或已执行 `python3 -m pip install .` 时可用；MCP 客户端常常不在仓库目录下启动服务，有些客户端还会忽略 `cwd`，此时会报 `No module named jev`。服务在标准输入上等待 JSON-RPC 消息，在终端里直接运行看起来像卡住，这是正常的。
-- **许可证与状态**：Personal Use, Noncommercial；未发布到任何外部市场，Jev 不是可商用版本。
+- **许可证与状态**：AGPL-3.0-only；未发布到任何外部市场，Jev 不是可商用版本。
 - **暴露的工具**：`jev_decide`、`jev_classify_inquiry`、`jev_list_inquiries`、`jev_get_inquiry`、`jev_import_inquiry`、`jev_export_consent`、`jev_export_deidentified`、`jev_label_return_consent`、`jev_label_return_send`、`jev_submit_review`、`jev_update_inquiry`、`jev_delete_inquiry`、`jev_list_schemas`（共 13 个）。
 - **人工审核与询盘维护（MCP）**：`jev_submit_review` 向某条已存询盘追加一条人工审核或纠偏（approved / corrected / rejected），只追加、不改写以前的审核记录，并按最新一条审核更新 review_status。`jev_update_inquiry` 修改已存询盘的原文和元数据（subject、body、sender、received_at、company、crm_industry、crm_stage，以及演示记录的 demo_label），每次修改追加一条编辑记录（旧值、新值、修改人、时间），`jev_get_inquiry` 以 `edit_history` 返回；分类标签和 review_status 不能直接改，要用 `jev_submit_review` 纠偏；修改原文不会重新运行 Jev 分类。`jev_delete_inquiry` 需要 `confirm: true`。因为分类和审核记录是只追加的，并且通过外键关联询盘，删除时保留询盘行作为空壳：抹去原文、发件人、公司等字段和保存的 payload，删除该询盘的分类体系取值；之后它不再出现在列表、详情、统计、评测以及之后的经同意导出和标签回传中。它的分类和审核记录以及防篡改哈希链保持不变，早先写下的审核备注不会被抹去。同意记录按数据库保存，不受影响。删除不会撤回已经写出的导出文件、已经发送的标签回传，也不会清除已有数据库备份里的副本。内容哈希保留，删除时保存的内容之后再次导入仍会按重复跳过。
 - **客户端配置示例**（Cursor / Claude Desktop，见 [`plugin/mcp.json`](plugin/mcp.json)）：
@@ -316,7 +317,9 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 
 ## License
 
-允许个人非商业使用，不允许商用。见 [LICENSE](LICENSE)。商业使用须事先取得 MachineryAEO 书面许可。
+Copyright (C) 2026 MachineryAEO. Licensed under the GNU Affero General Public License v3.0 only. 完整条款见 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。
+
+此前版本的许可以各版本发布时所附的许可为准：曾以 MIT 发布的版本仍适用 MIT；以 Personal Use, Noncommercial 许可发布的版本仍适用该许可。自本次变更起，适用 AGPL-3.0-only。
 
 ### 命名操作员访问控制（本地团队部署）
 - 之前 `serve` 绑定到非本机地址时只能使用一个共享的 `JEV_SERVER_TOKEN`，无法区分是谁做了操作。现在可以配置一个本地操作员文件（`JEV_OPERATORS_FILE` 或 `--operators-file`），为每个操作员分配名称、角色和各自的令牌，不依赖任何托管服务。
@@ -398,4 +401,4 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
 - 导出文件不覆盖已有文件，也不能指向数据库或同意记录。MCP 导出只返回文件路径和数量，不把记录内容返回给客户端。
 - 导出内容：脱敏后的主题和正文、国家或大区、CRM 行业和阶段、时间、全部 Jev 分类版本（含 confidence 与评测状态）、人工审核状态、纠偏字段、生效分类和自定义分类值。发件人、公司、联系方式、来源文件名、内容哈希、数据库 id、附件和原始内容不导出；审核人姓名替换为 `[PERSON]`。
 - 自动脱敏不能证明已完全去除姓名、公司名和地址。导出文件带有残留标识检查结果，分享前仍需人工复查。演示数据是虚构的，不是真实客户数据。
-- 本功能不改变许可证（Personal Use, Noncommercial）、HubSpot 同步保持关闭、不自动读取 Gmail、不自动发送邮件；`inquiry_classification` 默认 confidence `0.628` 是本地对 HubSpot 公司备份做只读运行得到的平均 overall confidence（0.6278，记为 0.628；共 1611 条已分类记录，这些是公司资料，不是已标注的询盘，也没有人工标注），不是真实准确率，评测状态仍为未评测。
+- 本功能不改变许可证、HubSpot 同步保持关闭、不自动读取 Gmail、不自动发送邮件；`inquiry_classification` 默认 confidence `0.628` 是本地对 HubSpot 公司备份做只读运行得到的平均 overall confidence（0.6278，记为 0.628；共 1611 条已分类记录，这些是公司资料，不是已标注的询盘，也没有人工标注），不是真实准确率，评测状态仍为未评测。

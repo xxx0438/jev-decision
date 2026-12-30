@@ -2,7 +2,7 @@
 
 This directory contains the local plugin launcher, manifest, and MCP client configuration for calling Jev and InquiryOS from MCP-compatible hosts (such as Cursor, Claude Desktop, or custom Python agents).
 
-> **Status**: This plugin lives in this repository only and is **not** published to any external marketplace. Jev is **not** commercially ready. The license is **Personal Use, Noncommercial** (see [`../LICENSE`](../LICENSE)).
+> **Status**: This plugin lives in this repository only and is **not** published to any external marketplace. Jev is **not** commercially ready. The license is **AGPL-3.0-only** (see [`../LICENSE`](../LICENSE) and [`../NOTICE`](../NOTICE)).
 
 ## Requirements
 
