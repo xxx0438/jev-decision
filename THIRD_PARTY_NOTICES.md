@@ -1,6 +1,6 @@
 # Third-party notices
 
-InquiryOS app 本身的许可见 LICENSE（Personal Use, Noncommercial）。以下第三方组件随包附带，各自保留原许可。
+InquiryOS app 本身的许可是 AGPL-3.0-only，见 LICENSE 和 NOTICE。以下第三方组件随包附带，各自保留原许可。
 
 | 组件 | 来源仓库 | 版本 / 提交 | 许可 | 包内文件 |
 | --- | --- | --- | --- | --- |

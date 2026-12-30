@@ -283,7 +283,7 @@ class ConsentedExportTest(unittest.TestCase):
         manifest = json.loads((ROOT / "plugin" / "plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(tuple(manifest["tools"]), tuple(TOOL_NAMES))
         self.assertEqual(manifest["safety"]["consented_export_default"], "off")
-        self.assertIn("Personal Use, Noncommercial", (ROOT / "LICENSE").read_text(encoding="utf-8"))
+        self.assertIn("GNU AFFERO GENERAL PUBLIC LICENSE", (ROOT / "LICENSE").read_text(encoding="utf-8"))
 
 
 @unittest.skipIf(importlib.util.find_spec("fastapi") is None, "fastapi not installed")

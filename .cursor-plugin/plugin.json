@@ -9,7 +9,7 @@
   },
   "homepage": "https://machineryaeo.com",
   "repository": "https://github.com/xxx0438/jev-decision",
-  "license": "LicenseRef-Personal-Use-Noncommercial",
+  "license": "AGPL-3.0-only",
   "keywords": ["jev", "inquiryos", "mcp", "inquiry", "manufacturing"],
   "mcpServers": "./mcp.json"
 }
