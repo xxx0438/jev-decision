@@ -2,7 +2,7 @@
   "name": "jev-inquiryos",
   "displayName": "Jev / InquiryOS",
   "version": "1.0.0",
-  "description": "Local stdio MCP for Jev structured decisions and InquiryOS industrial inquiry classification, browsing, local import, human review, and inquiry editing and deletion.",
+  "description": "Local stdio MCP for decisions from prepared scenarios, unsaved classification of flat inquiries, and storage, review, editing, and irreversible deletion of InquiryOS industrial inquiries.",
   "author": {
     "name": "MachineryAEO",
     "email": "hello@machineryaeo.com"

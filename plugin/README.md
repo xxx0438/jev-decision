@@ -73,19 +73,21 @@ In the client, ask it to list the Jev tools, then call `jev_list_inquiries`. You
 
 | Tool | Purpose |
 | :--- | :--- |
-| `jev_decide` | Run any Jev structured decision scenario from a scenario payload and return the v1 JSON envelope. For one industrial inquiry given as flat fields, use `jev_classify_inquiry` |
-| `jev_classify_inquiry` | Classify one industrial inquiry given as flat fields, without storing it, across all InquiryOS dimensions. For a prepared scenario payload or another scenario, use `jev_decide` |
-| `jev_list_inquiries` | Search and filter inquiries in the local InquiryOS SQLite store |
-| `jev_get_inquiry` | Get one inquiry with original predictions and human review history stored append-only (trigger-enforced, not cryptographic; can be bypassed by someone who can edit the database file) |
-| `jev_import_inquiry` | Safely import paste / EML / CSV inquiry text into the local SQLite store |
-| `jev_export_consent` | Show the purpose and consent status of the optional local de-identified export, agree to turn it on (`agree: true` required), or turn it off. Each agree or disable appends a local consent-history record, even when repeated. Separate from label-return consent (`jev_label_return_consent`). Never opens the inquiry database |
-| `jev_export_deidentified` | Write de-identified structured inquiry data to a local file chosen by the user. Only works after consent; opens the inquiry database read-only; uploads nothing |
-| `jev_label_return_consent` | Show the purpose and consent status of the optional label return to MachineryAEO, agree to turn it on (`agree: true` required), or turn it off. Each agree or disable appends a local consent-history record, even when repeated. Off by default and separate from local-export consent (`jev_export_consent`). Never opens the inquiry database |
-| `jev_label_return_send` | Send the de-identified customer labels and structured inquiry data to the configured collection address (`JEV_LABEL_RETURN_URL`). Only works after label-return consent and when the user asks; sends nothing if the residual identifier check finds anything |
-| `jev_submit_review` | Append a human review or correction (approved / corrected / rejected) to a stored inquiry; earlier reviews are never rewritten. Write |
-| `jev_update_inquiry` | Edit stored inquiry text and metadata (subject, body, sender, received_at, company, crm_industry, crm_stage, demo_label) and append an edit-history entry; classification labels are changed with `jev_submit_review`. Write |
-| `jev_delete_inquiry` | Remove a stored inquiry after `confirm: true`: its text is erased and it is hidden from listing, detail, and future consented exports and label returns; append-only classification and review rows are kept. Destructive write |
-| `jev_list_schemas` | Inspect Jev envelope and scenario schemas |
+| `jev_decide` | Turn a prepared scenario payload into a decision; stores nothing. Instead use `jev_classify_inquiry` for one inquiry as flat fields, or `jev_import_inquiry` to store one. |
+| `jev_classify_inquiry` | Classify one industrial inquiry given as flat fields; stores nothing. Instead use `jev_decide` for a prepared scenario payload, or `jev_import_inquiry` to store one. |
+| `jev_list_inquiries` | Search, filter, and sort stored inquiries to get their IDs. |
+| `jev_get_inquiry` | Read one inquiry with its predictions and review and edit history. Database triggers enforce append-only history; direct edits to the database file can bypass them. |
+| `jev_import_inquiry` | Classify and store paste, EML, or CSV inquiries in local SQLite, skipping duplicates. To avoid storing, use `jev_classify_inquiry` (flat fields) or `jev_decide` (prepared scenario payload) instead. |
+| `jev_export_consent` | Read, grant, or withdraw consent for local de-identified exports (off by default; granting needs `agree: true`). Every agree or disable call appends consent history. Separate from `jev_label_return_consent`. |
+| `jev_export_deidentified` | After local-export consent, write all non-deleted inquiries to a new user-chosen local de-identified file; uploads nothing. |
+| `jev_label_return_consent` | Read, grant, or withdraw consent to send labels to MachineryAEO (off by default; granting needs `agree: true`). Every agree or disable call appends consent history. Separate from `jev_export_consent`. |
+| `jev_label_return_send` | At the user's request and with label-return consent, send de-identified reviewed labels to `JEV_LABEL_RETURN_URL`; sends nothing if residual identifiers are found. |
+| `jev_submit_review` | Append a human review or correction (approved / corrected / rejected) to one inquiry, preserving earlier reviews. |
+| `jev_update_inquiry` | Edit text and metadata of one inquiry (subject, body, sender, received_at, company, crm_industry, crm_stage, demo_label) and record the edit. Use `jev_submit_review` for classification labels. |
+| `jev_delete_inquiry` | Permanently delete one inquiry after `confirm: true`. **Irreversible.** Erases content and hides it from reads and future exports and label returns; retains a tombstone with classification and review rows. |
+| `jev_list_schemas` | Read Jev decision output schemas. |
+
+Each review, update, or delete call affects one inquiry; there are no batch tools for these operations. Only a CSV import with `jev_import_inquiry` stores multiple inquiries in one call. Evaluation against human labels is available only through the separate CLI (`python3 -m jev evaluate`); no MCP tool performs it.
 
 ## Operator access control
 
@@ -95,7 +97,7 @@ If an operators file is configured (`JEV_OPERATORS_FILE` in the server environme
 
 - Runs over **stdio only** (binds no network port).
 - Does **not** connect or write to HubSpot and does **not** send email.
-- For `inquiry_classification`, the default numeric `confidence` is `0.628`: the mean overall confidence (0.6278, shown as 0.628) from a local read-only run over the HubSpot company backup (1611 classified records; company profiles, not labeled inquiries, and no human labels). It is **not** real-world accuracy, **not** agreement with manual sorting, and **not** a calibrated model probability (`probabilities_available` remains `false`; evaluation status stays 未评测). The earlier default `0.84` came from 10,000 synthetic simulation runs (`seed=20261224`, `50,519/60,000 = 0.8420`); that is a historical simulation result.
+- For `inquiry_classification`, default `confidence` `0.628` (rounded from 0.6278) is the mean from a local read-only run over the HubSpot company backup (1611 company profiles without human labels), **not** accuracy or a model probability (`probabilities_available` remains `false`). The earlier default `0.84` came from 10,000 synthetic simulation runs (`seed=20261224`, `50,519/60,000 = 0.8420`); that is a historical simulation result.
 - Not published to any external marketplace and not offered as a hosted service.
 
 ## Consented de-identified export (off by default)

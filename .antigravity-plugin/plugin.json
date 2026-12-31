@@ -3,7 +3,7 @@
   "name": "jev-inquiryos",
   "displayName": "Jev / InquiryOS",
   "version": "1.0.0",
-  "description": "Local stdio MCP server for Jev structured decisions and InquiryOS industrial inquiry classification, browsing, local import, human review, and inquiry editing and deletion. AGPL-3.0.",
+  "description": "Local stdio MCP for decisions from prepared scenarios, unsaved classification of flat inquiries, and storage, review, editing, and irreversible deletion of InquiryOS industrial inquiries. AGPL-3.0.",
   "logo": "assets/logo.jpg",
   "suggestedPrompts": [
     "List the Jev tools and show me the inquiries stored in the local InquiryOS database",
