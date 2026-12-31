@@ -284,11 +284,7 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
   `python3 -m jev mcp --db data/inquiryos.db` 仍然可用，但只在工作目录是仓库根目录、或已执行 `python3 -m pip install .` 时可用；MCP 客户端常常不在仓库目录下启动服务，有些客户端还会忽略 `cwd`，此时会报 `No module named jev`。服务在标准输入上等待 JSON-RPC 消息，在终端里直接运行看起来像卡住，这是正常的。
 - **许可证与状态**：AGPL-3.0-only；未发布到任何外部市场，Jev 不是可商用版本。
 - **暴露的工具**：`jev_decide`、`jev_classify_inquiry`、`jev_list_inquiries`、`jev_get_inquiry`、`jev_import_inquiry`、`jev_export_consent`、`jev_export_deidentified`、`jev_label_return_consent`、`jev_label_return_send`、`jev_submit_review`、`jev_update_inquiry`、`jev_delete_inquiry`、`jev_list_schemas`（共 13 个）。
-  - `jev_decide`：将已准备好的场景 payload 转为决策，不存储。单条扁平字段询盘请改用 `jev_classify_inquiry`；需要存储请改用 `jev_import_inquiry`。
-  - `jev_classify_inquiry`：仅对单条扁平字段询盘分类，不存储。已准备好的场景 payload 请改用 `jev_decide`；需要存储请改用 `jev_import_inquiry`。
-  - `jev_import_inquiry`：对询盘分类并存储，跳过重复项。不需要存储时请改用 `jev_classify_inquiry`（单条扁平字段）或 `jev_decide`（已准备好的场景 payload）。
-  - 人工审核、编辑和删除每次只处理一条询盘，没有对应的批量工具；CSV 导入可一次存储多条。评测仅通过命令行 `python3 -m jev evaluate` 进行，未提供 MCP 评测工具。
-- **人工审核与询盘维护（MCP）**：`jev_submit_review` 向某条已存询盘追加一条人工审核或纠偏（approved / corrected / rejected），只追加、不改写以前的审核记录，并按最新一条审核更新 review_status。`jev_update_inquiry` 修改已存询盘的原文和元数据（subject、body、sender、received_at、company、crm_industry、crm_stage，以及演示记录的 demo_label），每次修改追加一条编辑记录（旧值、新值、修改人、时间），`jev_get_inquiry` 以 `edit_history` 返回；分类标签和 review_status 不能直接改，要用 `jev_submit_review` 纠偏；修改原文不会重新运行 Jev 分类。`jev_delete_inquiry` 需要 `confirm: true`，删除不可撤销。因为分类和审核记录是只追加的，并且通过外键关联询盘，删除时保留询盘行作为空壳：抹去原文、发件人、公司等字段和保存的 payload，删除该询盘的分类体系取值；之后它不再出现在列表、详情、统计以及之后的经同意导出和标签回传中。它的分类和审核记录以及防篡改哈希链保持不变，早先写下的审核备注不会被抹去。同意记录按数据库保存，不受影响。删除不会撤回已经写出的导出文件、已经发送的标签回传，也不会清除已有数据库备份里的副本。内容哈希保留，删除时保存的内容之后再次导入仍会按重复跳过。
+- **人工审核与询盘维护（MCP）**：`jev_submit_review` 向某条已存询盘追加一条人工审核或纠偏（approved / corrected / rejected），只追加、不改写以前的审核记录，并按最新一条审核更新 review_status。`jev_update_inquiry` 修改已存询盘的原文和元数据（subject、body、sender、received_at、company、crm_industry、crm_stage，以及演示记录的 demo_label），每次修改追加一条编辑记录（旧值、新值、修改人、时间），`jev_get_inquiry` 以 `edit_history` 返回；分类标签和 review_status 不能直接改，要用 `jev_submit_review` 纠偏；修改原文不会重新运行 Jev 分类。`jev_delete_inquiry` 需要 `confirm: true`。因为分类和审核记录是只追加的，并且通过外键关联询盘，删除时保留询盘行作为空壳：抹去原文、发件人、公司等字段和保存的 payload，删除该询盘的分类体系取值；之后它不再出现在列表、详情、统计、评测以及之后的经同意导出和标签回传中。它的分类和审核记录以及防篡改哈希链保持不变，早先写下的审核备注不会被抹去。同意记录按数据库保存，不受影响。删除不会撤回已经写出的导出文件、已经发送的标签回传，也不会清除已有数据库备份里的副本。内容哈希保留，删除时保存的内容之后再次导入仍会按重复跳过。
 - **客户端配置示例**（Cursor / Claude Desktop，见 [`plugin/mcp.json`](plugin/mcp.json)）：
   ```json
   {
