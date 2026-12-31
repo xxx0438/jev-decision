@@ -73,14 +73,14 @@ In the client, ask it to list the Jev tools, then call `jev_list_inquiries`. You
 
 | Tool | Purpose |
 | :--- | :--- |
-| `jev_decide` | Run any Jev structured decision scenario and return the v1 JSON envelope |
-| `jev_classify_inquiry` | Classify an industrial inquiry across all InquiryOS dimensions |
+| `jev_decide` | Run any Jev structured decision scenario from a scenario payload and return the v1 JSON envelope. For one industrial inquiry given as flat fields, use `jev_classify_inquiry` |
+| `jev_classify_inquiry` | Classify one industrial inquiry given as flat fields, without storing it, across all InquiryOS dimensions. For a prepared scenario payload or another scenario, use `jev_decide` |
 | `jev_list_inquiries` | Search and filter inquiries in the local InquiryOS SQLite store |
 | `jev_get_inquiry` | Get one inquiry with original predictions and human review history stored append-only (trigger-enforced, not cryptographic; can be bypassed by someone who can edit the database file) |
 | `jev_import_inquiry` | Safely import paste / EML / CSV inquiry text into the local SQLite store |
-| `jev_export_consent` | Show the purpose and consent status of the optional de-identified export, agree to turn it on (`agree: true` required), or turn it off. Never opens the inquiry database |
+| `jev_export_consent` | Show the purpose and consent status of the optional local de-identified export, agree to turn it on (`agree: true` required), or turn it off. Each agree or disable appends a local consent-history record, even when repeated. Separate from label-return consent (`jev_label_return_consent`). Never opens the inquiry database |
 | `jev_export_deidentified` | Write de-identified structured inquiry data to a local file chosen by the user. Only works after consent; opens the inquiry database read-only; uploads nothing |
-| `jev_label_return_consent` | Show the purpose and consent status of the optional label return to MachineryAEO, agree to turn it on (`agree: true` required), or turn it off. Off by default and separate from export consent. Never opens the inquiry database |
+| `jev_label_return_consent` | Show the purpose and consent status of the optional label return to MachineryAEO, agree to turn it on (`agree: true` required), or turn it off. Each agree or disable appends a local consent-history record, even when repeated. Off by default and separate from local-export consent (`jev_export_consent`). Never opens the inquiry database |
 | `jev_label_return_send` | Send the de-identified customer labels and structured inquiry data to the configured collection address (`JEV_LABEL_RETURN_URL`). Only works after label-return consent and when the user asks; sends nothing if the residual identifier check finds anything |
 | `jev_submit_review` | Append a human review or correction (approved / corrected / rejected) to a stored inquiry; earlier reviews are never rewritten. Write |
 | `jev_update_inquiry` | Edit stored inquiry text and metadata (subject, body, sender, received_at, company, crm_industry, crm_stage, demo_label) and append an edit-history entry; classification labels are changed with `jev_submit_review`. Write |
