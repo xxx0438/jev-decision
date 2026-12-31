@@ -1,7 +1,7 @@
 {
   "name": "jev-inquiryos",
   "version": "1.0.0",
-  "description": "Local stdio MCP plugin for Jev structured decisions and InquiryOS industrial B2B inquiry classification, browsing, safe local import, human review, and inquiry editing and deletion.",
+  "description": "Local stdio MCP for decisions from prepared scenarios, unsaved classification of flat inquiries, and storage, review, editing, and irreversible deletion of InquiryOS industrial inquiries.",
   "repository": "https://github.com/xxx0438/jev-decision",
   "published_to_marketplace": false,
   "transport": "stdio",
