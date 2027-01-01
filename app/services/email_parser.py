@@ -22,6 +22,8 @@ from email.utils import parseaddr, parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any
 
+from jev.attachments import AttachmentPart
+
 FREE_EMAIL_DOMAINS: frozenset[str] = frozenset({
     "gmail.com",
     "googlemail.com",
@@ -368,6 +370,8 @@ class ParsedEmail:
     attachments_meta: list[dict[str, Any]] = field(default_factory=list)
     raw_content: str = ""
     content_hash: str = ""
+    # 与 attachments_meta 一一对应的附件字节，只在导入时供内容提取使用，不入库。
+    attachment_parts: list[AttachmentPart] = field(default_factory=list, repr=False)
 
 
 class EmailParseError(ValueError):
@@ -503,6 +507,7 @@ def parse_eml_bytes(raw_bytes: bytes, *, filename: str | None = None) -> ParsedE
     plain_parts: list[str] = []
     html_parts: list[str] = []
     attachments: list[dict[str, Any]] = []
+    parts: list[AttachmentPart] = []
 
     if msg.is_multipart():
         for part in msg.walk():
@@ -520,6 +525,7 @@ def parse_eml_bytes(raw_bytes: bytes, *, filename: str | None = None) -> ParsedE
                         "size": len(payload),
                     }
                 )
+                parts.append(AttachmentPart(att_filename or "", payload))
                 continue
             try:
                 content = part.get_content()
@@ -585,6 +591,7 @@ def parse_eml_bytes(raw_bytes: bytes, *, filename: str | None = None) -> ParsedE
         attachments_meta=attachments,
         raw_content=raw_text,
         content_hash=compute_content_hash(parsed_email, subject, body_text),
+        attachment_parts=parts,
     )
 
 

@@ -43,6 +43,7 @@ Windows：
 
 1. 打开 http://127.0.0.1:8000 。
 2. 导入询盘：页面上的「三通道导入」支持粘贴邮件文本、上传 .eml、上传 .csv。CSV 需要发件人邮箱列（sender_email、email、sender、from 等）和正文列（body_text、body 等）。导入后自动分类。可以先用 examples/ 里的虚构示例。
+   导入 .eml 时，应用会在本机读取附件（PDF、XLSX / XLS / CSV、DOCX、STEP / IGES / DXF / DWG）并在详情页显示零件、材料、数量、交期等内容。规则未评测，报价前请对照原文件。扫描件和图片的文字识别（OCR）默认关闭，需要另外安装 Tesseract 和 Poppler，并设置 JEV_ATTACHMENT_OCR=true。详见 docs/ATTACHMENTS.md。
 3. 查看与复核：All Inquiries 列表，点进详情查看分类和审计时间线；在详情页批准、修正或拒绝，或在 Review Queue 快速复核。原始预测单独保存，不会被复核改写。
 4. 人工反馈：Feedback 页面汇总人工复核与原始预测的一致情况。这里的一致率不是准确率。可以下载人工复核标签 JSON。
 5. 本地脱敏导出（默认关闭）：Settings 页「经同意的导出」勾选同意后，下载到本机文件，不上传。
@@ -60,6 +61,7 @@ Windows：
 - DECISION_ENGINE_MODE：local_jev（启动脚本默认）、mock、typesafe_jev（需要密钥）。
 - DATABASE_URL：SQLite 数据库位置。
 - JEV_LABEL_RETURN_URL：标签回传的收集地址。未设置即「回传未配置」。
+- JEV_ATTACHMENT_EXTRACTION / JEV_ATTACHMENT_OCR：是否读取附件内容（默认开启）/ 是否使用 OCR（默认关闭）。
 
 ## 第三方组件
 
