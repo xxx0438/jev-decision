@@ -3,11 +3,12 @@
   "name": "jev-inquiryos",
   "displayName": "Jev / InquiryOS",
   "version": "1.0.0",
-  "description": "Local stdio MCP server for Jev structured decisions and InquiryOS industrial inquiry classification, browsing, local import, human review, and inquiry editing and deletion. AGPL-3.0.",
+  "description": "Local stdio MCP server for Jev structured decisions and InquiryOS industrial inquiry classification, RFQ attachment content extraction (PDF, Excel, CSV, Word, CAD metadata), browsing, local import, human review, and inquiry editing and deletion. AGPL-3.0.",
   "logo": "assets/logo.jpg",
   "suggestedPrompts": [
     "List the Jev tools and show me the inquiries stored in the local InquiryOS database",
     "Classify this industrial inquiry with Jev and explain each classification dimension",
+    "Read the RFQ attachment bom.xlsx with Jev and list the parts, materials, quantities, and delivery date",
     "Run a Jev structured decision for the inquiry_triage scenario on this message"
   ],
   "author": {
@@ -24,6 +25,7 @@
     "mcp",
     "inquiry",
     "rfq",
+    "attachments",
     "manufacturing",
     "b2b"
   ]

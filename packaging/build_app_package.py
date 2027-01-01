@@ -23,6 +23,8 @@ INCLUDE_DIRS = ["app", "jev", "docs", "examples", "third_party"]
 INCLUDE_FILES = [
     "LICENSE",
     "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
     "APP_README.md",
     "THIRD_PARTY_NOTICES.md",
     "requirements.lock.txt",
