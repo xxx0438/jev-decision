@@ -1,0 +1,17 @@
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('TEST FIXTURE - fictional data, not a real RFQ'),'2;1');
+FILE_NAME('TEST_FIXTURE_bracket.step','2027-01-01T00:00:00',('test fixture'),('test fixture'),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1=APPLICATION_CONTEXT('automotive design');
+#2=PRODUCT_CONTEXT('',#1,'mechanical');
+#3=PRODUCT('TF-100','Test bracket','',(#2));
+#4=PRODUCT('TF-101','\X2\652F67B6\X0\','',(#2));
+#5=( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#6=CARTESIAN_POINT('',(0.,0.,0.));
+#7=CLOSED_SHELL('',());
+#8=MANIFOLD_SOLID_BREP('',#7);
+ENDSEC;
+END-ISO-10303-21;

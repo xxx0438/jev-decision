@@ -1,0 +1,11 @@
+TEST FIXTURE - fictional data, not a real RFQ
+
+Delivery date,2027-03-15
+Destination,"Hamburg, Germany"
+
+"Item","Part Name","Drawing No.","Material","Qty (pcs)","Tolerance","Surface Treatment"
+"1","Valve body","TF-VB-100 Rev A","AL6061-T6","500","±0.02 mm","Hard anodized black"
+"2","Mounting bracket","TF-MB-220","Q235B","1200","ISO 2768-mK","Powder coating RAL 9005"
+"3","Shaft sleeve","TF-SS-010","SUS304","300","±0.05 mm","Passivated"
+
+Certificates required: ISO 9001 and RoHS
