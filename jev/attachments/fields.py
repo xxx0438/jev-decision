@@ -73,7 +73,7 @@ _LABELS: Dict[str, Tuple[str, ...]] = {
     "destinations": (
         "final destination", "destination port", "port of destination", "port of discharge", "discharge port",
         "destination country", "destination", "place of delivery", "delivery address", "delivery location",
-        "delivery place", "ship to", "deliver to", "shipping address",
+        "delivery place", "ship to", "deliver to", "shipping address", "port",
         "目的港", "目的国", "目的地", "卸货港", "交货地点", "交货地址", "收货地址", "送货地址", "到货地",
     ),
     "incoterms": (
@@ -173,28 +173,50 @@ _UNIT_WORDS: Dict[str, Tuple[str, ...]] = {
 _UNIT_OF = {word: unit for unit, words in _UNIT_WORDS.items() for word in words}
 # In running text a weight or a length is usually a dimension, and "2 lots" is usually a shipping plan.
 _COUNT_UNITS = [w for unit in ("pcs", "set", "unit", "pair", "roll") for w in _UNIT_WORDS[unit]]
+_MEASURED_UNITS = frozenset({"kg", "t", "m", "m2"})  # "1.000 kg" may be one kilogram or one thousand
 
 
 def _alternatives(words: Iterable[str]) -> str:
     return "|".join(re.escape(w) for w in sorted(set(words), key=lambda w: (-len(w), w)))
 
 
+# "1.000 pcs" is one thousand pieces in most of Europe, and nobody orders a thousandth of a piece.
+_COUNT_NUMBER = r"\d{1,3}(?:[,.]\d{3})+(?!\d)|\d+(?:\.\d+)?"
+_COUNT_UNIT = (
+    rf"(?:(?:{_alternatives(w for w in _COUNT_UNITS if w.isascii())})(?![A-Za-z0-9])"
+    # "2个月" is two months, and "2个20尺柜" is two containers.
+    rf"|(?:{_alternatives(w for w in _COUNT_UNITS if not w.isascii())})"
+    r"(?!月|工作日|小时|星期|周|人|国|分|门|型号|规格|问题|项目|方面|\s?\d{2}\s?(?:尺|呎|英尺|HQ|GP|')))"
+)
 _COUNT_RE = re.compile(
-    rf"(?<![A-Za-z0-9_.,/#\-])(?P<num>{_NUMBER})\s*(?P<k>k\b)?\s*(?P<unit>{_alternatives(_COUNT_UNITS)})"
-    r"(?![A-Za-z0-9]|月|工作日|小时|星期|周|人|国|分|门|型号|规格|问题|项目|方面)",  # "2个月" is two months
+    rf"(?<![A-Za-z0-9_.,/#\-])(?:(?P<low>{_COUNT_NUMBER})\s?(?:[\-–—~至到]|to)\s?)?"
+    rf"(?P<num>{_COUNT_NUMBER})\s*(?P<k>k\b)?\s*(?P<unit>{_COUNT_UNIT})",
     re.IGNORECASE,
 )
 # "20 pcs per carton" describes the packing, not the order.
 _PACKING_RE = re.compile(r"\s*(?:/|per|in (?:a|each|one|every))\s*(?:carton|box|pallet|bag|package|pack|case|crate|container|箱|托|包)", re.I)
+_MINIMUM_ORDER_RE = re.compile(r"(?:\bmoq|minimum\s(?:order|quantity)(?:\s(?:quantity|qty))?|起订量|起订)\s?(?:is|of|:|为|是)?\s*$", re.I)
 _CJK_COUNT_RE = re.compile(r"(?P<num>[一二两三四五六七八九十]{1,3})(?P<unit>台|套|辆|件)")
 _CJK_DIGITS = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"两": 2}
 _ANY_QUANTITY_RE = re.compile(
-    rf"(?P<num>{_NUMBER})\s*(?P<k>k\b)?\s*(?P<unit>{_alternatives(_UNIT_OF)})?(?![A-Za-z0-9])", re.IGNORECASE
+    rf"(?P<num>{_COUNT_NUMBER})\s*(?P<k>k\b)?\s*(?P<unit>{_alternatives(_UNIT_OF)})?(?![A-Za-z0-9])", re.IGNORECASE
 )
-_QTY_WORD_RE = re.compile(r"(?<![A-Za-z])(?:qty|q'ty|quantity)\.?\s+(?P<list>\d[\d,./ ]{0,60}[A-Za-z]{0,7})", re.IGNORECASE)
+_RANGE_END_RE = re.compile(
+    rf"\s?(?:[\-–—~至到]|to)\s?(?:{_COUNT_NUMBER})\s*(?P<unit>{_alternatives(_UNIT_OF)})(?![A-Za-z0-9])", re.IGNORECASE
+)
+_QTY_WORD_RE = re.compile(r"(?<![A-Za-z])(?:qty|q'ty|quantity)\.?\s+(?P<list>\d[\d,./ ~–\-]{0,60}[A-Za-z]{0,7})", re.IGNORECASE)
+# "need 10 000 pcs". Without the word before it, "10 500 pcs" may be item 10 of a list, 500 pieces.
+_SPACED_THOUSANDS_RE = re.compile(
+    r"(?P<before>^|\b(?:needs?|requires?|wants?|quote|orders?|ordering|buy|purchase|about|approx\.?|around|of|for|supply|total|qty|quantity)\s*:?\s)"
+    r"(?P<num>\d{1,3}(?:\s\d{3})+)(?!\d)(?=\s?(?P<unit>[^\W\d_]{1,6}))",
+    re.IGNORECASE,
+)
 # Price breaks: "1000/5000/10000 pcs"
 _QUANTITY_LIST_RE = re.compile(
-    rf"(?P<list>\d[\d,]*(?:\s?/\s?\d[\d,]*){{1,9}})\s?(?P<unit>{_alternatives(_UNIT_OF)})?(?![A-Za-z0-9])", re.IGNORECASE
+    rf"(?P<list>\d[\d,]{{0,12}}(?:\s?/\s?\d[\d,]{{0,12}}){{1,9}})\s?(?P<unit>{_alternatives(_UNIT_OF)})?(?![A-Za-z0-9])", re.IGNORECASE
+)
+_PRICE_BREAKS_RE = re.compile(
+    rf"(?<![\w./\-])(?P<list>\d[\d,]{{0,12}}(?:\s?/\s?\d[\d,]{{0,12}}){{1,9}})\s?(?P<unit>{_COUNT_UNIT})", re.IGNORECASE
 )
 _NUMBER_WORDS = {w: i for i, w in enumerate(
     "one two three four five six seven eight nine ten eleven twelve".split(), start=1)} | {"twenty": 20, "fifty": 50}
@@ -202,7 +224,8 @@ _NUMBER_WORDS = {w: i for i, w in enumerate(
 _REQUEST_COUNT_RE = re.compile(
     r"\b(?:need|needs|require|requires|want|buy|purchase|order|quote|supply|quotation for|price for|offer for|"
     r"looking for|interested in)\s+(?:(?:a|your)\s+(?:quote|quotation|price|offer)\s+for\s+)?(?:about\s+|around\s+)?"
-    rf"(?P<num>{_NUMBER}|{_alternatives(_NUMBER_WORDS)})\s+(?P<rest>[A-Za-z][^\n,.;:()]{{2,80}})",
+    rf"(?P<num>{_NUMBER}|{_alternatives(_NUMBER_WORDS)})\s+"
+    r"(?:\d+(?:\.\d+)?[\s\-]?(?:tons?|tonnes?|t|kw|hp|kva|mm|cm|m|m3|cbm|l|liters?|inch)\s+)?(?P<rest>[A-Za-z][^\n,.;:()]{2,80})",
     re.IGNORECASE,
 )
 _MEASURE_WORDS = frozenset(
@@ -213,7 +236,9 @@ _MEASURE_WORDS = frozenset(
 _PHRASE_STOP = frozenset(
     "for with in to at per by from as and or please on of made material which that is are will we our your "
     "fob cif cfr exw ddp dap fca cpt cip delivery including need needed required according within before "
-    "the a an using used total monthly annually yearly each".split()
+    "the a an using used total monthly annually yearly each sent attached enclosed shown listed mentioned described based "
+    "delivered shipped ordered requested quoted asap urgently immediately today now if when can could would should have has "
+    "do does but because since so then also not no i they it this these those there here packed".split()
 )
 _GENERIC_NOUNS = frozenset(
     "part parts item items piece pieces product products unit units sample samples order orders set sets lot lots "
@@ -308,6 +333,11 @@ _DRAWING_REF_RE = re.compile(
     r"(?P<ref>(?=[A-Za-z0-9\-_./]{0,40}\d)[A-Za-z0-9][A-Za-z0-9\-_./]{2,40}(?:\s?(?:rev\.?\s?[A-Z0-9]{1,3}))?)",
     re.IGNORECASE,
 )
+_PART_NUMBER_RE = re.compile(
+    r"(?:\b(?:part|oem|article|item code)\s?(?:no\b\.?|numbers?|nr\b\.?|#)?\s?[:#]?\s*|(?:零件号|配件号|件号|料号|OEM号)\s*[:#]?\s*)"
+    r"(?P<ref>(?=[A-Za-z0-9\-_./]{0,30}\d{2})[A-Za-z0-9][A-Za-z0-9\-_./]{4,30})",
+    re.IGNORECASE,
+)
 _REFERENCE_RE = re.compile(r"(?=[A-Za-z0-9\-_./]{0,60}\d)[A-Za-z0-9][A-Za-z0-9\-_./]{1,60}(?:\s?rev\.?\s?[A-Z0-9]{1,3})?", re.I)
 
 _INCOTERM_RE = re.compile(
@@ -319,7 +349,7 @@ _PLACE = (
     r"(?:St\.\s)?[A-Z][A-Za-z']{2,}(?:[ \-](?:(?:de|da|do|del|la|es|el|al|of|am|sur)\s){0,2}[A-Z][A-Za-z']+){0,3}"
     r"(?:,\s?[A-Z][A-Za-z']+(?:\s[A-Z][A-Za-z']+)?)?"
 )
-_PLACE_RE = re.compile(rf"\s*[:\-]?\s*(?P<place>{_PLACE}|[\u4e00-\u9fff]{{2,8}}?(?=港|价|交|[\s,。;:()/.]|$))")
+_PLACE_RE = re.compile(rf"\s*[:\-]?\s*(?P<place>{_PLACE}|[\u4e00-\u9fff]{{2,8}}?(?=港|报价|价|交|的|[\s,。;:()/.]|$))")
 _NOT_PLACES = frozenset(
     "price prices quotation quote terms term incoterms basis port and or including please delivery value cost "
     "价格 报价 条款 价 报 条件".split()
@@ -327,9 +357,12 @@ _NOT_PLACES = frozenset(
 _DESTINATION_PHRASE_RE = re.compile(
     r"(?:\b(?i:(?:ship(?:ped|ping|ment)?|deliver(?:ed|y)?|export(?:ed)?)\s*:?\s+to\s+(?:the\s+)?(?:port\s+of\s+)?)"
     rf"(?P<en>{_PLACE})"
-    r"|(?:发往|运往|运至|运到|出口到|交货到)(?P<zh>[\u4e00-\u9fff]{2,10}?)(?=[\s,。;:().]|的|港|$))"
+    r"|(?:发往|运往|运至|运到|出口到|交货到|目的港|目的地|目的国|卸货港)(?:为|是)?\s?(?P<zh>[\u4e00-\u9fff]{2,10}?)(?=[\s,。;:().]|的|港|$))"
 )
-_AFTER_PLACE_RE = re.compile(r"\s(?:by|before|on|within|until|no later than|not later than|latest)\b|\s?\(|\d{4}[\-/.年]", re.I)
+_AFTER_PLACE_RE = re.compile(
+    r"\s(?:by|before|on|within|until|no later than|not later than|latest)\b|\s?\(|\d{4}[\-/.年]"
+    r"|,?\s(?:EXW|FCA|FAS|FOB|CFR|CNF|CIF|CPT|CIP|DAP|DPU|DAT|DDP|DDU)\b", re.I
+)
 
 _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), start=1)}
 _MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
@@ -350,7 +383,8 @@ _DURATION_RE = re.compile(
     re.IGNORECASE,
 )
 _DELIVERY_CONTEXT_RE = re.compile(
-    r"\b(?:deliver(?:y|ed)?|ship(?:ment|ped)?|arriv(?:e|al)|needed|required|lead[\s\-]time)\b|交期|交货|交付|到货|发货", re.I
+    r"\b(?:deliver(?:y|ed)?|ship(?:ment|ped)?|arriv(?:e|al)|needed|required|lead[\s\-]time)\b"
+    r"|\bneed(?:\s(?:it|them|these|this|the parts))?(?=\s(?:by|before)\b)|交期|交货|交付|到货|发货", re.I
 )
 # "30 days" next to these words is a payment, warranty, or validity period.
 _OTHER_PERIOD_RE = re.compile(r"\b(?:payment|pay|net|warranty|valid\w*|deposit)\b|付款|月结|账期|质保|保修|有效", re.I)
@@ -403,6 +437,21 @@ def _clean_value(text: str) -> str:
 def _to_number(raw: str, thousands: bool = False) -> Any:
     value = float(raw.replace(",", "")) * (1000 if thousands else 1)
     return int(value) if value == int(value) else value
+
+
+def _to_count(raw: str, thousands: bool = False) -> Any:
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw):
+        raw = raw.replace(".", "")
+    return _to_number(raw, thousands)
+
+
+def _join_spaced_thousands(text: str, *, at_start: bool) -> str:
+    def join(m: "re.Match[str]") -> str:
+        if (not m.group("before") and not at_start) or m.group("unit").lower() not in _UNIT_OF:
+            return m.group(0)
+        return m.group("before") + re.sub(r"\s", "", m.group("num"))
+
+    return _SPACED_THOUSANDS_RE.sub(join, text)
 
 
 def _cjk_number(raw: str) -> Optional[int]:
@@ -563,12 +612,15 @@ def _extract_line(line: str, location: str, out: FieldCollector) -> None:
         if free("tolerances", m):
             out.add("tolerances", m.group(0), location)
     _add_drawings(line, location, out, free)
+    for m in _PART_NUMBER_RE.finditer(line):
+        if free("part_numbers", m) and not parse_date(m.group("ref")):
+            out.add("part_numbers", m.group("ref"), location)
     _add_title(line, location, out)
     _add_quantities(line, location, out, free)
     _add_incoterms(line, location, out)
     for m in _DESTINATION_PHRASE_RE.finditer(line):
-        place = m.group("en") or m.group("zh")
-        if free("destinations", m) and place.split()[0].lower() not in _NOT_PLACES:
+        place = _AFTER_PLACE_RE.split(m.group("en") or m.group("zh"), maxsplit=1)[0]
+        if place and free("destinations", m) and place.split()[0].lower() not in _NOT_PLACES:
             out.add("destinations", place, location)
     _add_delivery_phrase(line, location, out, used)
     _add_certifications(line, location, out, free)
@@ -600,6 +652,8 @@ def _add_labeled(field: str, label: str, raw: str, location: str, out: FieldColl
         if re.match(r"[\u4e00-\u9fff]", value):
             value = re.split(r"[,\s]", value)[0]
         value = _clean_value(value)
+        if not re.search(r"[A-Za-z]{2}|[\u4e00-\u9fff]{2}", value):
+            return False
     if len(value) > 120 and field != "destinations":
         return False  # a sentence, not a value; the patterns below still look at it
     out.add(field, value, location)
@@ -624,46 +678,78 @@ def _period_after(text: str) -> Optional[str]:
 
 
 def _add_labeled_quantity(value: str, location: str, out: FieldCollector, per_year: bool = False) -> bool:
+    value = _join_spaced_thousands(value, at_start=True)
+    period = "year" if per_year else None
     breaks = _QUANTITY_LIST_RE.match(value)
     if breaks:
-        unit = _UNIT_OF.get((breaks.group("unit") or "").lower())
-        for raw in breaks.group("list").split("/"):
-            number = _to_number(raw.strip().strip(","))
-            if number > 0:
-                out.add("quantities", f"{raw.strip()} {unit or ''}", location, quantity=number, unit=unit,
-                        period="year" if per_year else None)
+        _add_price_breaks(breaks, location, out, period)
+        return True
+    counted = _COUNT_RE.match(value)
+    if counted and counted.group("low"):
+        _add_count(counted, value, location, out, period)
         return True
     found = False
     # A bare number counts only at the start of the value; later numbers need a unit ("500 pcs, then 1000 pcs").
     for i, m in enumerate(_ANY_QUANTITY_RE.finditer(value)):
         if i and not m.group("unit"):
             continue
-        number = _to_number(m.group("num"), bool(m.group("k")))
+        in_range = None if m.group("unit") else _RANGE_END_RE.match(value, m.end())  # "20-25 tons"
+        unit = _UNIT_OF.get(((m if in_range is None else in_range).group("unit") or "").lower())
+        convert = _to_number if unit in _MEASURED_UNITS else _to_count
+        number = convert(m.group("num"), bool(m.group("k")))
         if number <= 0:
             continue
-        unit = _UNIT_OF.get((m.group("unit") or "").lower())
-        period = _period_after(value[m.end():]) or ("year" if per_year else None)
-        out.add("quantities", m.group(0), location, quantity=number, unit=unit, period=period)
+        out.add("quantities", m.group(0), location, quantity=number, unit=unit,
+                period=_period_after(value[m.end():]) or period)
         found = True
         if i >= 9:
             break
     return found
 
 
+def _add_price_breaks(m: "re.Match[str]", location: str, out: FieldCollector, period: Optional[str]) -> None:
+    unit = _UNIT_OF.get((m.group("unit") or "").lower())
+    for raw in m.group("list").split("/"):
+        number = _to_number(raw.strip().strip(","))
+        if number > 0:
+            out.add("quantities", f"{raw.strip()} {unit or ''}", location, quantity=number, unit=unit, period=period)
+
+
+def _add_count(m: "re.Match[str]", line: str, location: str, out: FieldCollector, period: Optional[str] = None) -> bool:
+    """One counted quantity, or both ends of a range such as "500-1000 pcs"."""
+    high = _to_count(m.group("num"), bool(m.group("k")))
+    low = _to_count(m.group("low")) if m.group("low") else None
+    if high <= 0 or (low is not None and low >= high):
+        return False  # "2027-500 pcs" is a reference, not a range
+    unit = _UNIT_OF[m.group("unit").lower()]
+    period = _period_after(line[m.end():]) or period or ("year" if _YEARLY_RE.search(line[max(0, m.start() - 30):m.start()]) else None)
+    text = m.group(0)
+    if low is not None and low * 50 < high:  # "item 3 - 500 pcs"
+        low, text = None, text[m.start("num") - m.start():]
+    if low:
+        out.add("quantities", text, location, quantity=low, unit=unit, period=period)
+    out.add("quantities", text, location, quantity=high, unit=unit, period=period)
+    return True
+
+
 def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree) -> None:
+    line = _join_spaced_thousands(line, at_start=False)
     for m in _QTY_WORD_RE.finditer(line):
         if free("quantities", m):
-            _add_labeled_quantity(m.group("list"), location, out)
+            _add_labeled_quantity(m.group("list"), location, out, per_year=_is_yearly(line[max(0, m.start() - 30):m.start()]))
+    for m in _PRICE_BREAKS_RE.finditer(line):
+        if free("quantities", m):
+            _add_price_breaks(m, location, out, _period_after(line[m.end():]))
     for m in _COUNT_RE.finditer(line):
-        if not free("quantities", m) or _PACKING_RE.match(line, m.end()):
+        if not free("quantities", m) or _PACKING_RE.match(line, m.end()) or _MINIMUM_ORDER_RE.search(line[max(0, m.start() - 40):m.start()]):
             continue
-        number = _to_number(m.group("num"), bool(m.group("k")))
-        if number <= 0:
+        if not _add_count(m, line, location, out):
             continue
-        out.add("quantities", m.group(0), location, quantity=number, unit=_UNIT_OF[m.group("unit").lower()],
-                period=_period_after(line[m.end():]))
-        if not _add_noun_after(line[m.end():], location, out):
-            _add_noun_before(line[:m.start()], location, out)
+        before, after = line[:m.start()], line[m.end():]
+        if re.search(r"[\u4e00-\u9fff]\s?$", before):  # "数控车床50台, 加工中心20台"
+            _add_noun_before(before, location, out) or _add_noun_after(after, location, out)
+        else:
+            _add_noun_after(after, location, out) or _add_noun_before(before, location, out)
     for m in _CJK_COUNT_RE.finditer(line):
         cjk = _cjk_number(m.group("num"))
         if cjk and free("quantities", m):
@@ -689,6 +775,8 @@ def _noun_phrase(text: str) -> Optional[str]:
         if not token[0].isalnum() or len(words) >= 6 or (low in _PHRASE_STOP and not (low == "used" and not words)):
             break
         words.append(token.rstrip("."))
+        if token.endswith(".") and len(token) > 3:
+            break  # the end of the sentence
     phrase = " ".join(words)
     # "150 pcs black oxide" and "20 pcs stainless steel" name a finish or a material, not a part.
     rest = _MATERIAL_WORD_RE.sub(" ", _MATERIAL_RE.sub(" ", _FINISH_RE.sub(" ", phrase))).split()
@@ -697,25 +785,30 @@ def _noun_phrase(text: str) -> Optional[str]:
     return phrase
 
 
-_CJK_SPEC_RE = re.compile(r"^\d+(?:\.\d+)?\s?(?:吨|[tT]|米|马力|千瓦|kW|立方米?|方)级?的?")
+_CJK_SPEC_RE = re.compile(r"^\d+(?:\.\d+)?\s?(?:吨|[tT](?![A-Za-z])|米|马力|千瓦|kW|立方米?|方)级?的?")
 _CJK_NOT_NAMES_RE = re.compile(r"需|购|买|订|询|和|及|另|共|约|各|要|数量|每|箱|包|以下|合计|总计|分别|样品|我们|我司")
 # One line of a plain list: "20 O-ring NBR70 500 pcs".
 _LIST_LINE_RE = re.compile(r"^\s*(?:\d{1,3}[.)]?\s+)?(?P<name>[A-Za-z][^:;,|]{2,80}?)\s*$")
+_QUANTITY_LABEL_RE = re.compile(r"\b(?:annual|yearly|monthly|usage|volume|demand|quantity|qty|total|order|moq|batch|lot)\s*$", re.I)
 _SENTENCE_WORD_RE = re.compile(
     r"\b(?:we|you|our|your|please|pls|need|needs|require|requires|quote|want|order|buy|for|per|is|are|of|to|with|in|at)\b", re.I
 )
+
+
+_CJK_TREATMENT_RE = re.compile(r"调质|淬火|渗碳|渗氮|氮化|正火|退火|时效|热处理|处理")
 
 
 def _add_noun_after(rest: str, location: str, out: FieldCollector) -> bool:
     """The product right after a counted quantity: "200 pcs (of) aluminum housings", "50台数控车床"."""
     rest = re.sub(r"^\s*(?:of\s+|x\s+|×\s*|的)?(?:the\s+|our\s+|your\s+|these\s+)?", "", rest, flags=re.I)
     rest = _CJK_SPEC_RE.sub("", rest)  # "一台20吨挖掘机"
-    if re.match(r"[\u4e00-\u9fff]", rest):
+    if re.match(r"(?:[A-Za-z0-9\-/]{1,12}\s?)?[\u4e00-\u9fff]", rest):
         if re.match(r"和|及|与|以及|或|并", rest):  # "装载机3台和...": the noun came before the number
             return False
-        phrase = re.match(r"[\u4e00-\u9fffA-Za-z0-9\-/]{2,24}", rest)
-        name = _CJK_PHRASE_END_RE.split(phrase.group(0), maxsplit=1)[0].strip("的") if phrase else ""
-        if 2 <= len(name) <= 20:
+        phrase = re.match(r"(?:[A-Za-z0-9\-/]{1,12}\s)?[\u4e00-\u9fffA-Za-z0-9\-/]{2,24}", rest)
+        name = _CJK_PHRASE_END_RE.split(phrase.group(0), maxsplit=1)[0].strip("的 ") if phrase else ""
+        other = _CJK_TREATMENT_RE.sub("", _FINISH_CJK_RE.sub("", _MATERIAL_CJK_RE.sub("", _MATERIAL_RE.sub("", name))))
+        if 2 <= len(name) <= 20 and re.search(r"[\u4e00-\u9fff]", other):
             out.add("part_names", name, location)
             return True
         return False
@@ -725,19 +818,26 @@ def _add_noun_after(rest: str, location: str, out: FieldCollector) -> bool:
     return bool(name_en)
 
 
-def _add_noun_before(before: str, location: str, out: FieldCollector) -> None:
+def _add_noun_before(before: str, location: str, out: FieldCollector) -> bool:
     """The product right before a counted quantity: "装载机3台", or a list line "Hex bolt M12 2000 pcs"."""
     cjk = re.search(r"[\u4e00-\u9fff]{2,16}\s?$", before)
     if cjk:
         name = _CJK_NOT_NAMES_RE.split(cjk.group(0).strip())[-1]
-        if 2 <= len(name) <= 12:
+        if 2 <= len(name) <= 12 and not re.search(r"[的是为有等于在了]$|^用于", name):
             out.add("part_names", name, location)
-        return
+            return True
+        return False
     row = _LIST_LINE_RE.match(before)
-    if row and not _SENTENCE_WORD_RE.search(row.group("name")):
-        words = row.group("name").split()
+    if row and not _SENTENCE_WORD_RE.search(row.group("name")) and not _QUANTITY_LABEL_RE.search(row.group("name")):
+        name = row.group("name")
+        for m in _MATERIAL_RE.finditer(name):
+            if m.end() == len(name):
+                name = name[:m.start()].rstrip(" ,")
+        words = name.split()
         if any(re.search(r"[A-Za-z]{3}", w) and w.lower() not in _GENERIC_NOUNS for w in words):
-            out.add("part_names", row.group("name"), location)
+            out.add("part_names", name, location)
+            return True
+    return False
 
 
 _TITLE_RE = re.compile(
@@ -773,7 +873,7 @@ def _add_incoterms(line: str, location: str, out: FieldCollector) -> bool:
     for m in _INCOTERM_RE.finditer(line):
         term = m.group("term").upper().replace("C&F", "CFR").replace("CNF", "CFR")
         place_match = _PLACE_RE.match(line, m.end())
-        place = place_match.group("place").strip() if place_match else None
+        place = _AFTER_PLACE_RE.split(place_match.group("place"), maxsplit=1)[0].strip() if place_match else None
         if place and (place.split()[0].lower() in _NOT_PLACES or _INCOTERM_RE.match(place)):
             place = None
         out.add("incoterms", f"{term} {place}" if place else term, location, term=term, place=place)
@@ -803,7 +903,7 @@ def _add_delivery_phrase(line: str, location: str, out: FieldCollector, used: Se
         word = context.group(0).lower()
         before, after = line[max(0, context.start() - 30):context.start()], line[context.end():context.end() + 50]
         after = re.split(r"[;。]|\.\s", after)[0]
-        if word in ("needed", "required") and _QUOTE_CONTEXT_RE.search(before):
+        if word.startswith(("need", "require")) and _QUOTE_CONTEXT_RE.search(before):
             continue
         if word.startswith("lead"):
             # "price and lead time by 20 January": only a period states a lead time.

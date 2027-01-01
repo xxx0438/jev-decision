@@ -285,6 +285,43 @@ class TestFieldRules(unittest.TestCase):
         got, raw = from_text("10 Bearing 6205-2RS 100 pcs\n20 Hex bolt M12x40 2000 pcs")
         self.assertEqual(got["part_names"], ["Bearing 6205-2RS", "Hex bolt M12x40"])
 
+    def test_number_notations(self):
+        for text, want in (
+            ("We need 1.000 pcs of housings", [(1000, "pcs")]),       # European thousands
+            ("Quantity: 2.500 kg", [(2.5, "kg")]),                     # a weight may have three decimals
+            ("We need 10 000 pcs of washers", [(10000, "pcs")]),
+            ("Hex bolt M12 x 20 500 pcs", [(500, "pcs")]),             # length 20, then the quantity
+            ("500 - 1000 pcs", [(500, "pcs"), (1000, "pcs")]),
+            ("Quantity: 20-25 tons", [(20, "t"), (25, "t")]),
+            ("price for 100/500/1000 pcs", [(100, "pcs"), (500, "pcs"), (1000, "pcs")]),
+            ("item 3 - 500 pcs", [(500, "pcs")]),
+            ("Order 2027-500 pcs", []),                                # a reference
+            ("MOQ 1000 pcs is fine", []),                              # the seller's minimum
+            ("装2个20尺柜", []),                                        # two containers
+        ):
+            _got, raw = from_text(text)
+            self.assertEqual([(q["quantity"], q["unit"]) for q in raw["quantities"]], want, text)
+
+    def test_chinese_quantity_before_a_latin_code(self):
+        for text, quantity, name in (
+            ("需要50台CNC车床", 50, "CNC车床"), ("500件M8螺栓", 500, "M8螺栓"),
+            ("需要 300 件 PA66 外壳", 300, "PA66 外壳"), ("齿轮轴 15根 42CrMo 调质", 15, "齿轮轴"),
+            ("端盖 40个 Q235B 镀锌", 40, "端盖"),
+        ):
+            got, raw = from_text(text)
+            self.assertEqual(([q["quantity"] for q in raw["quantities"]], got["part_names"]), ([quantity], [name]), text)
+
+    def test_values_without_a_colon(self):
+        got, raw = from_text(
+            "Main pump, part number 708-2L-00300. We want to buy one 200 ton four column hydraulic press\n"
+            "Need before 2027-04-01. Ship to Hamburg, DAP. 100 sets of pump. Payment terms: 30 days")
+        self.assertEqual(got["part_numbers"], ["708-2L-00300"])
+        self.assertEqual(got["part_names"], ["four column hydraulic press", "pump"])
+        self.assertEqual(raw["delivery_dates"], [{"value": "2027-04-01", "date": "2027-04-01", "location": "line 2"}])
+        self.assertEqual(got["destinations"], ["Hamburg"])
+        got, _raw = from_text("零件号WG9100444550，目的港汉堡，FOB宁波报价")
+        self.assertEqual((got["part_numbers"], got["destinations"], got["incoterms"]), (["WG9100444550"], ["汉堡"], ["FOB 宁波"]))
+
     def test_label_and_value_on_separate_lines(self):
         got, _raw = from_text("Material:\nSUS316L\nQuantity:\n40 pcs")
         self.assertEqual(got["materials"], ["SUS316L"])
