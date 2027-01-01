@@ -666,6 +666,8 @@ class JevMCPServer:
 
         except (JevValidationError, ValueError, LLMConfigurationError, LLMInvocationError) as exc:
             return True, {"error": type(exc).__name__, "message": str(exc)}
+        except OSError as exc:  # a full disk or a read-only folder must not end the server
+            return True, {"error": "io_error", "message": f"The operating system refused the operation: {exc.strerror or type(exc).__name__}."}
 
         return True, {"error": "unknown_tool", "message": f"Unknown tool: {name}"}
 
@@ -1018,7 +1020,9 @@ class JevMCPServer:
             else:
                 resp = self.handle_message(msg)
             if resp is not None:
-                out_stream.write(json.dumps(resp, ensure_ascii=False) + "\n")
+                # Half of a surrogate pair in the input cannot be written back as UTF-8.
+                text = json.dumps(resp, ensure_ascii=False).encode("utf-8", errors="replace").decode("utf-8")
+                out_stream.write(text + "\n")
                 out_stream.flush()
         return 0
 

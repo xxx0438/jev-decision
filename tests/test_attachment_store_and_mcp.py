@@ -87,6 +87,19 @@ class TestStore(StoreCase):
         self.assertEqual((again["imported"], again["duplicates_skipped"]), (0, 1))
         self.assertNotIn("attachment_extractions", again)
 
+    def test_same_email_imported_while_its_attachments_are_read(self):
+        raw = rfq_email("TEST_FIXTURE_bom_en.csv")
+        read, answers = store.extract_message, []
+
+        def slow_read(parts, **kwargs):
+            with mock.patch.object(store, "extract_message", read):
+                answers.append(self.import_eml(raw))  # a second client, while the first is still reading
+            return read(parts, **kwargs)
+
+        with mock.patch.object(store, "extract_message", slow_read):
+            answers.append(self.import_eml(raw))
+        self.assertEqual([(a["imported"], a["duplicates_skipped"]) for a in answers], [(1, 0), (0, 1)])
+
     def test_append_only_classifications_hold_no_attachment_content(self):
         # Classification rows stay after an inquiry is deleted, so attachment text must not reach them.
         result = self.import_eml(rfq_email(extra=[("a.csv", f"Part Name,Qty\n{CANARY},5\n".encode())]))
@@ -196,6 +209,24 @@ class TestMcpTool(StoreCase):
         with mock.patch.dict(os.environ, {"JEV_ATTACHMENT_MAX_MB": "1"}):
             _error, result = self.call("jev_extract_attachment", content_base64="A" * (2 << 20))
         self.assertEqual(result["error"], "file_too_large")
+
+    def test_operating_system_errors_do_not_end_the_server(self):
+        with mock.patch.object(store, "connect", side_effect=OSError(28, "No space left on device")):
+            error, answer = self.call("jev_list_inquiries")
+        self.assertTrue(error)
+        self.assertEqual(answer["error"], "io_error")
+
+    def test_half_a_surrogate_pair_can_be_answered(self):
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "jev_classify_inquiry", "arguments": {
+            "payload": {"email": {"body": "x"}, "\ud83d": 1}}}}
+        extract = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "jev_extract_attachment", "arguments": {
+            "filename": "bom\ud83d.csv", "content_base64": base64.b64encode(b"Part Name,Qty\nPump,5\n").decode()}}}
+        unknown = {"jsonrpc": "2.0", "id": 3, "method": "\ud83d"}
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        self.server.serve_stdio(io.StringIO("\n".join(json.dumps(m) for m in (request, extract, unknown)) + "\n"), out)
+        replies = [json.loads(line) for line in out.buffer.getvalue().decode("utf-8").splitlines()]
+        self.assertEqual([r["id"] for r in replies], [1, 2, 3])
+        self.assertEqual(replies[1]["result"]["structuredContent"]["status"], "ok")
 
     def test_ocr_flag_defaults_to_the_server_setting(self):
         image = base64.b64encode((FIXTURES / "TEST_FIXTURE_scan.png").read_bytes()).decode()

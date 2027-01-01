@@ -73,6 +73,25 @@ def test_eml_upload_reads_attachments_and_shows_them(make_client):
     assert "Gear box housing" in page
 
 
+def test_same_email_imported_while_its_attachments_are_read(make_client, monkeypatch):
+    from app.services import ingestion_service
+
+    client = make_client()
+    raw = _eml("<app-3@fixture>", ("a.csv", b"Part Name,Qty\npump,5\n"))
+    read, answers = ingestion_service.extract_parts, []
+
+    def slow_read(parts, **kwargs):
+        monkeypatch.setattr(ingestion_service, "extract_parts", read)
+        answers.append(_upload(client, raw))  # a second click while the first request is still reading
+        return read(parts, **kwargs)
+
+    monkeypatch.setattr(ingestion_service, "extract_parts", slow_read)
+    answers.append(_upload(client, raw))
+    assert [a.status_code for a in answers] == [201, 200]
+    assert answers[1].json()["duplicate"] is True
+    assert answers[0].json()["inquiry_id"] == answers[1].json()["inquiry_id"]
+
+
 def test_attachment_text_is_escaped(make_client):
     client = make_client()
     r = _upload(client, _eml("<app-2@fixture>", ("a.csv", b"Part Name,Qty\n<img src=x onerror=alert(1)> pump,5\n")))
@@ -91,7 +110,7 @@ def test_duplicate_email_is_not_read_again(make_client, monkeypatch):
     def fail(*_args, **_kwargs):
         raise AssertionError("a duplicate must not be read")
 
-    monkeypatch.setattr(ingestion_service, "extract_message", fail)
+    monkeypatch.setattr(ingestion_service, "extract_parts", fail)
     assert _upload(client, raw).json()["duplicate"] is True
 
 

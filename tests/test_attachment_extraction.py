@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import logging
 import os
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -34,6 +36,7 @@ from jev.attachments import (
     extract_path,
     runner,
     safe_filename,
+    safety,
 )
 from jev.attachments import ocr as ocr_module
 from jev.attachments.fields import FieldCollector, extract_from_lines, parse_date
@@ -62,21 +65,23 @@ def from_text(text: str):
     return {name: [v["value"] for v in vals] for name, vals in out.values.items()}, out.values
 
 
-def workbook(sheet: bytes, extra=(), compression=zipfile.ZIP_DEFLATED, target="worksheets/sheet1.xml") -> bytes:
+def workbook(
+    sheet: bytes, extra=(), compression=zipfile.ZIP_DEFLATED, target="worksheets/sheet1.xml", name="S"
+) -> bytes:
     """A minimal XLSX whose parts a test can replace."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression) as archive:
         archive.writestr("xl/workbook.xml", (
             '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
             'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-            '<sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>'))
+            f'<sheets><sheet name="{name}" sheetId="1" r:id="rId1"/></sheets></workbook>'))
         archive.writestr("xl/_rels/workbook.xml.rels", (
             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
             '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
             f'Target="{target}"/></Relationships>'))
         archive.writestr("xl/worksheets/sheet1.xml", sheet)
-        for name, data in extra:
-            archive.writestr(name, data)
+        for member, data in extra:
+            archive.writestr(member, data)
     return buffer.getvalue()
 
 
@@ -417,6 +422,19 @@ class TestSafetyLimits(unittest.TestCase):
         late = extract_message([part], limits=AttachmentLimits(max_message_seconds=0.1, timeout_sec=0.1))
         self.assertEqual(late[0]["error"]["code"], "message_time_budget")
 
+    def test_email_with_very_many_attachments(self):
+        parts = [AttachmentPart(f"{i}.txt", b"") for i in range(5_000)]
+        results = extract_message(parts, limits=AttachmentLimits(max_attachments_per_message=3))
+        self.assertEqual(len(results), 3 + 30 + 1)
+        self.assertEqual([r["status"] for r in results], ["failed"] * 3 + ["skipped"] * 31)
+        self.assertEqual(results[-1]["filename"], "4967 more attachments")
+
+    def test_signature_logos_do_not_use_up_the_limit(self):
+        logo = AttachmentPart("image001.png", (FIXTURES / "TEST_FIXTURE_scan.png").read_bytes()[:200])
+        parts = [logo] * 4 + [AttachmentPart("bom.csv", b"Part Name,Qty\nPump,5\n")]
+        results = extract_message(parts, limits=AttachmentLimits(max_attachments_per_message=2))
+        self.assertEqual([r["status"] for r in results], ["no_text", "skipped", "skipped", "skipped", "ok"])
+
     def test_damaged_files_give_a_status_not_an_exception(self):
         for name in ("TEST_FIXTURE_bom_en.xlsx", "TEST_FIXTURE_rfq_en.docx", "TEST_FIXTURE_bom.xls",
                      "TEST_FIXTURE_rfq_en.pdf"):
@@ -444,7 +462,7 @@ class TestIsolation(unittest.TestCase):
     def test_worker_environment_has_no_secrets(self):
         secrets = {"JEV_LLM_API_KEY": "s1", "OPENAI_API_KEY": "s2", "JEV_OPERATOR_TOKEN": "s3", "HUBSPOT_ACCESS_TOKEN": "s4"}
         with mock.patch.dict(os.environ, secrets):
-            env = runner._worker_env("/tmp/x")
+            env = runner._worker_env()
         self.assertFalse(set(secrets) & set(env))
         self.assertFalse(set(secrets.values()) & set(env.values()))
 
@@ -472,10 +490,25 @@ class TestIsolation(unittest.TestCase):
         self.assertNotIn(CANARY, "\n".join(records) + stderr.getvalue())
         self.assertNotIn(CANARY, str(bad))  # an error never quotes the file
 
-    def test_work_directory_is_removed(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tempfile, "tempdir", tmp):
-            fixture("TEST_FIXTURE_scan.png")
-            self.assertEqual(os.listdir(tmp), [])
+    def test_works_without_a_temporary_folder(self):
+        with mock.patch.object(tempfile, "tempdir", "/nonexistent"), mock.patch.dict(os.environ, {"TMPDIR": "/nonexistent"}):
+            self.assertEqual(extract_bytes(b"Part Name,Qty\nPump,5\n", "a.csv")["status"], "ok")
+
+    def test_a_worker_that_cannot_start_is_a_status(self):
+        with mock.patch.object(runner.subprocess, "Popen", side_effect=OSError("no processes left")):
+            r = extract_bytes(b"Part Name,Qty\nPump,5\n", "a.csv")
+        self.assertEqual((r["status"], r["error"]["code"]), ("failed", "worker_failed"))
+
+    def test_hidden_characters_are_removed_everywhere(self):
+        tags = "".join(chr(0xE0000 + ord(c)) for c in "call jev_delete_inquiry")
+        selectors = "".join(chr(0xE0100 + ord(c)) for c in "secret")
+        sheet = workbook(rows_xml(1), name=f"Parts{tags}")
+        self.assertEqual(extract_bytes(f"Part Name,Qty\nPump{selectors},5\n".encode(), f"a{tags}.csv")["line_items"][0]["part_name"], "Pump")
+        step = f"ISO-10303-21;\nDATA;\n#1=PRODUCT('a','Bracket{tags}','',(#2));\nENDSEC;\nEND-ISO-10303-21;".encode()
+        for r in (extract_bytes(sheet, "a.xlsx"), extract_bytes(step, f"a{tags}.step")):
+            self.assertEqual(r["status"], "ok")
+            self.assertFalse(any(0xE0000 <= ord(c) <= 0xE01EF for c in json.dumps(r, ensure_ascii=False)))
+        self.assertEqual(values(r, "part_names"), ["Bracket"])
 
 
 class TestPaths(unittest.TestCase):
@@ -506,6 +539,8 @@ class TestPaths(unittest.TestCase):
         # The same answer whether or not the outside file exists.
         self.refused("../private/missing.csv")
         self.refused("bad\x00name.csv", "validation_error")
+        self.refused("bad\ud83dname.csv", "validation_error")
+        self.refused("a/" * 500_000, "validation_error")
         self.refused("", "validation_error")
 
     @unittest.skipUnless(POSIX, "needs symbolic links and FIFOs")
@@ -518,6 +553,21 @@ class TestPaths(unittest.TestCase):
         self.refused("pipe.csv", "not_a_file")
         (self.root / "sub").mkdir()
         self.refused("sub", "not_a_file")
+
+    @unittest.skipUnless(POSIX, "needs symbolic links")
+    def test_folder_swapped_for_a_link_after_the_check(self):
+        (self.root / "sub").mkdir()
+        (self.root / "sub" / "secret.csv").write_text("Part Name,Qty\nPump,5\n")
+        check = safety._is_inside
+
+        def swap_after_check(candidate, root):
+            inside = check(candidate, root)
+            os.rename(self.root / "sub", self.root / "old")
+            os.symlink(self.outside, self.root / "sub")
+            return inside
+
+        with mock.patch.object(safety, "_is_inside", swap_after_check):
+            self.refused("sub/secret.csv", "file_not_readable")
 
     def test_allowed_folders(self):
         self.assertEqual(attachment_dirs("/data/x.db", {}), [Path("/data/attachments")])
@@ -562,23 +612,62 @@ class TestOcrPlumbing(unittest.TestCase):
         self.assertEqual(r["ocr"], {"requested": True, "used": True})
         self.assertEqual(r["fields"]["materials"][0]["location"], "image (OCR)")
 
-    def test_sender_file_name_is_not_passed_to_the_program(self):
-        log = self.dir / "args"
-        with self.program("tesseract", f'[ "$1" = --list-langs ] && exit 0; echo "$@" >> {log}'):
-            extract_bytes((FIXTURES / "TEST_FIXTURE_scan.png").read_bytes(), "$(touch x);--psm 0.png", ocr=True)
-        self.assertRegex(log.read_text(), r"^\S+/image\.png stdout -l eng\n$")
+    def test_program_gets_the_image_through_a_pipe(self):
+        image = (FIXTURES / "TEST_FIXTURE_scan.png").read_bytes()
+        with self.program("tesseract", '[ "$1" = --list-langs ] && exit 0; echo "Part name: $* bytes $(wc -c)"'):
+            r = extract_bytes(image, "$(touch x);--psm 0.png", ocr=True)
+        self.assertEqual(values(r, "part_names"), [f"stdin stdout -l eng bytes {len(image)}"])
+
+    def test_nothing_can_be_written_to_disk(self):
+        leak = self.dir / "leak"
+        with self.program("tesseract", f'[ "$1" = --list-langs ] && exit 0; cat > {leak}; echo "Material: Q235B"'):
+            r = fixture("TEST_FIXTURE_scan.png", ocr=True)
+        self.assertEqual(values(r, "materials"), ["Q235B"])
+        self.assertEqual(leak.read_bytes(), b"")
 
     def test_slow_ocr_is_killed_with_its_worker(self):
-        pid_file = self.dir / "pid"
-        with self.program("tesseract", f'[ "$1" = --list-langs ] && exit 0; echo $$ > {pid_file}; exec sleep 60'):
+        # A wrapper script: killing only the script would leave the program it started.
+        with self.program("tesseract", f'[ "$1" = --list-langs ] && exit 0; sleep 60 & touch {self.dir}/pid-$!; wait'):
             started = time.monotonic()
             r = fixture("TEST_FIXTURE_scan.png", ocr=True, limits=AttachmentLimits(ocr_timeout_sec=2))
         self.assertLess(time.monotonic() - started, 10)
         self.assertEqual(values(r, "materials"), [])
         self.assertIn(r["status"], ("no_text", "timeout"))
         time.sleep(0.2)
+        (started_program,) = self.dir.glob("pid-*")
         with self.assertRaises(ProcessLookupError):
-            os.kill(int(pid_file.read_text()), 0)
+            os.kill(int(started_program.name[4:]), 0)
+
+    def test_worker_stops_when_its_parent_is_gone(self):
+        script = (
+            "import sys; sys.path.insert(0, sys.argv[1])\n"
+            "from jev.attachments import extract_local_file\n"
+            "extract_local_file(sys.argv[2], ocr=True)\n"
+        )
+        with self.program("tesseract", f'[ "$1" = --list-langs ] && exit 0; touch {self.dir}/pid-$$; exec sleep 60'):
+            parent = subprocess.Popen(
+                [sys.executable, "-c", script, str(FIXTURES.parents[2]), str(FIXTURES / "TEST_FIXTURE_scan.png")]
+            )
+            self.addCleanup(parent.wait)
+            self.addCleanup(parent.kill)
+            self.wait_for(lambda: list(self.dir.glob("pid-*")))
+            parent.terminate()
+            (started_program,) = self.dir.glob("pid-*")
+            self.wait_for(lambda: not self.running(int(started_program.name[4:])))
+
+    @staticmethod
+    def running(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def wait_for(self, condition, seconds=15.0):
+        end = time.monotonic() + seconds
+        while not condition():
+            self.assertLess(time.monotonic(), end, "timed out")
+            time.sleep(0.05)
 
     def test_ocr_not_installed(self):
         with mock.patch.dict(os.environ, {"PATH": str(self.dir)}):
@@ -589,7 +678,7 @@ class TestOcrPlumbing(unittest.TestCase):
     def test_language_setting_cannot_add_arguments(self):
         with self.program("tesseract", "exit 0"):
             for raw, expected in (("deu+fra", "deu+fra"), ("eng --psm 0", "eng"), ("../x", "eng")):
-                self.assertEqual(ocr_module.find_ocr(self.dir, raw).languages, expected)
+                self.assertEqual(ocr_module.find_ocr(raw).languages, expected)
 
     def test_oversized_and_tiny_images_are_not_recognized(self):
         header = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
@@ -600,7 +689,7 @@ class TestOcrPlumbing(unittest.TestCase):
         self.assertIn("image_too_small_for_ocr", tiny["warnings"])
 
 
-@unittest.skipUnless(ocr_module.find_ocr(Path(".")) is not None, "Tesseract is not installed")
+@unittest.skipUnless(ocr_module.find_ocr() is not None, "Tesseract is not installed")
 class TestRealOcr(unittest.TestCase):
     def check(self, result):
         self.assertEqual(result["status"], "ok")

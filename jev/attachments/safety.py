@@ -66,16 +66,29 @@ class AttachmentPathError(ValueError):
 # File names and paths
 # ---------------------------------------------------------------------------
 
-# Control characters, zero-width and bidirectional marks, and Unicode tag characters. They can
-# hide text from a person while a program or a model still reads it.
+# Control characters, zero-width and bidirectional marks, blank fillers, variation selectors, and
+# Unicode tag characters. They can hide text from a person while a program or a model still reads
+# it. Lone surrogates cannot be written as UTF-8.
 _INVISIBLE_RE = re.compile(
-    "[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e"
-    "\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]"
+    "[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5"
+    "\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ud800-\udfff\ufe00-\ufe0f\ufeff\uffa0"
+    "\ufff9-\ufffb\U000e0000-\U000e01ef]"
 )
 
 
 def strip_invisible(text: str) -> str:
     return _INVISIBLE_RE.sub("", text)
+
+
+def clean_strings(value: Any) -> Any:
+    """Remove hidden characters from every string of a JSON value."""
+    if isinstance(value, str):
+        return strip_invisible(value)
+    if isinstance(value, list):
+        return [clean_strings(v) for v in value]
+    if isinstance(value, dict):
+        return {strip_invisible(k): clean_strings(v) for k, v in value.items()}
+    return value
 
 
 def safe_filename(name: Any) -> str:
@@ -90,16 +103,23 @@ def safe_filename(name: Any) -> str:
     return text
 
 
-def resolve_attachment_path(raw: Any, roots: Sequence[Path]) -> Path:
-    """Return the real path of ``raw`` if it is a regular file inside one of ``roots``.
+_MAX_PATH_CHARS = 4_096
+_OPEN_FLAGS = (
+    os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    | getattr(os, "O_BINARY", 0)
+)
 
-    Symbolic links are resolved first, so a link inside an allowed folder that points outside
-    is refused. Whether a file outside the allowed folders exists is not revealed.
+
+def open_attachment(raw: Any, roots: Sequence[Path]) -> Tuple[int, str]:
+    """Open a regular file inside one of ``roots``. Returns its descriptor and its name.
+
+    Symbolic links are resolved first, so a link inside an allowed folder that points outside is
+    refused. Whether a file outside the allowed folders exists is not revealed.
     """
     if not isinstance(raw, str) or not raw.strip():
         raise AttachmentPathError("validation_error", "'path' must be a non-empty string.")
-    if "\x00" in raw:
-        raise AttachmentPathError("validation_error", "'path' must not contain NUL characters.")
+    if "\x00" in raw or len(raw) > _MAX_PATH_CHARS or re.search("[\ud800-\udfff]", raw):
+        raise AttachmentPathError("validation_error", "'path' is not a valid file path.")
     inside_any = False
     for root in roots:
         real_root = os.path.realpath(str(root))
@@ -110,12 +130,15 @@ def resolve_attachment_path(raw: Any, roots: Sequence[Path]) -> Path:
             continue
         inside_any = True
         try:
-            mode = os.stat(candidate).st_mode
-        except OSError:
+            fd = _open_beneath(real_root, os.path.relpath(candidate, real_root).split(os.sep))
+        except FileNotFoundError:
             continue
-        if not stat.S_ISREG(mode):
+        except OSError:
+            raise AttachmentPathError("file_not_readable", "The file could not be opened.") from None
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
             raise AttachmentPathError("not_a_file", "'path' is not a regular file.")
-        return Path(candidate)
+        return fd, os.path.basename(candidate)
     if inside_any:
         raise AttachmentPathError("file_not_found", "No such file in the allowed attachment folders.")
     raise AttachmentPathError(
@@ -132,27 +155,36 @@ def _is_inside(candidate: str, root: str) -> bool:
         return False
 
 
-def read_regular_file(path: Path, max_bytes: int) -> bytes:
-    """Read an already resolved path, refusing links, devices, and oversized files."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+def _open_beneath(root: str, parts: Sequence[str]) -> int:
+    """Open ``root/parts`` one folder at a time without following links.
+
+    The path was resolved before. A folder that is swapped for a link after that is refused here,
+    because every step starts from the folder that is already open.
+    """
+    if os.open not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):  # pragma: no cover - Windows
+        return os.open(os.path.join(root, *parts), _OPEN_FLAGS)
+    folder_flags = _OPEN_FLAGS | os.O_DIRECTORY
+    folder = os.open(root, folder_flags)
     try:
-        fd = os.open(str(path), flags)
+        for part in parts[:-1]:
+            inner = os.open(part, folder_flags, dir_fd=folder)
+            os.close(folder)
+            folder = inner
+        return os.open(parts[-1], _OPEN_FLAGS, dir_fd=folder)
+    finally:
+        os.close(folder)
+
+
+def open_local_file(path: str) -> Tuple[int, str]:
+    """Open a file that the person at the command line named."""
+    try:
+        fd = os.open(os.path.realpath(path), _OPEN_FLAGS)
     except OSError:
         raise AttachmentPathError("file_not_readable", "The file could not be opened.") from None
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode):
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise AttachmentPathError("not_a_file", "'path' is not a regular file.")
-    with os.fdopen(fd, "rb") as fh:
-        # A parent directory swapped for a link after the path was checked would change these.
-        if os.path.realpath(str(path)) != str(path) or not os.path.samestat(info, os.stat(str(path))):
-            raise AttachmentPathError("file_not_readable", "The file changed while it was being opened.")
-        if info.st_size > max_bytes:
-            raise ExtractionStop("rejected", "file_too_large")
-        data = fh.read(max_bytes + 1)
-    if len(data) > max_bytes:
-        raise ExtractionStop("rejected", "file_too_large")
-    return data
+    return fd, os.path.basename(os.path.realpath(path))
 
 
 # ---------------------------------------------------------------------------

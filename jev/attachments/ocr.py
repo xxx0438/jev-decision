@@ -1,8 +1,8 @@
 """Optional local OCR with Tesseract (Apache-2.0). Off unless it is asked for.
 
 Scanned PDF pages are first rendered with ``pdftoppm`` from Poppler (GPL, a separate program).
-Both run locally as child processes of the extraction worker. File names from the email are
-never passed to them: input files get fixed names inside the worker's private directory.
+Both run locally as child processes of the extraction worker and get their input through a pipe,
+so neither the file name nor a copy of the file reaches the disk or a command line.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ import shutil
 import struct
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 from typing import List, Optional, Tuple
 
 from .limits import AttachmentLimits
@@ -24,7 +23,6 @@ _LANGS_RE = re.compile(r"^[A-Za-z_]{2,20}(?:\+[A-Za-z_]{2,20}){0,7}$")
 _DEFAULT_LANGS = ("eng", "chi_sim")
 _RENDER_LONG_SIDE = 4000  # pixels; about 340 dpi for A4, and a bound for oversized drawing sheets
 _MIN_SIDE = 150  # smaller pictures are usually signature logos
-_IMAGE_SUFFIX = {"png": "png", "jpeg": "jpg", "tiff": "tif", "bmp": "bmp", "gif": "gif", "webp": "webp"}
 
 
 @dataclass(frozen=True)
@@ -32,14 +30,13 @@ class OcrOptions:
     tesseract: str
     pdftoppm: Optional[str]
     languages: str
-    work_dir: Path
 
     @property
     def can_render_pdf(self) -> bool:
         return self.pdftoppm is not None
 
 
-def find_ocr(work_dir: Path, languages: Optional[str] = None) -> Optional[OcrOptions]:
+def find_ocr(languages: Optional[str] = None) -> Optional[OcrOptions]:
     """Locate the OCR programs. Returns None if Tesseract is not installed."""
     tesseract = shutil.which("tesseract")
     if tesseract is None:
@@ -49,51 +46,43 @@ def find_ocr(work_dir: Path, languages: Optional[str] = None) -> Optional[OcrOpt
     else:
         installed = _installed_languages(tesseract)
         chosen = "+".join(lang for lang in _DEFAULT_LANGS if lang in installed) or "eng"
-    return OcrOptions(tesseract, shutil.which("pdftoppm"), chosen, work_dir)
+    return OcrOptions(tesseract, shutil.which("pdftoppm"), chosen)
 
 
 def _installed_languages(tesseract: str) -> List[str]:
-    out = _run([tesseract, "--list-langs"], 10.0)
-    return [line.strip() for line in (out or "").splitlines()[1:]]
+    out = _run([tesseract, "--list-langs"], 10.0) or b""
+    return [line.strip() for line in out.decode("utf-8", errors="replace").splitlines()[1:]]
 
 
-def _run(command: List[str], timeout: float) -> Optional[str]:
+def _run(command: List[str], timeout: float, data: bytes = b"") -> Optional[bytes]:
     """Run a program without a shell. Its error output is dropped: it can quote the document."""
     if timeout <= 0:
         return None
     try:
         done = subprocess.run(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=timeout, check=False, env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+            command, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=False,
+            # SIGXFSZ stays ignored, so a program that cannot write its cache file goes on without it.
+            restore_signals=False, env={**os.environ, "OMP_THREAD_LIMIT": "1"},
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else None
+    return done.stdout if done.returncode == 0 else None
 
 
-def _recognize(path: Path, deadline: Deadline, options: OcrOptions) -> Optional[str]:
-    return _run([options.tesseract, str(path), "stdout", "-l", options.languages], deadline.remaining())
+def _recognize(image: bytes, deadline: Deadline, options: OcrOptions) -> Optional[str]:
+    out = _run([options.tesseract, "stdin", "stdout", "-l", options.languages], deadline.remaining(), image)
+    return None if out is None else out.decode("utf-8", errors="replace")
 
 
 def read_pdf_page(data: bytes, page: int, deadline: Deadline, options: OcrOptions) -> Optional[str]:
-    source = options.work_dir / "input.pdf"
-    if not source.exists():
-        source.write_bytes(data)
-    target = options.work_dir / "page"
-    image = options.work_dir / "page.png"
-    rendered = _run(
+    image = _run(
         [
             str(options.pdftoppm), "-png", "-gray", "-singlefile", "-scale-to", str(_RENDER_LONG_SIDE),
-            "-f", str(page), "-l", str(page), str(source), str(target),
+            "-f", str(page), "-l", str(page), "-",
         ],
-        deadline.remaining(),
+        deadline.remaining(), data,
     )
-    if rendered is None or not image.is_file():
-        return None
-    try:
-        return _recognize(image, deadline, options)
-    finally:
-        image.unlink()
+    return _recognize(image, deadline, options) if image else None
 
 
 def read_image(
@@ -120,9 +109,7 @@ def read_image(
     if min(size) < _MIN_SIDE:
         doc.warn("image_too_small_for_ocr")
         return doc
-    path = options.work_dir / f"image.{_IMAGE_SUFFIX[fmt]}"
-    path.write_bytes(data)
-    text = _recognize(path, deadline, options)
+    text = _recognize(data, deadline, options)
     if text is None:
         doc.warn("time_limit_reached" if deadline.passed() else "ocr_failed")
         return doc

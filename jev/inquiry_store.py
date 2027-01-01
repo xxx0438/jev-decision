@@ -749,12 +749,13 @@ def import_records(
             if flagged_demo
             else None
         )
+        # DO NOTHING: the same message can be imported twice at the same time.
         cur = conn.execute(
             """INSERT INTO inquiries (
                 content_hash, source_type, source_name, source_location, is_demo, demo_label,
                 sender, subject, body, company, crm_industry, crm_stage, received_at,
                 payload_json, created_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(content_hash) DO NOTHING""",
             (
                 digest,
                 source_type,
@@ -773,6 +774,9 @@ def import_records(
                 _now(),
             ),
         )
+        if cur.rowcount == 0:
+            duplicates += 1
+            continue
         inquiry_id = int(cur.lastrowid)
         _store_attachment_extractions(conn, inquiry_id, extractions)
         classify_and_store(conn, inquiry_id, engine)

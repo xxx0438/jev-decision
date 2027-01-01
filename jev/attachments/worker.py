@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import signal
 import sys
+import threading
+import time
 import warnings
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import cad, detect, ocr, office, pdf, textfile
@@ -31,7 +34,7 @@ def limit_resources(limits: AttachmentLimits, seconds: float) -> None:
     for name, value in (
         ("RLIMIT_AS", limits.max_memory_bytes),
         ("RLIMIT_CPU", int(seconds) + 2),
-        ("RLIMIT_FSIZE", 128 * 1024 * 1024),
+        ("RLIMIT_FSIZE", 0),  # attachment content is never written to disk
         ("RLIMIT_CORE", 0),
     ):
         kind = getattr(resource, name, None)
@@ -46,21 +49,35 @@ def limit_resources(limits: AttachmentLimits, seconds: float) -> None:
             continue
 
 
+def stop_with_parent() -> None:
+    """End this process and its OCR program if the process that started it is gone."""
+    parent = os.getppid()
+
+    def watch() -> None:
+        while os.getppid() == parent:
+            time.sleep(1)
+        if os.name == "posix" and os.getpgrp() == os.getpid():
+            os.killpg(os.getpid(), signal.SIGKILL)
+        os._exit(1)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def read_document(
     data: bytes, kind: str, detail: Optional[str], limits: AttachmentLimits, deadline: Deadline,
-    use_ocr: bool, ocr_langs: Optional[str], work_dir: Path,
+    use_ocr: bool, ocr_langs: Optional[str],
 ) -> Document:
     if kind == detect.KIND_UNKNOWN:
         status, code = _UNSUPPORTED_DETAIL.get(detail, ("unsupported", "unsupported_type"))
         raise ExtractionStop(status, code)
     if kind == detect.KIND_PDF:
-        options = ocr.find_ocr(work_dir, ocr_langs) if use_ocr else None
+        options = ocr.find_ocr(ocr_langs) if use_ocr else None
         doc = pdf.read_pdf(data, limits, deadline, options)
         if use_ocr and options is None and doc.metadata.get("pages_without_text"):
             doc.warn("ocr_unavailable")
         return doc
     if kind == detect.KIND_IMAGE:
-        options = ocr.find_ocr(work_dir, ocr_langs) if use_ocr else None
+        options = ocr.find_ocr(ocr_langs) if use_ocr else None
         return ocr.read_image(data, str(detail), limits, deadline, use_ocr, options)
     if kind in detect.CAD_KINDS:
         return cad.read_cad(kind, data, limits, deadline)
@@ -74,7 +91,7 @@ def read_document(
     return reader(data, limits, deadline)
 
 
-def extract(data: bytes, header: Dict[str, Any], work_dir: Path) -> Dict[str, Any]:
+def extract(data: bytes, header: Dict[str, Any]) -> Dict[str, Any]:
     limits = AttachmentLimits.from_dict(header["limits"])
     filename = header["filename"]
     use_ocr = bool(header["ocr"])
@@ -85,7 +102,7 @@ def extract(data: bytes, header: Dict[str, Any], work_dir: Path) -> Dict[str, An
     )
     deadline = Deadline(header["seconds"] * 0.8)
     try:
-        doc = read_document(data, kind, detail, limits, deadline, use_ocr, header.get("ocr_langs"), work_dir)
+        doc = read_document(data, kind, detail, limits, deadline, use_ocr, header.get("ocr_langs"))
         collector = FieldCollector(limits.max_values_per_field)
         line_items: List[Dict[str, Any]] = []
         cut = extract_from_tables(doc.tables, collector, line_items, limits.max_line_items)
@@ -117,11 +134,12 @@ def extract(data: bytes, header: Dict[str, Any], work_dir: Path) -> Dict[str, An
 def main() -> int:
     header = json.loads(sys.stdin.buffer.readline(64 * 1024))
     limit_resources(AttachmentLimits.from_dict(header["limits"]), header["seconds"])
+    stop_with_parent()
     logging.disable(logging.CRITICAL)
     warnings.simplefilter("ignore")
     try:
         data = sys.stdin.buffer.read()
-        result = extract(data, header, Path.cwd())
+        result = extract(data, header)
     except MemoryError:  # not even the file itself fits
         result = new_result(
             filename=header["filename"], size_bytes=header["size_bytes"], sha256=header["sha256"],
