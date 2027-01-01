@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Tuple
 
+from .attachments import AttachmentPart
 from .validation import JevValidationError
 
 from .engine import JevEngine
@@ -118,6 +119,7 @@ class BatchRecord(NamedTuple):
 
     payload: Dict[str, Any]
     location: str
+    attachments: Tuple[AttachmentPart, ...] = ()
 
 
 def _read_text(input_path: Path) -> str:
@@ -267,6 +269,11 @@ _EML_HEADER_RE = _re.compile(
 
 def parse_eml_bytes(raw: bytes) -> Dict[str, Any]:
     """Parse raw RFC 5322 .eml bytes into an InquiryOS/Jev inquiry payload, preserving headers."""
+    return parse_eml_message(raw)[0]
+
+
+def parse_eml_message(raw: bytes) -> Tuple[Dict[str, Any], List[AttachmentPart]]:
+    """Like ``parse_eml_bytes``, and also return the attachment bytes. Nothing is extracted here."""
     if not raw or not raw.strip():
         raise ValueError("EML content is empty.")
     if b"\x00" in raw:
@@ -295,6 +302,7 @@ def parse_eml_bytes(raw: bytes) -> Dict[str, Any]:
     plain_parts: List[str] = []
     html_parts: List[str] = []
     attachments: List[str] = []
+    parts: List[AttachmentPart] = []
 
     if msg.is_multipart():
         for part in msg.walk():
@@ -305,6 +313,7 @@ def parse_eml_bytes(raw: bytes) -> Dict[str, Any]:
             if disp == "attachment" or filename:
                 if filename:
                     attachments.append(str(filename).strip())
+                parts.append(AttachmentPart(str(filename or ""), part.get_payload(decode=True) or b""))
                 continue
             ctype = (part.get_content_type() or "").lower()
             try:
@@ -351,7 +360,7 @@ def parse_eml_bytes(raw: bytes) -> Dict[str, Any]:
 
     if not any(email_obj.get(k) for k in ("sender", "subject", "body")):
         raise ValueError("EML message has no readable sender, subject, or body.")
-    return {"email": email_obj}
+    return {"email": email_obj}, parts
 
 
 def load_csv_text(
@@ -379,7 +388,8 @@ def load_batch_records_with_locations(
             raise ValueError(f"Batch input file not found: {input_path}")
         if input_path.is_dir():
             raise ValueError(f"Batch input path is a directory, not a file: {input_path}")
-        return [BatchRecord(parse_eml_bytes(input_path.read_bytes()), input_path.name)]
+        payload, parts = parse_eml_message(input_path.read_bytes())
+        return [BatchRecord(payload, input_path.name, tuple(parts))]
     text = _read_text(input_path)
     if suffix == ".jsonl":
         return _load_jsonl_records(text, input_path)

@@ -93,6 +93,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_schemas = sub.add_parser("schemas", help="查看信封与各场景的返回字段约定和枚举值")
     p_schemas.add_argument("--scenario", choices=sorted(VALID_SCENARIOS), help="只看指定场景")
 
+    # extract-attachment
+    p_att = sub.add_parser(
+        "extract-attachment",
+        help="在本机读取一个询盘附件（PDF/XLSX/XLS/CSV/DOCX/TXT/图片/STEP/IGES/DXF/DWG）并输出结构化字段；不保存、不上传",
+    )
+    p_att.add_argument("--input", "-i", required=True, help="附件文件路径")
+    p_att.add_argument("--ocr", action="store_true", help="用本机 Tesseract 识别图片和扫描版 PDF（默认关闭）")
+    p_att.add_argument("--output", "-o", help="可选：将结果 JSON 写入文件")
+
     # inquiries (InquiryOS store)
     p_inq = sub.add_parser("inquiries", help="InquiryOS 询盘库：导入、列表、搜索、筛选、详情（本地 SQLite）")
     inq_sub = p_inq.add_subparsers(dest="inquiries_command", required=True)
@@ -739,6 +748,21 @@ def main(argv: Optional[List[str]] = None) -> int:
                 out = registry
             print(json.dumps(out, ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "extract-attachment":
+            from .attachments import extract_local_file, ocr_enabled
+
+            result = extract_local_file(args.input, ocr=args.ocr or ocr_enabled())
+            rendered = json.dumps(result, ensure_ascii=False, indent=2)
+            if args.output:
+                out_path = Path(args.output)
+                if out_path.resolve() == Path(args.input).resolve():
+                    raise ValueError("--output must not overwrite the attachment.")
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(rendered + "\n", encoding="utf-8")
+            else:
+                print(rendered)
+            return 0 if result["status"] in ("ok", "partial", "no_text") else 2
 
         if args.command == "inquiries":
             return _run_inquiries_command(args)
