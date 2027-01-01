@@ -190,7 +190,7 @@ _COUNT_UNIT = (
 )
 _COUNT_RE = re.compile(
     rf"(?<![A-Za-z0-9_.,/#\-])(?:(?P<low>{_COUNT_NUMBER})\s?(?:[\-–—~至到]|to)\s?)?"
-    rf"(?P<num>{_COUNT_NUMBER})\s*(?P<k>k\b)?\s*(?P<unit>{_COUNT_UNIT})",
+    rf"(?P<num>{_COUNT_NUMBER})\s*(?P<k>k\b|[千万])?\s*(?P<unit>{_COUNT_UNIT})",
     re.IGNORECASE,
 )
 # "20 pcs per carton" describes the packing, not the order.
@@ -199,7 +199,7 @@ _MINIMUM_ORDER_RE = re.compile(r"(?:\bmoq|minimum\s(?:order|quantity)(?:\s(?:qua
 _CJK_COUNT_RE = re.compile(r"(?P<num>[一二两三四五六七八九十]{1,3})(?P<unit>台|套|辆|件)")
 _CJK_DIGITS = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"两": 2}
 _ANY_QUANTITY_RE = re.compile(
-    rf"(?P<num>{_COUNT_NUMBER})\s*(?P<k>k\b)?\s*(?P<unit>{_alternatives(_UNIT_OF)})?(?![A-Za-z0-9])", re.IGNORECASE
+    rf"(?P<num>{_COUNT_NUMBER})\s*(?P<k>k\b|[千万])?\s*(?P<unit>{_alternatives(_UNIT_OF)})?(?![A-Za-z0-9])", re.IGNORECASE
 )
 _RANGE_END_RE = re.compile(
     rf"\s?(?:[\-–—~至到]|to)\s?(?:{_COUNT_NUMBER})\s*(?P<unit>{_alternatives(_UNIT_OF)})(?![A-Za-z0-9])", re.IGNORECASE
@@ -355,7 +355,8 @@ _NOT_PLACES = frozenset(
     "价格 报价 条款 价 报 条件".split()
 )
 _DESTINATION_PHRASE_RE = re.compile(
-    r"(?:\b(?i:(?:ship(?:ped|ping|ment)?|deliver(?:ed|y)?|export(?:ed)?)\s*:?\s+to\s+(?:the\s+)?(?:port\s+of\s+)?)"
+    r"(?:(?:\b(?i:ship(?:ped|ping|ment)?|deliver(?:ed|y)?|export(?:ed)?|dhl|fedex|ups|courier|freight|transport)\s*:?|,)"
+    r"\s+to\s+(?i:the\s+)?(?i:port\s+of\s+)?(?!Whom\b|Mr\b|Mrs\b|Ms\b|Dear\b)"
     rf"(?P<en>{_PLACE})"
     r"|(?:发往|运往|运至|运到|出口到|交货到|目的港|目的地|目的国|卸货港)(?:为|是)?\s?(?P<zh>[\u4e00-\u9fff]{2,10}?)(?=[\s,。;:().]|的|港|$))"
 )
@@ -397,7 +398,7 @@ _CERTIFICATION_RE = re.compile(
     | (?:ISO/?\s?)?(?:IATF|TS)\s?16949(?::\s?\d{4})? | AS\s?9100[A-D]? | EN\s?9100 | NADCAP
     | EN\s?1090(?:-\d)?|EN\s?10204(?:[\s\-]{0,3}(?:type\s?)?[23]\.[12])?
     | RoHS|REACH|ATEX|IECEx|EAC|GOST(?:-R)?|T[ÜU]V|SGS|CCC|SONCAP|SASO|PVoC|INMETRO
-    | EPA\sTier\s?\d(?:\sFinal)?|Tier\s?4\sFinal|(?:EU\s)?Stage\s(?:V|IV|IIIA|IIIB)|Euro\s?(?:VI|V|IV|[3-6])
+    | (?:EPA\s)?Tier\s?[1-5](?:\s(?:Final|Interim|[Ii]))?(?!\s(?:supplier|automotive|customer|manufacturer|vendor|compan|cit))|(?:EU\s)?Stage\s(?:V|IV|IIIA|IIIB)|Euro\s?(?:VI|V|IV|[3-6])
     | PPAP(?:\s[Ll]evel\s?\d)?|FAI
     )(?![A-Za-z0-9])
     | (?:国|欧)[三四五六](?:排放)?
@@ -434,15 +435,16 @@ def _clean_value(text: str) -> str:
     return text[:_MAX_VALUE].strip()
 
 
-def _to_number(raw: str, thousands: bool = False) -> Any:
-    value = float(raw.replace(",", "")) * (1000 if thousands else 1)
+def _to_number(raw: str, multiplier: Optional[str] = None) -> Any:
+    """"1,200" -> 1200, ("10", "k") -> 10000, ("2", "万") -> 20000."""
+    value = round(float(raw.replace(",", "")) * {"": 1, "万": 10_000}.get(multiplier or "", 1_000), 4)
     return int(value) if value == int(value) else value
 
 
-def _to_count(raw: str, thousands: bool = False) -> Any:
+def _to_count(raw: str, multiplier: Optional[str] = None) -> Any:
     if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw):
         raw = raw.replace(".", "")
-    return _to_number(raw, thousands)
+    return _to_number(raw, multiplier)
 
 
 def _join_spaced_thousands(text: str, *, at_start: bool) -> str:
@@ -696,7 +698,7 @@ def _add_labeled_quantity(value: str, location: str, out: FieldCollector, per_ye
         in_range = None if m.group("unit") else _RANGE_END_RE.match(value, m.end())  # "20-25 tons"
         unit = _UNIT_OF.get(((m if in_range is None else in_range).group("unit") or "").lower())
         convert = _to_number if unit in _MEASURED_UNITS else _to_count
-        number = convert(m.group("num"), bool(m.group("k")))
+        number = convert(m.group("num"), m.group("k"))
         if number <= 0:
             continue
         out.add("quantities", m.group(0), location, quantity=number, unit=unit,
@@ -717,7 +719,7 @@ def _add_price_breaks(m: "re.Match[str]", location: str, out: FieldCollector, pe
 
 def _add_count(m: "re.Match[str]", line: str, location: str, out: FieldCollector, period: Optional[str] = None) -> bool:
     """One counted quantity, or both ends of a range such as "500-1000 pcs"."""
-    high = _to_count(m.group("num"), bool(m.group("k")))
+    high = _to_count(m.group("num"), m.group("k"))
     low = _to_count(m.group("low")) if m.group("low") else None
     if high <= 0 or (low is not None and low >= high):
         return False  # "2027-500 pcs" is a reference, not a range
@@ -786,7 +788,9 @@ def _noun_phrase(text: str) -> Optional[str]:
 
 
 _CJK_SPEC_RE = re.compile(r"^\d+(?:\.\d+)?\s?(?:吨|[tT](?![A-Za-z])|米|马力|千瓦|kW|立方米?|方)级?的?")
-_CJK_NOT_NAMES_RE = re.compile(r"需|购|买|订|询|和|及|另|共|约|各|要|数量|每|箱|包|以下|合计|总计|分别|样品|我们|我司")
+_CJK_NOT_NAMES_RE = re.compile(
+    r"需|购|买|订|询|和|及|另|共|约|各|要|数量|每|箱|包|以下|合计|总计|分别|样品|我们|我司|首批|首次|用量|批量|小批|试单|先做|各种|等"
+)
 # One line of a plain list: "20 O-ring NBR70 500 pcs".
 _LIST_LINE_RE = re.compile(r"^\s*(?:\d{1,3}[.)]?\s+)?(?P<name>[A-Za-z][^:;,|]{2,80}?)\s*$")
 _QUANTITY_LABEL_RE = re.compile(r"\b(?:annual|yearly|monthly|usage|volume|demand|quantity|qty|total|order|moq|batch|lot)\s*$", re.I)
@@ -1091,7 +1095,7 @@ def _line_item(
         if column == "quantity":
             m = _ANY_QUANTITY_RE.match(value)
             if m and _to_number(m.group("num")) > 0:
-                item["quantity"] = _to_number(m.group("num"), bool(m.group("k")))
+                item["quantity"] = _to_number(m.group("num"), m.group("k"))
                 item["unit"] = item["unit"] or _UNIT_OF.get((m.group("unit") or "").lower())
                 item["quantity_period"] = _period_after(value[m.end():]) or header_period
         elif column == "unit":
