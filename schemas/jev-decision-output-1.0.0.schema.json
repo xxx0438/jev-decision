@@ -1,0 +1,1298 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/xxx0438/jev-decision/schemas/jev-decision-output-1.0.0.schema.json",
+  "title": "Jev decision envelope",
+  "description": "Output of jev_decide and the other Jev decision commands. schema_version 1.0.0. Evaluation status stays 未评测 until a real labeled set is measured.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "scenario",
+    "decision_id",
+    "decision",
+    "confidence",
+    "reason_codes",
+    "engine",
+    "evaluated",
+    "evaluation_status"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "scenario": {
+      "type": "string",
+      "enum": [
+        "agent_decision",
+        "content_moderation",
+        "inquiry_classification",
+        "inquiry_triage",
+        "lead_qualification",
+        "routing",
+        "search_rag",
+        "user_behavior",
+        "workflow_branch"
+      ]
+    },
+    "decision_id": {
+      "type": "string",
+      "pattern": "^jev-[0-9a-f]{12}$"
+    },
+    "decision": {
+      "type": "object"
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0
+    },
+    "reason_codes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": [
+          "ABUSE_OR_HARASSMENT_PATTERN",
+          "ALL_PREREQUISITES_MET",
+          "CHURN_CANCELLATION_SIGNAL",
+          "CLAIM_CONTRADICTED",
+          "CLAIM_DIRECTLY_SUPPORTED",
+          "CLAIM_PARTIALLY_SUPPORTED",
+          "CLEAN_BUSINESS_CONTENT",
+          "COMPLAINT_ESCALATION_SIGNAL",
+          "CONTEXT_SUFFICIENT_FOR_DIRECT_ANSWER",
+          "CRM_MISSING_CONTACT_OR_MATCH_UNCERTAIN",
+          "CRM_STAGE_ACTIVE",
+          "DEMO_EXAMPLE_PRESET",
+          "EVIDENCE_INSUFFICIENT",
+          "EXTERNAL_SIDE_EFFECT_APPROVAL",
+          "FATAL_OR_POLICY_ERROR",
+          "HEALTHY_ENGAGEMENT_SIGNAL",
+          "HIGH_BUYING_INTENT",
+          "HIGH_COMPLEXITY_REASONING",
+          "HIGH_LEXICAL_OVERLAP",
+          "ICP_EXPORT_SUPPLIER_SIGNAL",
+          "ICP_INDUSTRY_MATCH",
+          "ILLEGAL_OR_REGULATED_CONTENT",
+          "INACTIVE_ACCOUNT_SIGNAL",
+          "INQUIRYOS_DIMENSION_UNKNOWN",
+          "INQUIRYOS_RULE_CLASSIFICATION",
+          "INSUFFICIENT_ICP_DATA",
+          "LOW_BUYING_INTENT",
+          "LOW_LATENCY_BUDGET",
+          "LOW_LEXICAL_OVERLAP",
+          "MANUAL_APPROVAL_REQUIRED",
+          "MAX_RETRIES_EXCEEDED",
+          "MEDIUM_BUYING_INTENT",
+          "MISSING_REQUIRED_FIELDS",
+          "MISSING_TOOL_DATA",
+          "NON_ICP_INDUSTRY",
+          "NO_BUYING_INTENT",
+          "NURTURE_ELIGIBLE",
+          "OPS_ESCALATION_TRIGGERED",
+          "PHISHING_OR_SCAM_PATTERN",
+          "PII_EXPOSURE_DETECTED",
+          "PRICING_OR_QUOTE_ACTIVITY",
+          "PROBABILITIES_UNAVAILABLE",
+          "PROMPT_INJECTION_DETECTED",
+          "QUOTE_READY_FOR_PREP",
+          "RFQ_KEYWORDS_PRESENT",
+          "RISK_OR_COMPLIANCE_HOLD",
+          "SENSITIVE_OR_COMPLIANCE_ROUTE",
+          "SIMPLE_DETERMINISTIC_REQUEST",
+          "SPAM_SIGNAL_DETECTED",
+          "STANDARD_LLM_TASK",
+          "SUPPORT_ISSUE_DETECTED",
+          "TECHNICAL_QUESTION_DETECTED",
+          "TECH_SPECS_OR_DRAWING_ATTACHED",
+          "TERMINAL_STATE_ARCHIVE",
+          "TOOL_EXECUTION_REQUIRED",
+          "TRANSIENT_ERROR_RETRYABLE",
+          "UNSOLICITED_PROMO_OR_SPAM",
+          "URGENT_DEADLINE_SIGNAL",
+          "VENDOR_PITCH_OR_PARTNERSHIP"
+        ]
+      }
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "mode",
+        "model",
+        "fallback_from"
+      ],
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "heuristic",
+            "llm",
+            "mock_example"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "demo_example",
+            "llm_api",
+            "offline_deterministic"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fallback_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "evaluated": {
+      "type": "boolean"
+    },
+    "evaluation_status": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "const": "agent_decision"
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "next_action",
+              "requires_human_approval",
+              "risk_level",
+              "retry_strategy",
+              "recommended_tool_category"
+            ],
+            "properties": {
+              "next_action": {
+                "type": "string",
+                "enum": [
+                  "call_tool",
+                  "retry",
+                  "escalate",
+                  "request_human_approval",
+                  "respond_directly",
+                  "abort"
+                ]
+              },
+              "requires_human_approval": {
+                "type": "boolean"
+              },
+              "risk_level": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ]
+              },
+              "retry_strategy": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "immediate",
+                  "exponential_backoff"
+                ]
+              },
+              "recommended_tool_category": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "read_only",
+                  "write_internal",
+                  "external_action"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "const": "content_moderation"
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "verdict",
+              "is_spam",
+              "is_violation",
+              "risk_category",
+              "severity"
+            ],
+            "properties": {
+              "verdict": {
+                "type": "string",
+                "enum": [
+                  "allow",
+                  "flag_for_review",
+                  "block"
+                ]
+              },
+              "is_spam": {
+                "type": "boolean"
+              },
+              "is_violation": {
+                "type": "boolean"
+              },
+              "risk_category": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "spam",
+                  "phishing_scam",
+                  "harassment_abuse",
+                  "illegal_or_regulated",
+                  "pii_leak",
+                  "prompt_injection"
+                ]
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "const": "inquiry_classification"
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "inquiry_type",
+              "customer_type",
+              "industry",
+              "product_category",
+              "buying_stage",
+              "purchase_intent_score",
+              "urgency_score",
+              "is_spam",
+              "probabilities_available",
+              "triage_inquiry_type",
+              "triage_next_branch",
+              "triage_priority"
+            ],
+            "properties": {
+              "inquiry_type": {
+                "type": "string",
+                "enum": [
+                  "rfq",
+                  "product_inquiry",
+                  "quote_follow_up",
+                  "order_status",
+                  "delivery_inquiry",
+                  "technical_support",
+                  "partnership",
+                  "marketing",
+                  "spam",
+                  "other",
+                  "unknown"
+                ]
+              },
+              "customer_type": {
+                "type": "string",
+                "enum": [
+                  "manufacturer",
+                  "distributor",
+                  "trading_company",
+                  "end_user",
+                  "procurement_agent",
+                  "service_provider",
+                  "other",
+                  "unknown"
+                ]
+              },
+              "industry": {
+                "type": "string",
+                "enum": [
+                  "machinery",
+                  "automotive",
+                  "electronics",
+                  "metal_fabrication",
+                  "construction",
+                  "packaging",
+                  "energy",
+                  "injection_molding",
+                  "sheet_metal",
+                  "heavy_machinery",
+                  "construction_machinery",
+                  "engineering_vehicles",
+                  "mechanical_equipment",
+                  "transportation_equipment",
+                  "other",
+                  "unknown"
+                ]
+              },
+              "product_category": {
+                "type": "string",
+                "enum": [
+                  "cnc_machinery",
+                  "industrial_machinery",
+                  "spare_parts",
+                  "tools",
+                  "industrial_automation",
+                  "electrical_equipment",
+                  "injection_molding",
+                  "sheet_metal",
+                  "metal_fabrication",
+                  "heavy_machinery",
+                  "construction_machinery",
+                  "engineering_vehicles",
+                  "mechanical_equipment",
+                  "transportation_equipment",
+                  "other",
+                  "unknown"
+                ]
+              },
+              "buying_stage": {
+                "type": "string",
+                "enum": [
+                  "early_research",
+                  "comparing_suppliers",
+                  "requesting_quotation",
+                  "negotiation",
+                  "ready_to_order",
+                  "existing_order",
+                  "after_sales",
+                  "unknown"
+                ]
+              },
+              "purchase_intent_score": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              "urgency_score": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              "is_spam": {
+                "type": "boolean"
+              },
+              "probabilities_available": {
+                "type": "boolean"
+              },
+              "triage_inquiry_type": {
+                "type": "string",
+                "enum": [
+                  "rfq_quote",
+                  "technical_question",
+                  "partnership_or_vendor_pitch",
+                  "support",
+                  "spam",
+                  "other"
+                ]
+              },
+              "triage_next_branch": {
+                "type": "string",
+                "enum": [
+                  "sales_follow_up",
+                  "nurture",
+                  "request_more_info",
+                  "human_review",
+                  "discard_spam"
+                ]
+              },
+              "triage_priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "missing_fields": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "field",
+                    "importance",
+                    "why_it_matters",
+                    "suggested_question"
+                  ],
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "enum": [
+                        "product",
+                        "quantity",
+                        "material",
+                        "drawing",
+                        "tolerance",
+                        "surface_finish",
+                        "thickness",
+                        "tooling",
+                        "annual_volume",
+                        "specification",
+                        "part_number",
+                        "machine_model",
+                        "power_supply",
+                        "emission_standard",
+                        "steering_side",
+                        "certification",
+                        "delivery_date",
+                        "destination",
+                        "incoterm"
+                      ]
+                    },
+                    "importance": {
+                      "type": "string",
+                      "enum": [
+                        "required",
+                        "recommended"
+                      ]
+                    },
+                    "why_it_matters": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "suggested_question": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "incomplete_rows": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "quote_readiness": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "score",
+                  "reasons",
+                  "rule_set",
+                  "provided_fields",
+                  "question_language"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ready",
+                      "needs_info",
+                      "not_quotable"
+                    ]
+                  },
+                  "score": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "reasons": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "REQUIRED_INFO_COMPLETE",
+                        "REQUIRED_INFO_MISSING",
+                        "RECOMMENDED_INFO_MISSING",
+                        "PARTS_LIST_ROWS_INCOMPLETE",
+                        "ATTACHMENT_NOT_FULLY_READ",
+                        "MENTIONED_ATTACHMENT_NOT_SEEN",
+                        "LANGUAGE_NOT_SUPPORTED",
+                        "SPAM",
+                        "AUTOMATIC_MESSAGE",
+                        "MARKETING_OR_PARTNERSHIP",
+                        "SUPPORT_REQUEST",
+                        "EXISTING_QUOTE_OR_ORDER",
+                        "NO_PRODUCT_REQUEST"
+                      ]
+                    }
+                  },
+                  "rule_set": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "cnc_machined_parts",
+                          "sheet_metal",
+                          "metal_fabrication",
+                          "injection_molding",
+                          "custom_parts",
+                          "spare_parts",
+                          "tools",
+                          "cnc_machinery",
+                          "industrial_machinery",
+                          "industrial_automation",
+                          "mechanical_equipment",
+                          "electrical_equipment",
+                          "heavy_machinery",
+                          "construction_machinery",
+                          "engineering_vehicles",
+                          "transportation_equipment",
+                          "general"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "provided_fields": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "field",
+                        "sources"
+                      ],
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "enum": [
+                            "product",
+                            "quantity",
+                            "material",
+                            "drawing",
+                            "tolerance",
+                            "surface_finish",
+                            "thickness",
+                            "tooling",
+                            "annual_volume",
+                            "specification",
+                            "part_number",
+                            "machine_model",
+                            "power_supply",
+                            "emission_standard",
+                            "steering_side",
+                            "certification",
+                            "delivery_date",
+                            "destination",
+                            "incoterm"
+                          ]
+                        },
+                        "sources": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "email",
+                              "crm",
+                              "attachment",
+                              "drawing"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "question_language": {
+                    "type": "string",
+                    "enum": [
+                      "en",
+                      "zh",
+                      "es",
+                      "pt",
+                      "fr",
+                      "de",
+                      "ru"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "const": "inquiry_triage"
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "is_icp",
+              "intent_level",
+              "urgency",
+              "worth_follow_up",
+              "next_branch",
+              "inquiry_type",
+              "priority"
+            ],
+            "properties": {
+              "is_icp": {
+                "type": "string",
+                "enum": [
+                  "yes",
+                  "no",
+                  "unknown"
+                ]
+              },
+              "intent_level": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "medium",
+                  "low",
+                  "none"
+                ]
+              },
+              "urgency": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "worth_follow_up": {
+                "type": "boolean"
+              },
+              "next_branch": {
+                "type": "string",
+                "enum": [
+                  "sales_follow_up",
+                  "nurture",
+                  "request_more_info",
+                  "human_review",
+                  "discard_spam"
+                ]
+              },
+              "inquiry_type": {
+                "type": "string",
+                "enum": [
+                  "rfq_quote",
+                  "technical_question",
+                  "partnership_or_vendor_pitch",
+                  "support",
+                  "spam",
+                  "other"
+                ]
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              "missing_fields": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "field",
+                    "importance",
+                    "why_it_matters",
+                    "suggested_question"
+                  ],
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "enum": [
+                        "product",
+                        "quantity",
+                        "material",
+                        "drawing",
+                        "tolerance",
+                        "surface_finish",
+                        "thickness",
+                        "tooling",
+                        "annual_volume",
+                        "specification",
+                        "part_number",
+                        "machine_model",
+                        "power_supply",
+                        "emission_standard",
+                        "steering_side",
+                        "certification",
+                        "delivery_date",
+                        "destination",
+                        "incoterm"
+                      ]
+                    },
+                    "importance": {
+                      "type": "string",
+                      "enum": [
+                        "required",
+                        "recommended"
+                      ]
+                    },
+                    "why_it_matters": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "suggested_question": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "incomplete_rows": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              },
+              "quote_readiness": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "score",
+                  "reasons",
+                  "rule_set",
+                  "provided_fields",
+                  "question_language"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ready",
+                      "needs_info",
+                      "not_quotable"
+                    ]
+                  },
+                  "score": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "reasons": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "REQUIRED_INFO_COMPLETE",
+                        "REQUIRED_INFO_MISSING",
+                        "RECOMMENDED_INFO_MISSING",
+                        "PARTS_LIST_ROWS_INCOMPLETE",
+                        "ATTACHMENT_NOT_FULLY_READ",
+                        "MENTIONED_ATTACHMENT_NOT_SEEN",
+                        "LANGUAGE_NOT_SUPPORTED",
+                        "SPAM",
+                        "AUTOMATIC_MESSAGE",
+                        "MARKETING_OR_PARTNERSHIP",
+                        "SUPPORT_REQUEST",
+                        "EXISTING_QUOTE_OR_ORDER",
+                        "NO_PRODUCT_REQUEST"
+                      ]
+                    }
+                  },
+                  "rule_set": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "cnc_machined_parts",
+                          "sheet_metal",
+                          "metal_fabrication",
+                          "injection_molding",
+                          "custom_parts",
+                          "spare_parts",
+                          "tools",
+                          "cnc_machinery",
+                          "industrial_machinery",
+                          "industrial_automation",
+                          "mechanical_equipment",
+                          "electrical_equipment",
+                          "heavy_machinery",
+                          "construction_machinery",
+                          "engineering_vehicles",
+                          "transportation_equipment",
+                          "general"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "provided_fields": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "field",
+                        "sources"
+                      ],
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "enum": [
+                            "product",
+                            "quantity",
+                            "material",
+                            "drawing",
+                            "tolerance",
+                            "surface_finish",
+                            "thickness",
+                            "tooling",
+                            "annual_volume",
+                            "specification",
+                            "part_number",
+                            "machine_model",
+                            "power_supply",
+                            "emission_standard",
+                            "steering_side",
+                            "certification",
+                            "delivery_date",
+                            "destination",
+                            "incoterm"
+                          ]
+                        },
+                        "sources": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "email",
+                              "crm",
+                              "attachment",
+                              "drawing"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "question_language": {
+                    "type": "string",
+                    "enum": [
+                      "en",
+                      "zh",
+                      "es",
+                      "pt",
+                      "fr",
+                      "de",
+                      "ru"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "const": "lead_qualification"
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "is_icp",
+              "icp_segment",
+              "purchase_intent",
+              "worth_follow_up",
+              "recommended_action",
+              "priority"
+            ],
+            "properties": {
+              "is_icp": {
+                "type": "string",
+                "enum": [
+                  "yes",
+                  "no",
+                  "unknown"
+                ]
+              },
+              "icp_segment": {
+                "type": "string",
+                "enum": [
+                  "heavy_equipment",
+                  "industrial_machinery",
+                  "cnc_machining",
+                  "precision_parts",
+                  "injection_molding",
+                  "sheet_metal",
+                  "non_icp",
+                  "unknown"
+                ]
+              },
+              "purchase_intent": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "medium",
+                  "low",
+                  "none"
+                ]
+              },
+              "worth_follow_up": {
+                "type": "boolean"
+              },
+              "recommended_action": {
+                "type": "string",
+                "enum": [
+                  "immediate_outreach",
+                  "qualify_more",
+                  "nurture",
+                  "disqualify"
+                ]
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "urgent",
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "const": "routing"
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "target_type",
+              "target_node",
+              "execution_tier",
+              "requires_fallback",
+              "timeout_ms"
+            ],
+            "properties": {
+              "target_type": {
+                "type": "string",
+                "enum": [
+                  "llm_fast",
+                  "llm_reasoning",
+                  "rule_service",
+                  "human_queue",
+                  "tool_worker"
+                ]
+              },
+              "target_node": {
+                "type": "string",
+                "enum": [
+                  "fast_local_rules",
+                  "standard_llm_node",
+                  "reasoning_llm_node",
+                  "specialist_service",
+                  "human_review_desk"
+                ]
+              },
+              "execution_tier": {
+                "type": "string",
+                "enum": [
+                  "tier_0_rule",
+                  "tier_1_fast",
+                  "tier_2_standard",
+                  "tier_3_heavy",
+                  "tier_human"
+                ]
+              },
+              "requires_fallback": {
+                "type": "boolean"
+              },
+              "timeout_ms": {
+                "type": "integer",
+                "minimum": 500,
+                "maximum": 120000
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "const": "search_rag"
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "relevance",
+              "claim_support",
+              "should_cite",
+              "sufficiency"
+            ],
+            "properties": {
+              "relevance": {
+                "type": "string",
+                "enum": [
+                  "relevant",
+                  "partially_relevant",
+                  "irrelevant"
+                ]
+              },
+              "claim_support": {
+                "type": "string",
+                "enum": [
+                  "supported",
+                  "partially_supported",
+                  "contradicted",
+                  "not_enough_info"
+                ]
+              },
+              "should_cite": {
+                "type": "boolean"
+              },
+              "sufficiency": {
+                "type": "string",
+                "enum": [
+                  "sufficient",
+                  "needs_more_retrieval",
+                  "discard"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "const": "user_behavior"
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "churn_risk_score",
+              "churn_risk_level",
+              "purchase_intent_score",
+              "purchase_intent_level",
+              "complaint_urgency_score",
+              "complaint_urgency_level",
+              "recommended_intervention"
+            ],
+            "properties": {
+              "churn_risk_score": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "churn_risk_level": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ]
+              },
+              "purchase_intent_score": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "purchase_intent_level": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "medium",
+                  "low",
+                  "none"
+                ]
+              },
+              "complaint_urgency_score": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "complaint_urgency_level": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ]
+              },
+              "recommended_intervention": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "sales_assist",
+                  "retention_outreach",
+                  "urgent_support_escalation"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "const": "workflow_branch"
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "branch",
+              "can_auto_proceed",
+              "blocking_state",
+              "next_sla_hours"
+            ],
+            "properties": {
+              "branch": {
+                "type": "string",
+                "enum": [
+                  "auto_approve",
+                  "send_quote_prep",
+                  "request_missing_info",
+                  "human_review",
+                  "nurture_sequence",
+                  "escalate_ops",
+                  "close_archive"
+                ]
+              },
+              "can_auto_proceed": {
+                "type": "boolean"
+              },
+              "blocking_state": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "missing_data",
+                  "approval_required",
+                  "risk_hold",
+                  "terminal"
+                ]
+              },
+              "next_sla_hours": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 720
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "evaluation_status": "未评测"
+    }
+  ]
+}

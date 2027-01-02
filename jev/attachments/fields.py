@@ -172,15 +172,23 @@ _UNIT_WORDS: Dict[str, Tuple[str, ...]] = {
     "lot": ("lots", "lot", "batches", "batch"),
     "roll": ("rolls", "roll", "卷"),
     "kg": ("kgs", "kg", "公斤", "千克"),
+    "lb": ("lbs", "lb", "磅"),
     "t": ("tonnes", "tonne", "tons", "ton", "mt", "t", "吨"),
     "m": ("meters", "metres", "meter", "metre", "m", "米"),
+    "in": ("inches", "inch", "英寸", "吋"),
     "m2": ("sqm", "m2", "平方米"),
 }
 _UNIT_OF = {word: unit for unit, words in _UNIT_WORDS.items() for word in words}
 _MAX_QUANTITY = 1_000_000_000  # a longer number is an order or part number
 # In running text a weight or a length is usually a dimension, and "2 lots" is usually a shipping plan.
 _COUNT_UNITS = [w for unit in ("pcs", "set", "unit", "pair", "roll") for w in _UNIT_WORDS[unit]]
-_MEASURED_UNITS = frozenset({"kg", "t", "m", "m2"})  # "1.000 kg" may be one kilogram or one thousand
+_MEASURED_UNITS = frozenset({"kg", "lb", "t", "m", "in", "m2"})  # "1.000 kg" may be one kilogram or one thousand
+# A parenthetical or slash conversion is the same quantity in the other unit system, not a second order.
+_CONVERSION_PAIR = frozenset({
+    frozenset({"lb", "kg"}), frozenset({"lb", "t"}),
+    frozenset({"in", "m"}), frozenset({"in", "m2"}),
+})
+_CONVERSION_GAP_RE = re.compile(r"^\s*(?:\(|/|约|approx\.?|approximately)\s*$", re.IGNORECASE)
 
 
 def _alternatives(words: Iterable[str]) -> str:
@@ -864,6 +872,8 @@ def _add_labeled_quantity(value: str, location: str, out: FieldCollector, period
     # later numbers need a unit ("500 pcs, then 1000 pcs").
     lead = _ABOUT_RE.match(value)
     start = lead.end() if lead else 0
+    previous_unit = None
+    previous_end = 0
     for i, m in enumerate(_ANY_QUANTITY_RE.finditer(value)):
         if not m.group("unit") and (m.start() != start or _NOT_A_COUNT_RE.match(value, m.end())):
             continue
@@ -871,12 +881,18 @@ def _add_labeled_quantity(value: str, location: str, out: FieldCollector, period
             continue
         in_range = None if m.group("unit") else _RANGE_END_RE.match(value, m.end())  # "20-25 tons"
         unit = _UNIT_OF.get(((m if in_range is None else in_range).group("unit") or "").lower())
+        if (
+            previous_unit and unit and frozenset({previous_unit, unit}) in _CONVERSION_PAIR
+            and _CONVERSION_GAP_RE.match(value[previous_end:m.start()].rstrip(")"))
+        ):
+            continue  # "500 lb (227 kg)" is one quantity, written twice
         convert = _to_number if unit in _MEASURED_UNITS else _to_count
         number = convert(m.group("num"), m.group("k"))
         if not 0 < number <= _MAX_QUANTITY:
             continue
         out.add("quantities", m.group(0), location, quantity=number, unit=unit,
                 period=_period_after(value[m.end():]) or period)
+        previous_unit, previous_end = unit, m.end()
         found = True
         if i >= 9:
             break

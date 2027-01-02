@@ -121,5 +121,12 @@ def new_result(
         "fields": {name: [] for name in FIELD_NAMES},
         "line_items": [],
         "ocr": {"requested": bool(ocr_requested), "used": False},
+        "quote_hints": {
+            "thickness": False,
+            "tooling": False,
+            "power_supply": False,
+            "specification": False,
+            "machine_model": False,
+        },
         "content_is_untrusted": True,
     }

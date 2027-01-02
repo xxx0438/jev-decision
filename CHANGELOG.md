@@ -8,6 +8,14 @@ Notable changes to Jev / InquiryOS. Changes before this file was added are in th
 
 ### Added
 
+- **Release hardening.** A scanned or image-only PDF returns `no_text` and leaves every field empty. Password-protected,
+  oversized, and damaged files fail closed. Sheet thickness is read only when the text says it is a thickness, in millimetres
+  or inches, and the units are not converted. An unread drawing does not supply tolerance or thickness.
+- Attachment results include `quote_hints` for thickness, tooling, power supply, specification, and machine model found in the text that was read.
+- Published JSON Schema [`schemas/jev-decision-output-1.0.0.schema.json`](schemas/jev-decision-output-1.0.0.schema.json), with a contract test.
+  `schema_version` stays `1.0.0`.
+- Draft notes for the next version: [docs/RELEASE_NOTES_DRAFT.md](docs/RELEASE_NOTES_DRAFT.md). Not a release.
+
 - **Missing information and quote readiness.** `inquiry_triage` and `inquiry_classification` also return `missing_fields`
   and `quote_readiness`. Required fields depend on the product category, and the email, CRM notes, and attachment
   extractions are read together. Suggested questions are in the buyer's language. See [docs/QUOTE_READINESS.md](docs/QUOTE_READINESS.md).
@@ -47,3 +55,5 @@ Notable changes to Jev / InquiryOS. Changes before this file was added are in th
   以及 STEP / IGES / DXF / DWG 的基本信息；新增 MCP 工具 `jev_extract_attachment`（共 14 个工具）和命令 `extract-attachment`；导入 `.eml` 时自动读取附件；OCR 可选，默认关闭。
 - 每个文件在独立的受限进程中读取，不执行宏，不记录附件内容，也不把附件写到磁盘。隐藏行列、否定或未勾选的值、包装数量、材料牌号、轴承型号和付款期限不会当成订购数量、认证或交期。规则未评测。
 - 删除询盘时，附件提取结果一并删除。新增英文 README 和本更新日志。
+- 扫描件在未读出文字时返回 `no_text`，字段留空。加密、超限和损坏的文件不猜测内容。板厚只在原文写明厚度时读取，毫米和英寸都不换算。未读出的图纸不提供公差或板厚。
+- 公布决策输出的 JSON Schema。`schema_version` 仍为 `1.0.0`。下一版本说明草稿见 `docs/RELEASE_NOTES_DRAFT.md`，尚未发布。

@@ -87,7 +87,7 @@ In the client, ask it to list the Jev tools, then call `jev_list_inquiries`. You
 | `jev_submit_review` | Append a human review or correction (approved / corrected / rejected) to a stored inquiry; earlier reviews are never rewritten. Write |
 | `jev_update_inquiry` | Edit stored inquiry text and metadata (subject, body, sender, received_at, company, crm_industry, crm_stage, demo_label) and append an edit-history entry; classification labels are changed with `jev_submit_review`. Write |
 | `jev_delete_inquiry` | Remove a stored inquiry after `confirm: true`: its text is erased and it is hidden from listing, detail, and future consented exports and label returns; append-only classification and review rows are kept. Destructive write |
-| `jev_list_schemas` | Inspect Jev envelope and scenario schemas |
+| `jev_list_schemas` | Inspect Jev envelope and scenario schemas. The published JSON Schema is `schemas/jev-decision-output-1.0.0.schema.json` |
 
 ## Attachments
 

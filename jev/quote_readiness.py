@@ -102,11 +102,22 @@ _EXISTING_QUOTE_RE = re.compile(
 )
 _CLAIM_RE = re.compile(r"\b(?:warranty claim|refund|complain\w*|compensation|return the)\b|投诉|退款|索赔|退货", re.IGNORECASE)
 _TONS_RE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:tons?|tonnes?|mt)\b|\d+(?:[.,]\d+)?\s*吨", re.IGNORECASE)
+# A thickness is counted only when the text says it is a thickness. A bare "2 mm" may be a
+# length or a tolerance, so it is left unread. Metric and imperial units are both accepted
+# as written. Nothing is converted from one system to the other.
+_THICKNESS_UNIT = r"(?:mm|cm|毫米|inch|inches|in|英寸|吋|\")"
 _THICKNESS_RE = re.compile(
-    r"(?:thickness|thick|板厚|厚度)\s*[:：]?\s*\d+(?:[.,]\d+)?\s*(?:mm|毫米)?"
-    r"|\d+(?:[.,]\d+)?\s*(?:mm|毫米)\b",
+    rf"(?:thickness|thick|板厚|厚度)\s*[:：]?\s*\d+(?:[.,]\d+)?\s*{_THICKNESS_UNIT}?"
+    rf"|\d+(?:[.,]\d+)?\s*{_THICKNESS_UNIT}\s*(?:thick|板厚|厚度)",
     re.IGNORECASE,
 )
+QUOTE_HINT_FIELDS = ("thickness", "tooling", "power_supply", "specification", "machine_model")
+_READABLE_EXTRACTION = frozenset({"ok", "partial"})
+
+
+def _extraction_was_read(result: Mapping[str, Any]) -> bool:
+    """Trust a result only when its status and error agree that the file was read."""
+    return result.get("status") in _READABLE_EXTRACTION and not result.get("error")
 _MODEL_RE = re.compile(
     r"\b(?:model|type|型号)\s*[:#]?\s*[A-Z0-9][\w\-./]{1,24}\b"
     r"|\b(?:CAT|Caterpillar|Komatsu|Volvo|Hitachi|Sany|XCMG|LiuGong|Doosan|Hyundai)\s*[A-Z]{0,3}\s*\d{2,4}[A-Z]?\b",
@@ -239,6 +250,39 @@ def _is_decoration(name: str, result: Optional[Mapping[str, Any]]) -> bool:
     return bool(_DECORATION_RE.match(name))
 
 
+def hints_from_text(text: str) -> Dict[str, bool]:
+    """Quote facts that the attachment field rules do not store, read only when the text says them."""
+    hints = {field: False for field in QUOTE_HINT_FIELDS}
+    if not text:
+        return hints
+    if _THICKNESS_RE.search(text):
+        hints["thickness"] = True
+    for match in _TOOLING_RE.finditer(text):
+        window = text[max(0, match.start() - 25):match.end() + 15]
+        if not _NOT_YET_RE.search(window):
+            hints["tooling"] = True
+            break
+    if _POWER_RE.search(text):
+        hints["power_supply"] = True
+    if _SPEC_RE.search(text):
+        hints["specification"] = True
+    if _MODEL_RE.search(text):
+        hints["machine_model"] = True
+    return hints
+
+
+def _extraction_text(result: Mapping[str, Any]) -> str:
+    """Text already extracted from a file. Used when an older result has no quote hints."""
+    parts: List[str] = []
+    for values in (result.get("fields") or {}).values():
+        if isinstance(values, list):
+            parts.extend(str(item.get("value", "")) for item in values if isinstance(item, dict))
+    for item in result.get("line_items") or ():
+        if isinstance(item, dict):
+            parts.extend(str(value) for key, value in item.items() if key != "location" and value not in (None, ""))
+    return "\n".join(parts)
+
+
 def _read_attachments(email: Mapping[str, Any], evidence: _Evidence) -> Tuple[bool, bool, List[Mapping[str, Any]]]:
     """Returns (any file came with the message, a file was not fully read, rows of the parts lists)."""
     results = {str(r["filename"]).casefold(): r for r in email.get("attachment_extractions") or ()}
@@ -248,12 +292,22 @@ def _read_attachments(email: Mapping[str, Any], evidence: _Evidence) -> Tuple[bo
     unread = False
     files = {key: name for key, name in names.items() if not _is_decoration(name, results.get(key))}
     for result in results.values():
+        # A scan, a locked file, or a failed read must not fill quote fields.
+        if not _extraction_was_read(result):
+            continue
         evidence.add_values(result["fields"], "attachment")
         items.extend(result["line_items"][:_MAX_LINE_ITEMS])
+        hints = result.get("quote_hints")
+        if not isinstance(hints, dict):
+            hints = hints_from_text(_extraction_text(result))
+        for field in QUOTE_HINT_FIELDS:
+            if hints.get(field) is True:
+                evidence.add(field, "attachment")
     items = items[:_MAX_LINE_ITEMS]
     evidence.add_line_items(items)
     for key, name in files.items():
         result = results.get(key)
+        readable = result is not None and _extraction_was_read(result)
         is_model, is_drawing = bool(_MODEL_FILE_RE.search(name)), bool(_DRAWING_FILE_RE.search(name))
         if result is not None:
             is_model |= result["kind"] in ("step", "iges")
@@ -265,8 +319,10 @@ def _read_attachments(email: Mapping[str, Any], evidence: _Evidence) -> Tuple[bo
                 len(ref) >= 4 and ref in stem for ref in evidence.drawing_references
             )
         if is_model or is_drawing:
-            evidence.add_drawing("attachment", is_2d=is_drawing)
-        elif result is None or result["status"] not in ("ok",):
+            # The file name can show that a drawing was attached. Tolerance, finish, and
+            # thickness are taken from that drawing only when the file was fully read.
+            evidence.add_drawing("attachment", is_2d=bool(is_drawing and readable and result.get("status") == "ok"))
+        if not readable or result.get("status") != "ok":
             unread = True
     return bool(files), unread, items
 
@@ -276,7 +332,9 @@ def _read_message(text: str, lowered: str, hits: Mapping[str, List[str]], eviden
     for pattern, is_2d in ((_DRAWING_ATTACHED_RE, True), (_MODEL_ATTACHED_RE, False)):
         for m in pattern.finditer(text):
             if not _NOT_YET_RE.search(text[max(0, m.start() - 25):m.end() + 15]):
-                evidence.add_drawing(source, is_2d=is_2d)
+                # The message says a drawing was sent. That answers "drawing". It does not
+                # show that tolerance or thickness was read from the file.
+                evidence.add_drawing(source, is_2d=False)
     specific = [k for keywords in hits.values() for k in keywords if k not in GENERIC_KEYWORDS]
     if specific:
         evidence.add("product", source)
