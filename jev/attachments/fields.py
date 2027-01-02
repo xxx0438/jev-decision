@@ -232,7 +232,16 @@ _NOT_A_COUNT_RE = re.compile(
 _RANGE_END_RE = re.compile(
     rf"\s?(?:[\-–—~至到]|to)\s?(?:{_COUNT_NUMBER})\s*(?P<unit>{_alternatives(_UNIT_OF)})(?![A-Za-z0-9])", re.IGNORECASE
 )
-_QTY_WORD_RE = re.compile(r"(?<![A-Za-z])(?:qty|q'ty|quantity)\.?\s+(?P<list>\d[\d,./ *×x~–\-]{0,60}[A-Za-z]{0,7})", re.IGNORECASE)
+_QTY_WORD_RE = re.compile(
+    r"(?<![A-Za-z])(?:qty|q'ty|quantity)\.?\s+(?P<list>\d[\d./ *×x~–\-]{0,40}(?:,\d{3})*\s*[A-Za-z]{0,7})",
+    re.IGNORECASE,
+)
+_MOQ_AFTER_RE = re.compile(r"\s*\(?\s*(?:moq|minimum|min\.?|only)\b", re.IGNORECASE)
+_MOQ_BEFORE_RE = re.compile(
+    r"\b(?:moq|minimum|min\.?|at least|less than|not less than|no less than)\b|起订|至少|不少于",
+    re.IGNORECASE,
+)
+_PACK_QTY_BEFORE_RE = re.compile(r"\b(?:pack|packing|package|carton|inner|outer)\b|包装", re.IGNORECASE)
 # "3 x 500 pcs", "3*500 pcs", "5 boxes x 100 pcs": a pack, not an order quantity.
 _PACK_TIMES_RE = re.compile(
     r"(?<![A-Za-z0-9])\d[\d,.]*\s*(?:(?:boxes|box|cartons|carton|ctns?|cases|case|bags|bag|packs|pack|crates|crate|pallets|pallet|skids|skid)\s+)?"
@@ -940,7 +949,9 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
         if (
             free("quantities", m) and not any(a <= m.start("list") < b for a, b in packed)
             and not _NOT_ORDERED_RE.search(before_qty)
-            and not re.search(r"\b(?:moq|minimum|min\.?)\b|起订", re.split(r"[,;，]", before_qty)[-1], re.IGNORECASE)
+            and not _MOQ_BEFORE_RE.search(re.split(r"[,;，]", before_qty)[-1])
+            and not _PACK_QTY_BEFORE_RE.search(re.split(r"[,;，]", before_qty)[-1])
+            and not _MOQ_AFTER_RE.match(line, m.end())
         ):
             _add_labeled_quantity(m.group("list"), location, out, _period_of(line[max(0, m.start() - 30):m.start()]))
     for m in _PRICE_BREAKS_RE.finditer(line):
@@ -954,8 +965,8 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
             or any(a <= m.start() < b or a < m.end() <= b for a, b in packed)
             or _PACK_SIZE_BEFORE_RE.search(before_count) or _PACK_CONTEXT_RE.search(before_count)
             or _PER_SET_AFTER_RE.match(line, m.end())
-            or re.search(r"\b(?:moq|minimum|min\.?)\b|起订", re.split(r"[,;，]", before_count)[-1], re.IGNORECASE)
-            or re.match(r"\s*\(?\s*(?:moq|minimum|min\.?)\b", line[m.end():], re.IGNORECASE)
+            or _MOQ_BEFORE_RE.search(re.split(r"[,;，]", before_count)[-1])
+            or _MOQ_AFTER_RE.match(line, m.end())
         ):
             continue
         before, after = line[:m.start()], line[m.end():]
