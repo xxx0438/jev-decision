@@ -14,8 +14,11 @@ from .models import (
     BackendName,
     EngineMode,
     EVALUATION_STATUS_DEFAULT,
+    RULE_COMPUTED_FIELDS,
+    SCENARIO_SCHEMAS,
     SCHEMA_VERSION,
 )
+from .quote_readiness import quote_fields_for
 from .validation import validate_envelope, validate_input, validate_scenario
 
 
@@ -80,6 +83,10 @@ class JevEngine:
         scenario = validate_scenario(scenario)
         validated_payload = validate_input(scenario, payload)
         result = self.backend.decide(scenario, validated_payload)
+        decision = result.decision
+        if "quote_readiness" in SCENARIO_SCHEMAS[scenario]["fields"] and self.backend.backend_name != BackendName.MOCK_EXAMPLE.value:
+            own = {k: v for k, v in decision.items() if k not in RULE_COMPUTED_FIELDS}
+            decision = {**own, **quote_fields_for(scenario, validated_payload, own)}
 
         # If an LLM backend fell back to heuristic, report heuristic truthfully.
         if result.fallback_from == BackendName.LLM.value:
@@ -95,7 +102,7 @@ class JevEngine:
             "decision_id": _deterministic_decision_id(
                 scenario, validated_payload, actual_backend
             ),
-            "decision": result.decision,
+            "decision": decision,
             # inquiry_classification default is 0.628 (3 decimals); other scenarios keep 2 decimals.
             "confidence": round(
                 float(result.confidence), 3 if scenario == "inquiry_classification" else 2

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any, Dict, List, Set, Tuple
 
 from ..models import BackendName, EngineMode, ReasonCode
@@ -175,6 +176,20 @@ RFQ_KEYWORDS = (
     "单价",
     "方案报价",
 )
+
+# "We want to buy 3 excavators" asks for a price without a quote word. The second part holds quote
+# words in the other languages that Jev can write questions in.
+PURCHASE_KEYWORDS = (
+    "want to buy", "like to buy", "looking to buy", "interested in buying", "want to purchase",
+    "like to purchase", "looking to purchase", "interested in purchasing", "request for price",
+    "求购", "想购买", "想采购", "想买",
+    "cotización", "cotizacion", "presupuesto", "solicitud de precio",
+    "cotação", "cotacao", "orçamento", "orcamento",
+    "demande de devis", "un devis", "votre devis", "devis pour", "demande de prix", "offre de prix",
+    "preisanfrage", "angebotsanfrage", "ein angebot", "ihr angebot", "angebot für", "angebot fuer",
+    "коммерческое предложение", "запрос цены", "запрос цен", "выслать цену", "расчет стоимости", "расчёт стоимости",
+)
+RFQ_KEYWORDS = RFQ_KEYWORDS + PURCHASE_KEYWORDS
 
 TECHNICAL_KEYWORDS = (
     "tolerance",
@@ -351,7 +366,7 @@ def _has_strong_rfq_signal(text: str) -> bool:
     strong = (
         "rfq", "request for quote", "request for quotation", "quotation", "quote",
         "pricing", "price list", "purchase order", "报价", "询价", "方案报价",
-    )
+    ) + PURCHASE_KEYWORDS
     for kw in strong:
         for m in _keyword_pattern(kw).finditer(text):
             prefix = text[max(0, m.start() - 32):m.start()]
@@ -436,6 +451,7 @@ def _is_ascii_keyword(keyword: str) -> bool:
     return all(ord(ch) < 128 for ch in keyword)
 
 
+@lru_cache(maxsize=4096)
 def _keyword_pattern(keyword: str) -> "re.Pattern[str]":
     """English keywords match whole words (plus a short inflection such as plural 's').
 
@@ -453,12 +469,13 @@ def _keyword_pattern(keyword: str) -> "re.Pattern[str]":
 def _find_keyword_spans(text: str, keywords: Tuple[str, ...]) -> List[Tuple[int, int]]:
     spans: List[Tuple[int, int]] = []
     for kw in keywords:
-        spans.extend((m.start(), m.end()) for m in _keyword_pattern(kw).finditer(text))
+        if kw in text:  # much faster than the pattern, and most keywords are absent
+            spans.extend((m.start(), m.end()) for m in _keyword_pattern(kw).finditer(text))
     return spans
 
 
 def _contains_any_words(text: str, keywords: Tuple[str, ...]) -> bool:
-    return any(_keyword_pattern(kw).search(text) for kw in keywords)
+    return any(kw in text and _keyword_pattern(kw).search(text) for kw in keywords)
 
 
 # Negation right before an urgency keyword, e.g. "not urgent", "no strict deadline", "不紧急".
@@ -545,7 +562,7 @@ def _normalize_inquiry_payload(payload: Dict[str, Any]) -> Tuple[Dict[str, Any],
     email: Dict[str, Any] = dict(payload.get("email") or {})
     crm: Dict[str, Any] = dict(payload.get("crm") or {})
 
-    for k in ("subject", "body", "sender", "received_at", "attachments"):
+    for k in ("subject", "body", "sender", "received_at", "attachments", "attachment_extractions"):
         if k in payload and k not in email:
             email[k] = payload[k]
 

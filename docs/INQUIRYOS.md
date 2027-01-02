@@ -34,7 +34,7 @@ InquiryOS uses Jev as the structured decision engine for industrial inquiry clas
 | `inquiry_type` | `rfq`, `product_inquiry`, `quote_follow_up`, `order_status`, `delivery_inquiry`, `technical_support`, `partnership`, `marketing`, `spam`, `other`, `unknown` |
 | `customer_type` | `manufacturer`, `distributor`, `trading_company`, `end_user`, `procurement_agent`, `service_provider`, `other`, `unknown` |
 | `industry` | `machinery`, `automotive`, `electronics`, `metal_fabrication`, `construction`, `packaging`, `energy`, `other`, `unknown` |
-| `product_category` | `cnc_machinery`, `industrial_machinery`, `spare_parts`, `tools`, `industrial_automation`, `electrical_equipment`, `other`, `unknown` |
+| `product_category` | `cnc_machinery`, `industrial_machinery`, `spare_parts`, `tools`, `industrial_automation`, `electrical_equipment`, `injection_molding`, `sheet_metal`, `metal_fabrication`, `heavy_machinery`, `construction_machinery`, `engineering_vehicles`, `mechanical_equipment`, `transportation_equipment`, `other`, `unknown` |
 | `buying_stage` | `early_research`, `comparing_suppliers`, `requesting_quotation`, `negotiation`, `ready_to_order`, `existing_order`, `after_sales`, `unknown` |
 | `purchase_intent_score` | integer 1–5 (rule score, not a probability) |
 | `urgency_score` | integer 1–5 (rule score, not a probability) |

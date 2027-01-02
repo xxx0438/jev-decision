@@ -59,6 +59,13 @@ The launcher works from any working directory. To try it with data, load the fic
 | `jev_delete_inquiry` | Erase one inquiry after `confirm: true` | Local database |
 | `jev_list_schemas` | Output schemas and enum values | – |
 
+## Missing information and quote readiness
+
+`inquiry_triage` and `inquiry_classification` also return `missing_fields` and `quote_readiness`.
+The required fields depend on the product category. The email, the CRM notes, and the attachment
+extractions are read together. Each missing field has a question in the buyer's language.
+The rules are not evaluated. Details: [`docs/QUOTE_READINESS.md`](docs/QUOTE_READINESS.md).
+
 ## Attachment content extraction
 
 Jev reads the RFQ content of attachments locally: PDF (text layer), XLSX, XLS, CSV, TXT, and DOCX give part names, part numbers,

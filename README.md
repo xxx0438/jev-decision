@@ -15,6 +15,11 @@ Jev 是为 MachineryAEO 开发的本地决策程序。它接收自然语言或�
 - **支持批量模式（`batch`）**：读取 `.json` / `.jsonl` / `.csv` 文件，每行输出一条通过 Schema 校验的结构化决策 JSON；内置兼容英文标准字段及本机 HubSpot 导出表的中英双语列名（如 `公司名称 Company name`、`行业 Industry`、`跟进状态 Follow-up status`、`备注` 等）。
 - **核心返回字段**：`is_icp`、`intent_level`、`urgency`、`worth_follow_up`、`next_branch`、`inquiry_type`、`priority`，外加统一信封中的 `confidence` 与 `reason_codes`。
 
+### 缺失信息与可报价状态
+- `inquiry_triage` 和 `inquiry_classification` 另外返回 `missing_fields` 和 `quote_readiness`。原有字段不变。
+- 按产品类别检查报价所需信息。邮件正文、CRM 备注和附件提取结果一起看。每个缺失字段附带买家语言的提问。规则**未评测**。详见 [`docs/QUOTE_READINESS.md`](docs/QUOTE_READINESS.md)。
+- 产品类别包括注塑、钣金、重型机械、工程机械、工程车辆、机械设备、运输设备和备件，支持中英文及其他欧洲语言关键词。
+
 ### 询盘附件内容提取
 - **读取附件里的 RFQ 内容**：PDF（文字层）、XLSX / XLS / CSV（BOM 与数量表）、DOCX、TXT，提取零件名称、材料、数量、公差、表面处理、图纸编号、交期、目的地 / 贸易术语、认证，并给出每个值在文件中的位置；STEP / IGES / DXF / DWG 读取类型、单位、零件数和实体数等基本信息。
 - **全部在本机运行**：不上传，不调用模型；扫描件和图片的 OCR 是可选项，默认关闭。详见 [附件内容提取](#附件内容提取本机可选-ocr) 和 [`docs/ATTACHMENTS.md`](docs/ATTACHMENTS.md)。
@@ -48,6 +53,7 @@ jev-decision/
 │   ├── SCHEMA.md              # 统一信封 + 各场景字段契约与枚举值
 │   ├── INQUIRYOS.md           # 询盘库、审核、评测、备份说明
 │   ├── ATTACHMENTS.md         # 附件内容提取：格式、结果字段、限制与安全
+│   ├── QUOTE_READINESS.md     # 缺失信息与可报价状态
 │   ├── RFQ_LABELING_SPEC.md   # 真实 RFQ 脱敏与人工标注规范
 │   ├── DECISIONS.md           # 已确认的产品决定
 │   └── LOCAL_TEAM_DEPLOYMENT.md # 本地团队部署：每客户一个数据库、操作员文件权限、异地备份责任
