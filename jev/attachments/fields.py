@@ -236,12 +236,15 @@ _QTY_WORD_RE = re.compile(
     r"(?<![A-Za-z])(?:qty|q'ty|quantity)\.?\s+(?P<list>\d[\d./ *×x~–\-]{0,40}(?:,\d{3})*\s*[A-Za-z]{0,7})",
     re.IGNORECASE,
 )
-_MOQ_AFTER_RE = re.compile(r"\s*\(?\s*(?:moq|minimum|min\.?|only)\b", re.IGNORECASE)
+_MOQ_AFTER_RE = re.compile(r"\s*\(?\s*(?:moq|minimum|min\.?)\b(?!\s*\d)", re.IGNORECASE)
 _MOQ_BEFORE_RE = re.compile(
     r"\b(?:moq|minimum|min\.?|at least|less than|not less than|no less than)\b|起订|至少|不少于",
     re.IGNORECASE,
 )
-_PACK_QTY_BEFORE_RE = re.compile(r"\b(?:pack|packing|package|carton|inner|outer)\b|包装", re.IGNORECASE)
+_PACK_QTY_BEFORE_RE = re.compile(
+    r"\b(?:pack(?:age|aging)?|spq|mpq|carton|case|inner|outer|master|sales\s+unit|unit\s+pack|per\s+carton)\b|包装",
+    re.IGNORECASE,
+)
 # "3 x 500 pcs", "3*500 pcs", "5 boxes x 100 pcs": a pack, not an order quantity.
 _PACK_TIMES_RE = re.compile(
     r"(?<![A-Za-z0-9])\d[\d,.]*\s*(?:(?:boxes|box|cartons|carton|ctns?|cases|case|bags|bag|packs|pack|crates|crate|pallets|pallet|skids|skid)\s+)?"
@@ -787,8 +790,14 @@ def _add_labeled(field: str, label: str, raw: str, location: str, out: FieldColl
     if field == "quantities":
         if re.search(r"per\s*set|/\s*set|pack\s*size|case\s*pack|\binner\b|\bouter\b", label, re.IGNORECASE):
             return False
-        if re.search(r"\b(?:moq|minimum|min\.?)\b|起订", label + " " + raw, re.IGNORECASE):
-            return False  # "Min. order qty: 100 pcs" is the seller's minimum
+        if re.search(
+            r"\b(?:moq|mpq|spq|minimum|min\.?|pack(?:age|aging)?|carton|case|inner|outer|master|sales\s+unit)\b|起订|包装",
+            label,
+            re.IGNORECASE,
+        ):
+            return False  # "Min. order qty" and "Pack qty" are not the order quantity
+        if re.search(r"\d\s*(?:pcs|pc|pieces|ea)?\s*\(?\s*(?:minimum|moq|min\.?)\b(?!\s*\d)", raw, re.IGNORECASE):
+            return False
         return _add_labeled_quantity(value, location, out, _period_of(label))
     if field == "delivery_dates":
         return _add_delivery(value, location, out)
@@ -964,6 +973,7 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
             or _PHONE_BEFORE_RE.search(before_count) or _stock_not_ordered(before_count)
             or any(a <= m.start() < b or a < m.end() <= b for a, b in packed)
             or _PACK_SIZE_BEFORE_RE.search(before_count) or _PACK_CONTEXT_RE.search(before_count)
+            or _PACK_QTY_BEFORE_RE.search(re.split(r"[,;，]", before_count)[-1])
             or _PER_SET_AFTER_RE.match(line, m.end())
             or _MOQ_BEFORE_RE.search(re.split(r"[,;，]", before_count)[-1])
             or _MOQ_AFTER_RE.match(line, m.end())

@@ -385,6 +385,12 @@ class TestFieldRules(unittest.TestCase):
             ("at least 100 pcs per order", []),
             ("Pack qty 50, Qty 2000", [(2000, None)]),
             ("standard pack quantity 50, order 2000 pcs", [(2000, "pcs")]),
+            ("Unit pack: 50 pcs", []),
+            ("SPQ 50 pcs", []),
+            ("MPQ 100 pcs", []),
+            ("Pack Qty.: 50 / Order Qty: 2000", [(2000, None)]),
+            ("per carton 48 pcs, total 2400 pcs", [(2400, "pcs")]),
+            ("Order quantity: 5000 pcs (min 100)", [(5000, "pcs")]),
             ("minimum quantity 100 pcs, we need 5000 pcs", [(5000, "pcs")]),
             ("装2个20尺柜", []),                                        # two containers
         ):
