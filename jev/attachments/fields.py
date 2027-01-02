@@ -778,6 +778,8 @@ def _add_labeled(field: str, label: str, raw: str, location: str, out: FieldColl
     if field == "quantities":
         if re.search(r"per\s*set|/\s*set|pack\s*size|case\s*pack|\binner\b|\bouter\b", label, re.IGNORECASE):
             return False
+        if re.search(r"\b(?:moq|minimum|min\.?)\b|起订", label + " " + raw, re.IGNORECASE):
+            return False  # "Min. order qty: 100 pcs" is the seller's minimum
         return _add_labeled_quantity(value, location, out, _period_of(label))
     if field == "delivery_dates":
         return _add_delivery(value, location, out)
@@ -938,6 +940,7 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
         if (
             free("quantities", m) and not any(a <= m.start("list") < b for a, b in packed)
             and not _NOT_ORDERED_RE.search(before_qty)
+            and not re.search(r"\b(?:moq|minimum|min\.?)\b|起订", re.split(r"[,;，]", before_qty)[-1], re.IGNORECASE)
         ):
             _add_labeled_quantity(m.group("list"), location, out, _period_of(line[max(0, m.start() - 30):m.start()]))
     for m in _PRICE_BREAKS_RE.finditer(line):
@@ -951,6 +954,8 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
             or any(a <= m.start() < b or a < m.end() <= b for a, b in packed)
             or _PACK_SIZE_BEFORE_RE.search(before_count) or _PACK_CONTEXT_RE.search(before_count)
             or _PER_SET_AFTER_RE.match(line, m.end())
+            or re.search(r"\b(?:moq|minimum|min\.?)\b|起订", re.split(r"[,;，]", before_count)[-1], re.IGNORECASE)
+            or re.match(r"\s*\(?\s*(?:moq|minimum|min\.?)\b", line[m.end():], re.IGNORECASE)
         ):
             continue
         before, after = line[:m.start()], line[m.end():]

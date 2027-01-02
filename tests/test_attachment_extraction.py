@@ -378,6 +378,9 @@ class TestFieldRules(unittest.TestCase):
             ("MOQ 1000 pcs is fine", []),                              # the seller's minimum
             ("minimum order quantity 100 pcs", []),
             ("Minimum 100 pcs", []),
+            ("Min. order qty: 100 pcs", []),
+            ("Order qty: 100 pcs (minimum)", []),
+            ("Order quantity: 100 pcs MOQ", []),
             ("minimum quantity 100 pcs, we need 5000 pcs", [(5000, "pcs")]),
             ("装2个20尺柜", []),                                        # two containers
         ):
