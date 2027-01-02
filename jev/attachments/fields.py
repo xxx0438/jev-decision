@@ -235,16 +235,26 @@ _RANGE_END_RE = re.compile(
 _QTY_WORD_RE = re.compile(r"(?<![A-Za-z])(?:qty|q'ty|quantity)\.?\s+(?P<list>\d[\d,./ *×x~–\-]{0,60}[A-Za-z]{0,7})", re.IGNORECASE)
 # "3 x 500 pcs", "3*500 pcs", "5 boxes x 100 pcs": a pack, not an order quantity.
 _PACK_TIMES_RE = re.compile(
-    r"(?<![A-Za-z0-9])\d[\d,.]*\s*(?:(?:boxes|box|cartons|carton|ctns?|cases|case|bags|bag|packs|pack|crates|crate|pallets|pallet)\s+)?"
+    r"(?<![A-Za-z0-9])\d[\d,.]*\s*(?:(?:boxes|box|cartons|carton|ctns?|cases|case|bags|bag|packs|pack|crates|crate|pallets|pallet|skids|skid)\s+)?"
     r"(?:[x×*]|@)\s*\d[\d,.]*",
     re.IGNORECASE,
 )
 _PACK_SIZE_BEFORE_RE = re.compile(
-    r"(?:boxes|box|cartons|carton|ctns?|cases|case|bags|bag|packs|pack|crates|crate|pallets|pallet)\s*(?:of|@|[x×*])\s*$",
+    r"(?:boxes|box|cartons|carton|ctns?|cases|case|bags|bag|packs|pack|crates|crate|pallets|pallet|skids|skid)\s*(?:of|@|[x×*])\s*$",
     re.IGNORECASE,
 )
 _CONTAINER_NOUNS = frozenset(
-    "box boxes carton cartons ctn ctns case cases bag bags pack packs crate crates pallet pallets".split()
+    "box boxes carton cartons ctn ctns case cases bag bags pack packs crate crates pallet pallets skid skids".split()
+)
+# "Pack size 50 pcs", "Inner: 10 pcs", "Case pack 24 ea": packaging, not the order.
+_PACK_CONTEXT_RE = re.compile(
+    r"(?:pack(?:ing)?\s*size|case\s*pack|inner(?:\s*pack)?|outer(?:\s*pack)?|qty\s*per\s*set|per\s*set)\s*:?\s*$",
+    re.IGNORECASE,
+)
+_PER_SET_AFTER_RE = re.compile(r"\s*(?:/|per)\s*(?:set|assy|assembly|machine)\b|\s*每套", re.IGNORECASE)
+_LATER_QTY_RE = re.compile(
+    r"(?:qty|quantity)\.?\s*:?\s*(?P<num>\d[\d,.]*)\s*(?P<unit>pcs|pc|pieces|sets|set|units|unit)?",
+    re.IGNORECASE,
 )
 # "need 10 000 pcs". Without the word before it, "10 500 pcs" may be item 10 of a list, 500 pieces.
 _SPACED_THOUSANDS_RE = re.compile(
@@ -765,6 +775,8 @@ def _add_labeled(field: str, label: str, raw: str, location: str, out: FieldColl
     if not value or _PLACEHOLDER_RE.match(value):
         return False
     if field == "quantities":
+        if re.search(r"per\s*set|/\s*set|pack\s*size|case\s*pack|\binner\b|\bouter\b", label, re.IGNORECASE):
+            return False
         return _add_labeled_quantity(value, location, out, _period_of(label))
     if field == "delivery_dates":
         return _add_delivery(value, location, out)
@@ -816,7 +828,7 @@ def _period_after(text: str) -> Optional[str]:
 
 
 def _add_labeled_quantity(value: str, location: str, out: FieldCollector, period: Optional[str] = None) -> bool:
-    if _PACK_TIMES_RE.search(value) or _PACK_SIZE_BEFORE_RE.search(value):
+    if _PACK_TIMES_RE.search(value) or _PACK_CONTEXT_RE.match(value):
         return False  # "4 ctns x 200 pcs" is a pack, not an order of 4 or 200
     value = _join_spaced_thousands(value, at_start=True)
     breaks = _QUANTITY_LIST_RE.match(value)
@@ -853,6 +865,15 @@ def _add_labeled_quantity(value: str, location: str, out: FieldCollector, period
         number = _to_count(tail.group(1))
         if 0 < number <= _MAX_QUANTITY and not (len(tail.group(1)) == 4 and 1990 <= number <= 2100):
             out.add("quantities", tail.group(1), location, quantity=number, unit=None, period=period)
+            found = True
+    # "Drawn qty: 1 pc for approval, production qty 5000"
+    for later in _LATER_QTY_RE.finditer(value):
+        if later.start() == 0 or _PACK_CONTEXT_RE.search(value[:later.start()]):
+            continue
+        number = _to_count(later.group("num"))
+        if 0 < number <= _MAX_QUANTITY:
+            unit = _UNIT_OF.get((later.group("unit") or "").lower())
+            out.add("quantities", later.group(0), location, quantity=number, unit=unit, period=period)
             found = True
     return found
 
@@ -923,7 +944,8 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
             not free("quantities", m) or _PACKING_RE.match(line, m.end()) or _NOT_ORDERED_RE.search(before_count)
             or _PHONE_BEFORE_RE.search(before_count) or _stock_not_ordered(before_count)
             or any(a <= m.start() < b or a < m.end() <= b for a, b in packed)
-            or _PACK_SIZE_BEFORE_RE.search(before_count)
+            or _PACK_SIZE_BEFORE_RE.search(before_count) or _PACK_CONTEXT_RE.search(before_count)
+            or _PER_SET_AFTER_RE.match(line, m.end())
         ):
             continue
         before, after = line[:m.start()], line[m.end():]
