@@ -10,6 +10,8 @@ Pure standard library (``sqlite3``), so it runs without third-party packages.
 - ``reviews`` is append-only: every human review or correction adds a new row
   referencing the inquiry and classification version, recording the changed fields
   and the resulting effective decision for auditability.
+- ``attachment_extractions`` holds the RFQ fields read from the attachments of an imported .eml
+  (see ``jev.attachments``). The attachment files are not stored.
 - Nothing here connects to email or HubSpot.
 """
 
@@ -25,10 +27,11 @@ import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .attachments import AttachmentPart, extract_message, extraction_enabled, ocr_enabled
 from .backends.heuristic import _flatten_text, _normalize_inquiry_payload
-from .batch import load_batch_records_with_locations, load_csv_text, parse_eml_bytes
+from .batch import load_batch_records_with_locations, load_csv_text, parse_eml_message
 from .engine import JevEngine
 from .inquiry_classification import (
     BUYING_STAGES,
@@ -359,6 +362,21 @@ BEFORE DELETE ON inquiry_edits
 BEGIN
     SELECT RAISE(ABORT, 'inquiry_edits are append-only: DELETE is not allowed');
 END;
+-- RFQ fields read from the attachments of an imported email (jev.attachments). The attachment
+-- files themselves are not stored. This is kept apart from payload_json, so duplicate detection
+-- does not depend on the extraction rules, and apart from classifications, which stay after an
+-- inquiry is deleted. Deleting an inquiry deletes these rows.
+CREATE TABLE IF NOT EXISTS attachment_extractions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inquiry_id INTEGER NOT NULL REFERENCES inquiries(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attachment_extractions_inquiry
+    ON attachment_extractions (inquiry_id, id);
 """
 
 FILTER_FIELDS = (
@@ -698,14 +716,20 @@ def import_records(
     is_demo: bool = False,
     demo_label: Optional[str] = None,
     backend: str = "heuristic",
+    attachments: Optional[Dict[int, Sequence[AttachmentPart]]] = None,
 ) -> Dict[str, Any]:
-    """Import (payload, location) records, skipping duplicates and reporting invalid rows."""
+    """Import (payload, location) records, skipping duplicates and reporting invalid rows.
+
+    ``attachments`` maps a record's index to the files that came with it. They are read only for
+    new records.
+    """
     engine = JevEngine(backend=backend)
     imported = 0
     duplicates = 0
     invalid: List[Dict[str, str]] = []
     ids: List[int] = []
-    for payload, location in records:
+    extracted: List[Dict[str, Any]] = []
+    for index, (payload, location) in enumerate(records):
         try:
             validate_input("inquiry_classification", payload)
         except JevValidationError as exc:
@@ -715,6 +739,9 @@ def import_records(
         if conn.execute("SELECT 1 FROM inquiries WHERE content_hash = ?", (digest,)).fetchone():
             duplicates += 1
             continue
+        # Before the first INSERT, so the database is not locked while files are being read.
+        parts = (attachments or {}).get(index) or ()
+        extractions = extract_message(parts, ocr=ocr_enabled()) if parts and extraction_enabled() else []
         email, crm = _normalize_inquiry_payload(payload)
         flagged_demo = bool(is_demo or payload.get("example") is True)
         resolved_demo_label = (
@@ -722,12 +749,13 @@ def import_records(
             if flagged_demo
             else None
         )
+        # DO NOTHING: the same message can be imported twice at the same time.
         cur = conn.execute(
             """INSERT INTO inquiries (
                 content_hash, source_type, source_name, source_location, is_demo, demo_label,
                 sender, subject, body, company, crm_industry, crm_stage, received_at,
                 payload_json, created_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(content_hash) DO NOTHING""",
             (
                 digest,
                 source_type,
@@ -746,20 +774,53 @@ def import_records(
                 _now(),
             ),
         )
+        if cur.rowcount == 0:
+            duplicates += 1
+            continue
         inquiry_id = int(cur.lastrowid)
+        _store_attachment_extractions(conn, inquiry_id, extractions)
         classify_and_store(conn, inquiry_id, engine)
         ids.append(inquiry_id)
+        extracted.extend(
+            {"inquiry_id": inquiry_id, **{k: r[k] for k in ("filename", "kind", "status", "error")}}
+            for r in extractions
+        )
         imported += 1
     conn.commit()
     config = get_taxonomy_config(conn)
     if config is not None and ids:
         apply_taxonomy(conn, config, ids)
-    return {
+    result: Dict[str, Any] = {
         "imported": imported,
         "duplicates_skipped": duplicates,
         "invalid": invalid,
         "ids": ids,
     }
+    if extracted:
+        result["attachment_extractions"] = extracted
+    return result
+
+
+def _store_attachment_extractions(
+    conn: sqlite3.Connection, inquiry_id: int, extractions: Sequence[Dict[str, Any]]
+) -> None:
+    conn.executemany(
+        "INSERT INTO attachment_extractions (inquiry_id, filename, kind, status, result_json, created_at) "
+        "VALUES (?,?,?,?,?,?)",
+        [
+            (inquiry_id, r["filename"], r["kind"], r["status"], json.dumps(r, ensure_ascii=False), _now())
+            for r in extractions
+        ],
+    )
+
+
+def get_attachment_extractions(conn: sqlite3.Connection, inquiry_id: int) -> List[Dict[str, Any]]:
+    return [
+        json.loads(r["result_json"])
+        for r in conn.execute(
+            "SELECT result_json FROM attachment_extractions WHERE inquiry_id = ? ORDER BY id", (inquiry_id,)
+        )
+    ]
 
 
 def import_file(
@@ -785,6 +846,7 @@ def import_file(
         is_demo=is_demo,
         demo_label=demo_label,
         backend=backend,
+        attachments={i: r.attachments for i, r in enumerate(records) if r.attachments},
     )
     result["records_in_file"] = len(records)
     return result
@@ -846,8 +908,8 @@ def import_eml_bytes(
     demo_label: Optional[str] = None,
     backend: str = "heuristic",
 ) -> Dict[str, Any]:
-    """Parse and import a single RFC 5322 .eml message."""
-    payload = parse_eml_bytes(raw)
+    """Parse and import a single RFC 5322 .eml message, and read its supported attachments."""
+    payload, parts = parse_eml_message(raw)
     return import_records(
         conn,
         [(payload, source_name)],
@@ -856,6 +918,7 @@ def import_eml_bytes(
         is_demo=is_demo,
         demo_label=demo_label,
         backend=backend,
+        attachments={0: parts},
     )
 
 
@@ -1135,6 +1198,7 @@ def get_inquiry(conn: sqlite3.Connection, inquiry_id: int) -> Optional[Dict[str,
         return None
     item = dict(row)
     item["edit_history"] = get_inquiry_edits(conn, inquiry_id)
+    item["attachment_extractions"] = get_attachment_extractions(conn, inquiry_id)
     item["is_demo"] = bool(item["is_demo"])
     item["payload"] = json.loads(item.pop("payload_json"))
     history = conn.execute(
@@ -1532,6 +1596,7 @@ def delete_inquiry(
         (inquiry_id,),
     )
     conn.execute("DELETE FROM taxonomy_assignments WHERE inquiry_id = ?", (inquiry_id,))
+    conn.execute("DELETE FROM attachment_extractions WHERE inquiry_id = ?", (inquiry_id,))
     # Earlier edit-audit rows hold the old and new text; scrub those values but keep the event.
     for e in conn.execute("SELECT id, changes_json FROM inquiry_edits WHERE inquiry_id = ?", (inquiry_id,)).fetchall():
         scrubbed = {f: {"from": "[deleted]", "to": "[deleted]"} for f in json.loads(e["changes_json"])}

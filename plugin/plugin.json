@@ -1,7 +1,7 @@
 {
   "name": "jev-inquiryos",
   "version": "1.0.0",
-  "description": "Local stdio MCP plugin for Jev structured decisions and InquiryOS industrial B2B inquiry classification, browsing, safe local import, human review, and inquiry editing and deletion.",
+  "description": "Local stdio MCP plugin for Jev structured decisions and InquiryOS industrial B2B inquiry classification, RFQ attachment content extraction (PDF, Excel, CSV, Word, CAD metadata), browsing, safe local import, human review, and inquiry editing and deletion.",
   "repository": "https://github.com/xxx0438/jev-decision",
   "published_to_marketplace": false,
   "transport": "stdio",
@@ -20,6 +20,7 @@
     "jev_list_inquiries",
     "jev_get_inquiry",
     "jev_import_inquiry",
+    "jev_extract_attachment",
     "jev_export_consent",
     "jev_export_deidentified",
     "jev_label_return_consent",
@@ -35,7 +36,8 @@
     "uploads": false,
     "consented_export_default": "off",
     "sends_email": false,
-    "dependencies": "Python 3.10+ standard library only"
+    "dependencies": "Python 3.10+ standard library only. Optional: pypdf for PDF text, xlrd for .xls, local Tesseract and Poppler for OCR",
+    "attachments": "parsed locally in separate resource-limited processes; macros never run; content is never logged or uploaded; OCR is off by default"
   },
   "confidence_disclosure": {
     "inquiry_classification_default": 0.628,

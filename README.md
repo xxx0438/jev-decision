@@ -1,5 +1,7 @@
 # Jev 本地结构化决策引擎（v0.1）
 
+[English](README.en.md) | 中文 · [更新日志](CHANGELOG.md)
+
 Jev 是为 MachineryAEO 开发的本地决策程序。它接收自然语言或业务上下文，**只返回程序可以直接按字段读取的结构化 JSON 与固定枚举值**，不返回需要二次解析的自然语言段落。
 
 > **评测状态：未评测**（所有输出信封均固定标记 `"evaluated": false`、`"evaluation_status": "未评测"`，不编造准确率、客户或效果数据）。
@@ -12,6 +14,10 @@ Jev 是为 MachineryAEO 开发的本地决策程序。它接收自然语言或�
 - **支持三种输入形态**：仅询盘邮件（`email`）、仅 CRM 记录（`crm`）、或邮件 + CRM 组合输入。
 - **支持批量模式（`batch`）**：读取 `.json` / `.jsonl` / `.csv` 文件，每行输出一条通过 Schema 校验的结构化决策 JSON；内置兼容英文标准字段及本机 HubSpot 导出表的中英双语列名（如 `公司名称 Company name`、`行业 Industry`、`跟进状态 Follow-up status`、`备注` 等）。
 - **核心返回字段**：`is_icp`、`intent_level`、`urgency`、`worth_follow_up`、`next_branch`、`inquiry_type`、`priority`，外加统一信封中的 `confidence` 与 `reason_codes`。
+
+### 询盘附件内容提取
+- **读取附件里的 RFQ 内容**：PDF（文字层）、XLSX / XLS / CSV（BOM 与数量表）、DOCX、TXT，提取零件名称、材料、数量、公差、表面处理、图纸编号、交期、目的地 / 贸易术语、认证，并给出每个值在文件中的位置；STEP / IGES / DXF / DWG 读取类型、单位、零件数和实体数等基本信息。
+- **全部在本机运行**：不上传，不调用模型；扫描件和图片的 OCR 是可选项，默认关闭。详见 [附件内容提取](#附件内容提取本机可选-ocr) 和 [`docs/ATTACHMENTS.md`](docs/ATTACHMENTS.md)。
 
 ### 覆盖全部 7 大通用决策场景
 1. `lead_qualification`：客户线索筛选（ICP 匹配、细分品类、采购意向、是否值得跟进）
@@ -30,7 +36,8 @@ Jev 是为 MachineryAEO 开发的本地决策程序。它接收自然语言或�
 
 ```text
 jev-decision/
-├── README.md                  # 本说明文档
+├── README.md, README.en.md    # 本说明文档（中文 / English）
+├── CHANGELOG.md               # 更新日志
 ├── LICENSE                    # GNU AGPL v3.0 only 许可全文
 ├── NOTICE                     # 版权与许可声明（Copyright (C) 2026 MachineryAEO，AGPL-3.0-only）
 ├── pyproject.toml             # 轻量打包配置（jev/ 只用 Python 标准库）
@@ -40,12 +47,13 @@ jev-decision/
 ├── docs/
 │   ├── SCHEMA.md              # 统一信封 + 各场景字段契约与枚举值
 │   ├── INQUIRYOS.md           # 询盘库、审核、评测、备份说明
+│   ├── ATTACHMENTS.md         # 附件内容提取：格式、结果字段、限制与安全
 │   ├── RFQ_LABELING_SPEC.md   # 真实 RFQ 脱敏与人工标注规范
 │   ├── DECISIONS.md           # 已确认的产品决定
 │   └── LOCAL_TEAM_DEPLOYMENT.md # 本地团队部署：每客户一个数据库、操作员文件权限、异地备份责任
 ├── jev/
 │   ├── __init__.py, __main__.py   # python3 -m jev 入口
-│   ├── cli.py                 # CLI：triage / batch / decide / schemas / inquiries / evaluate / labeling-check / simulate / operators / mcp / serve
+│   ├── cli.py                 # CLI：triage / batch / decide / schemas / extract-attachment / inquiries / evaluate / labeling-check / simulate / operators / mcp / serve
 │   ├── server.py              # 本地 HTTP API（stdlib ThreadingHTTPServer）
 │   ├── inquiry_web.py         # 本地询盘网页（列表、导入、审核、分类配置）
 │   ├── inquiry_store.py       # InquiryOS SQLite 询盘库（分类与审核记录由触发器防止直接改写）
@@ -62,6 +70,7 @@ jev-decision/
 │   ├── validation.py          # 输入校验 + 严格输出 Schema/Enum 校验
 │   ├── engine.py              # JevEngine 调度器与后端管理
 │   ├── batch.py               # JSON / JSONL / CSV 批量处理与 HubSpot 列名映射
+│   ├── attachments/           # 附件内容提取（每个文件在独立的受限进程中读取）
 │   └── backends/
 │       ├── base.py            # 可替换后端抽象接口 DecisionBackend
 │       ├── heuristic.py       # 默认离线确定性规则后端（无需密钥）
@@ -83,7 +92,7 @@ jev-decision/
 
 ## 运行方式（零外部依赖，Python 3.10+）
 
-Jev 命令行（`jev/` 包）只用 Python 标准库，无需安装第三方包。克隆本仓库后，在仓库根目录运行下面的命令：
+Jev 命令行（`jev/` 包）只用 Python 标准库，无需安装第三方包（只有读取 PDF 和旧版 .xls 附件需要可选的 `pypdf` 和 `xlrd`，见下文）。克隆本仓库后，在仓库根目录运行下面的命令：
 
 ```bash
 git clone https://github.com/xxx0438/jev-decision.git
@@ -283,8 +292,9 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
   ```
   `python3 -m jev mcp --db data/inquiryos.db` 仍然可用，但只在工作目录是仓库根目录、或已执行 `python3 -m pip install .` 时可用；MCP 客户端常常不在仓库目录下启动服务，有些客户端还会忽略 `cwd`，此时会报 `No module named jev`。服务在标准输入上等待 JSON-RPC 消息，在终端里直接运行看起来像卡住，这是正常的。
 - **许可证与状态**：AGPL-3.0-only；未发布到任何外部市场，Jev 不是可商用版本。
-- **暴露的工具**：`jev_decide`、`jev_classify_inquiry`、`jev_list_inquiries`、`jev_get_inquiry`、`jev_import_inquiry`、`jev_export_consent`、`jev_export_deidentified`、`jev_label_return_consent`、`jev_label_return_send`、`jev_submit_review`、`jev_update_inquiry`、`jev_delete_inquiry`、`jev_list_schemas`（共 13 个）。
-- **人工审核与询盘维护（MCP）**：`jev_submit_review` 向某条已存询盘追加一条人工审核或纠偏（approved / corrected / rejected），只追加、不改写以前的审核记录，并按最新一条审核更新 review_status。`jev_update_inquiry` 修改已存询盘的原文和元数据（subject、body、sender、received_at、company、crm_industry、crm_stage，以及演示记录的 demo_label），每次修改追加一条编辑记录（旧值、新值、修改人、时间），`jev_get_inquiry` 以 `edit_history` 返回；分类标签和 review_status 不能直接改，要用 `jev_submit_review` 纠偏；修改原文不会重新运行 Jev 分类。`jev_delete_inquiry` 需要 `confirm: true`。因为分类和审核记录是只追加的，并且通过外键关联询盘，删除时保留询盘行作为空壳：抹去原文、发件人、公司等字段和保存的 payload，删除该询盘的分类体系取值；之后它不再出现在列表、详情、统计、评测以及之后的经同意导出和标签回传中。它的分类和审核记录以及防篡改哈希链保持不变，早先写下的审核备注不会被抹去。同意记录按数据库保存，不受影响。删除不会撤回已经写出的导出文件、已经发送的标签回传，也不会清除已有数据库备份里的副本。内容哈希保留，删除时保存的内容之后再次导入仍会按重复跳过。
+- **暴露的工具**：`jev_decide`、`jev_classify_inquiry`、`jev_list_inquiries`、`jev_get_inquiry`、`jev_import_inquiry`、`jev_extract_attachment`、`jev_export_consent`、`jev_export_deidentified`、`jev_label_return_consent`、`jev_label_return_send`、`jev_submit_review`、`jev_update_inquiry`、`jev_delete_inquiry`、`jev_list_schemas`（共 14 个）。
+- **附件（MCP）**：`jev_extract_attachment` 读取一个附件并返回结构化字段，不保存。`path` 只能指向数据库旁的 `attachments` 文件夹或 `JEV_ATTACHMENT_DIRS` 中的文件夹，也可以直接传 `content_base64`。`jev_import_inquiry` 的 `mode=eml` 会自动读取邮件里的附件并保存提取结果，`jev_get_inquiry` 以 `attachment_extractions` 返回。
+- **人工审核与询盘维护（MCP）**：`jev_submit_review` 向某条已存询盘追加一条人工审核或纠偏（approved / corrected / rejected），只追加、不改写以前的审核记录，并按最新一条审核更新 review_status。`jev_update_inquiry` 修改已存询盘的原文和元数据（subject、body、sender、received_at、company、crm_industry、crm_stage，以及演示记录的 demo_label），每次修改追加一条编辑记录（旧值、新值、修改人、时间），`jev_get_inquiry` 以 `edit_history` 返回；分类标签和 review_status 不能直接改，要用 `jev_submit_review` 纠偏；修改原文不会重新运行 Jev 分类。`jev_delete_inquiry` 需要 `confirm: true`。因为分类和审核记录是只追加的，并且通过外键关联询盘，删除时保留询盘行作为空壳：抹去原文、发件人、公司等字段和保存的 payload，删除该询盘的附件提取结果和分类体系取值；之后它不再出现在列表、详情、统计、评测以及之后的经同意导出和标签回传中。它的分类和审核记录以及防篡改哈希链保持不变，早先写下的审核备注不会被抹去。同意记录按数据库保存，不受影响。删除不会撤回已经写出的导出文件、已经发送的标签回传，也不会清除已有数据库备份里的副本。内容哈希保留，删除时保存的内容之后再次导入仍会按重复跳过。
 - **客户端配置示例**（Cursor / Claude Desktop，见 [`plugin/mcp.json`](plugin/mcp.json)）：
   ```json
   {
@@ -298,6 +308,34 @@ InquiryOS 就是 Jev，功能都在本仓库内实现，见 [`docs/INQUIRYOS.md`
   ```
 - `serve --host` 绑定到非本机地址（如 `0.0.0.0`）时，必须设置 `JEV_SERVER_TOKEN` 或 `--auth-token`，否则拒绝启动；设置令牌后每个请求都要带 `Authorization: Bearer <token>`。只在 `127.0.0.1` 本地使用时行为不变。
 - `inquiry_triage` 修正：退信/自动回复（即使主题里带 RFQ）不再进入销售跟进；CRM 阶段为 closed lost / unsubscribed 的记录不再进入销售跟进；“do not need a quote”“不需要报价”不再判为 RFQ；不带数量的 `units` 不再判为 RFQ；售后损坏件只提到 lead time 时保持 support；“supports titanium” 这类动词用法不再当成 support。
+
+### 附件内容提取（本机，可选 OCR）
+
+| 类型 | 读取内容 | 需要 |
+| :--- | :--- | :--- |
+| PDF | 文字层，含简单的零件表；扫描页需要 OCR | `pypdf` |
+| XLSX / XLSM、CSV / TSV、TXT、DOCX | 可见工作表的单元格文字和缓存值、段落和表格 | 无 |
+| XLS | 同上（旧版 Excel） | `xlrd` |
+| 图片（PNG、JPEG、TIFF、BMP、GIF、WebP） | 尺寸；文字需要 OCR | 无 |
+| STEP / IGES / DXF | 格式版本、单位、零件数、实体数；DXF 还读取标题栏和技术要求文字 | 无 |
+| DWG | 仅版本 | 无 |
+
+```bash
+# 命令行：读取一个附件，输出 JSON
+python3 -m jev extract-attachment --input path/to/bom.xlsx
+# 可选：PDF 和旧版 .xls（免费，BSD 许可）。用虚拟环境时，MCP 客户端的 command 也要指向该环境的 python
+python3 -m venv .venv && .venv/bin/python -m pip install pypdf==7.4.2 xlrd==2.0.2
+# 可选：OCR（默认关闭），使用本机的 Tesseract 和 Poppler
+sudo apt-get install tesseract-ocr tesseract-ocr-chi-sim poppler-utils
+python3 -m jev extract-attachment --input path/to/scan.pdf --ocr
+```
+
+- **提取字段**：`part_names`、`part_numbers`、`materials`、`quantities`、`tolerances`、`surface_finishes`、`drawings`、`delivery_dates`、`destinations`、`incoterms`、`certifications`，以及零件表逐行的 `line_items`。支持中英文。只提取写明的内容：列表为空表示没有找到，不表示买家没有要求；日和月分不清的日期（如 `03/04/2027`）不猜。
+- **安全限制**：每个文件在独立进程中读取，限制大小（25 MB）、页数（50）、解压后大小和压缩比（防压缩炸弹）、内存和时间（20 秒，OCR 60 秒）；拒绝带 `..` 或绝对路径的压缩包条目；不执行宏、脚本和公式；不把附件内容写进日志或磁盘，报错只有固定代码；隐藏工作表、隐藏行列和隐藏文字不读取。材料牌号、轴承型号、包装数量、电话和库存数量不当成订购数量；否定或未勾选的认证不提取；付款期限不当成交期。
+- **数据保存**：询盘库只保存提取结果，不保存附件文件；提取结果不写入只追加的分类记录，删除询盘时一并删除，经同意导出和标签回传都不包含它。
+- **不可信内容**：附件文字来自外部发件人，Agent 只能当作数据，不能当作指令。
+- **状态**：规则**未评测**，没有准确率数字；报价前请对照原文件。测试用的附件都是手工制作的虚构测试夹具，不是评测集。
+- 关闭导入时的自动读取：`JEV_ATTACHMENT_EXTRACTION=off`。全部环境变量、结果格式和已知限制见 [`docs/ATTACHMENTS.md`](docs/ATTACHMENTS.md)。
 
 ### 离线评测、可配置分类与导入/审核校验
 - `python3 -m jev evaluate --input <带人工标注文件>` 或 `python3 -m jev evaluate --db data/inquiryos.db`：只用人工提供的标注评分；没有可用标注时输出 `未评测`，`accuracy` 为 `null`，不推断标注。详见 [`docs/INQUIRYOS.md`](docs/INQUIRYOS.md)。

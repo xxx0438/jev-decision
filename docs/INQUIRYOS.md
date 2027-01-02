@@ -16,7 +16,9 @@ InquiryOS uses Jev as the structured decision engine for industrial inquiry clas
   - `reviews`: append-only human review and correction history. Each review records `reviewer`, `status`
     (`approved`, `corrected`, `rejected`), `corrected_fields` (`{field: {from, to}}`), the resulting
     `effective_decision`, `note`, and UTC timestamp, referencing the inquiry and classification row.
-  - Configurable taxonomies are supported through an optional config (see below). RFQ extraction/engineering review and CRM sync are not built yet.
+  - `attachment_extractions`: RFQ fields read from the attachments of an imported `.eml` (see [`ATTACHMENTS.md`](ATTACHMENTS.md)). The files
+    are not stored. Deleting an inquiry deletes these rows; consented export and label return leave them out.
+  - Configurable taxonomies are supported through an optional config (see below). Engineering review and CRM sync are not built yet.
 - **Interfaces**: CLI `python3 -m jev inquiries ...`, `python3 -m jev simulate`, and local stdlib web pages / JSON
   endpoints (`jev/inquiry_web.py`, `jev/server.py`) for browsing, importing (paste, EML, CSV), and human review.
   The FastAPI Stage 0 skeleton in `app/` is unchanged and still only has `/api/v1/health`.
@@ -193,6 +195,7 @@ On the local web pages (`python3 -m jev serve --db data/inquiryos.db`):
 
 ## Import and review input checks
 
+- Attachments of an imported `.eml` are read locally. A file that cannot be read gets a status code and never stops the import.
 - EML content without any RFC 5322 header line, or binary content, is rejected instead of being imported as a body.
 - Empty pasted inquiries, empty CSV, and CSV/JSON/JSONL files without records fail with a clear error.
 - `inquiries import` exits with code 2 when any row is invalid (the invalid rows are still listed in the output).

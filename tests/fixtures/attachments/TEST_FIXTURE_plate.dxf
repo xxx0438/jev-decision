@@ -1,0 +1,82 @@
+999
+TEST FIXTURE - fictional data, not a real RFQ
+  0
+SECTION
+  2
+HEADER
+  9
+$ACADVER
+  1
+AC1027
+  9
+$INSUNITS
+ 70
+4
+  0
+ENDSEC
+  0
+SECTION
+  2
+ENTITIES
+  0
+LINE
+  8
+0
+ 10
+0.0
+ 20
+0.0
+ 11
+100.0
+ 21
+0.0
+  0
+CIRCLE
+  8
+0
+ 10
+50.0
+ 20
+50.0
+ 40
+10.0
+  0
+TEXT
+  8
+0
+ 10
+0.0
+ 20
+0.0
+ 40
+5.0
+  1
+MATERIAL: Q345B
+  0
+TEXT
+  8
+0
+ 10
+0.0
+ 20
+9.0
+ 40
+5.0
+  1
+%%c20 %%p0.05
+  0
+MTEXT
+  8
+0
+ 10
+0.0
+ 20
+20.0
+ 40
+5.0
+  1
+{\fArial|b0|i0;SURFACE FINISH: Hot-dip galvanized\PTOLERANCE: ISO 2768-m}
+  0
+ENDSEC
+  0
+EOF

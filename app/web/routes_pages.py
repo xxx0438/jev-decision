@@ -85,6 +85,18 @@ REVIEW_STATUS_ZH = {"pending_review": "待复核", "approved": "已批准", "rej
 SYNC_STATUS_ZH = {"not_synced": "未同步", "synced": "已同步", "failed": "同步失败", "pending": "待同步"}
 templates.env.globals["review_status_zh"] = REVIEW_STATUS_ZH
 templates.env.globals["sync_status_zh"] = SYNC_STATUS_ZH
+ATTACHMENT_STATUS_ZH = {
+    "ok": "已读取", "partial": "部分读取", "no_text": "没有文字层", "unsupported": "不支持的格式", "encrypted": "有密码",
+    "rejected": "超出安全限制，未读取", "dependency_missing": "缺少读取组件", "timeout": "读取超时", "failed": "读取失败",
+    "skipped": "已跳过",
+}
+ATTACHMENT_FIELD_ZH = {
+    "part_names": "零件/产品名称", "part_numbers": "零件号", "materials": "材料", "quantities": "数量",
+    "tolerances": "公差", "surface_finishes": "表面处理", "drawings": "图纸", "delivery_dates": "交期",
+    "destinations": "目的地", "incoterms": "贸易术语", "certifications": "认证/证书",
+}
+templates.env.globals["attachment_status_zh"] = ATTACHMENT_STATUS_ZH
+templates.env.globals["attachment_field_zh"] = ATTACHMENT_FIELD_ZH
 
 
 def _latest_review_id(db: Session, inquiry_id: int) -> int | None:

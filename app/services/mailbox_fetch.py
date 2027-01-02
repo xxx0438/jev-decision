@@ -32,6 +32,7 @@ import re
 import secrets
 import ssl
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -42,6 +43,9 @@ logger = logging.getLogger("inquiry_intelligence.mailbox_fetch")
 
 INITIAL_LOOKBACK_DAYS = 30
 MAX_PER_RUN = 200
+# Reading attachments can take up to a minute per email. After this long a run stops, and the next
+# run goes on with the emails that are left.
+MAX_RUN_SECONDS = 120
 ALLOWED_INTERVALS = (5, 15, 30, 60, 180, 360, 720, 1440)
 DEFAULT_INTERVAL = 30
 SCHEDULER_TICK_SECONDS = 30
@@ -418,8 +422,13 @@ def fetch_imap(db_key: str, session_factory, *, trigger: str, settings=None,
         failures = list(result.get("failures") or [])
         resolved: set[int] = set(result.get("gone") or [])
         session = session_factory()
+        run_ends = time.monotonic() + MAX_RUN_SECONDS
+        left: list[int] = []
         try:
-            for uid, raw in result["messages"]:
+            for position, (uid, raw) in enumerate(result["messages"]):
+                if position and time.monotonic() >= run_ends:
+                    left = [later for later, _raw in result["messages"][position:]]
+                    break
                 key = result["account_key"] + "|" + str(result.get("uidvalidity")) + "|" + str(uid)
                 if key in ledger:
                     duplicates += 1
@@ -450,6 +459,9 @@ def fetch_imap(db_key: str, session_factory, *, trigger: str, settings=None,
         finally:
             session.close()
 
+        new_mail_left = [u for u in left if u in set(result.get("batch") or [])]
+        seen = result.get("seen", 0) - len(new_mail_left)
+        remaining = result.get("remaining", 0) + len(left)
         with _state_lock:
             state = load_state(db_key)
             ledger_list = list(state.get("ledger") or [])
@@ -457,7 +469,7 @@ def fetch_imap(db_key: str, session_factory, *, trigger: str, settings=None,
             cursor = dict(state.get("cursor") or {})
             if result.get("last_uid") is not None:
                 cursor = {"account_key": result["account_key"], "uidvalidity": result.get("uidvalidity"),
-                          "last_uid": result["last_uid"]}
+                          "last_uid": min(new_mail_left) - 1 if new_mail_left else result["last_uid"]}
             elif not cursor or cursor.get("account_key") != result["account_key"]:
                 cursor = {"account_key": result["account_key"], "uidvalidity": result.get("uidvalidity"),
                           "last_uid": 0}
@@ -488,16 +500,15 @@ def fetch_imap(db_key: str, session_factory, *, trigger: str, settings=None,
                 last_fetch_at=started, last_trigger=trigger,
                 last_result="ok" if not failures else "partial",
                 last_error=None, last_imported=imported, last_duplicates=duplicates,
-                last_failed=len(failures), last_seen=result.get("seen", 0),
-                last_remaining=result.get("remaining", 0), last_failures=failures[:20],
+                last_failed=len(failures), last_seen=seen, last_remaining=remaining, last_failures=failures[:20],
                 total_imported=int(state.get("total_imported") or 0) + imported,
                 cursor=cursor, ledger=ledger_list[-LEDGER_MAX:], retry=retry_list,
             )
             save_state(db_key, state)
         logger.info("Mailbox fetch (%s): seen=%s imported=%s duplicates=%s failed=%s", trigger,
-                    result.get("seen", 0), imported, duplicates, len(failures))
+                    seen, imported, duplicates, len(failures))
         return {"ok": True, "imported": imported, "duplicates": duplicates, "failed": len(failures),
-                "seen": result.get("seen", 0), "remaining": result.get("remaining", 0),
+                "seen": seen, "remaining": remaining,
                 "retried": len(result.get("retried") or []), "pending_retries": len(retry_list)}
     finally:
         _fetch_lock.release()

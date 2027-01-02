@@ -204,7 +204,7 @@ def ingest_text(
 
 
 @router.post("/ingest/eml")
-async def ingest_eml(
+def ingest_eml(
     response: Response,
     file: UploadFile = File(...),
     auto_classify: bool = Form(True),
@@ -217,7 +217,7 @@ async def ingest_eml(
         raise AppError(400, "INVALID_FILE_TYPE", "仅支持上传 .eml（message/rfc822）邮件文件。")
 
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
-    raw_bytes = await file.read()
+    raw_bytes = file.file.read(max_bytes + 1)
     if len(raw_bytes) > max_bytes:
         raise AppError(413, "FILE_TOO_LARGE", f"文件大小超过上限（最大 {settings.max_upload_size_mb} MB）。")
 

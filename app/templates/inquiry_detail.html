@@ -40,6 +40,23 @@
       <div class="whitespace-pre-wrap text-sm bg-slate-50 p-3 rounded border">{{ inquiry.body_text }}</div>
       <details class="mt-3"><summary class="text-xs text-blue-600 cursor-pointer">查看原始邮件原文 (raw_content)</summary><pre class="raw-box mt-2">{{ inquiry.raw_content }}</pre></details>
     </div>
+    {% set read_attachments = (inquiry.attachments_meta or []) | selectattr("extraction", "defined") | list %}
+    {% if read_attachments %}
+    <div class="card" data-attachment-content>
+      <h2 class="text-base font-semibold mb-1">附件内容（本机规则提取，未评测）</h2>
+      <p class="text-xs text-slate-500 mb-3">以下文字来自发件人的附件，报价前请对照原文件核对。</p>
+      {% for a in read_attachments %}{% set x = a.extraction %}
+      <div class="border rounded p-3 mb-2 text-sm">
+        <div><strong>{{ a.filename }}</strong> <span class="badge badge-low">{{ x.kind }}</span> {{ attachment_status_zh.get(x.status, x.status) }}{% if x.error %} <span class="text-xs text-slate-500">({{ x.error.code }})</span>{% endif %}</div>
+        <dl class="mt-1 space-y-1">
+          {% for name, values in x.fields.items() %}{% if values %}<div><dt class="text-xs text-slate-500 inline">{{ attachment_field_zh.get(name, name) }}：</dt><dd class="inline">{{ values | map(attribute="value") | join("；") }}</dd></div>{% endif %}{% endfor %}
+          {% if x.metadata.units %}<div><dt class="text-xs text-slate-500 inline">CAD 单位：</dt><dd class="inline">{{ x.metadata.units }}</dd></div>{% endif %}
+          {% if x.metadata.entity_count %}<div><dt class="text-xs text-slate-500 inline">CAD 实体数：</dt><dd class="inline">{{ x.metadata.entity_count }}</dd></div>{% endif %}
+        </dl>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
   </div>
   <div class="space-y-4">
     <div class="card">
