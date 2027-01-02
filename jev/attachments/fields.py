@@ -212,7 +212,7 @@ _COUNT_RE = re.compile(
 _PACKING_RE = re.compile(r"\s*(?:/|per|in (?:a|each|one|every))\s*(?:carton|ctn|box|pallet|bag|package|pkg|pack|case|crate|container|箱|托|包|盒|袋)", re.I)
 # "MOQ 1000 pcs" is the seller's minimum, "USD 12 each" a price, "每箱20件" packing, "3 x 500 pcs" a product.
 _NOT_ORDERED_RE = re.compile(
-    r"(?:\bmoq|minimum\s(?:order|quantity)(?:\s(?:quantity|qty))?|\bmin\.?|起订量|起订)\s?(?:is|of|:|为|是)?\s*$"
+    r"(?:\bmoq|minimum(?:\s+order)?(?:\s+quantity|\s+qty)?|\bmin\.?|起订量|起订)\s?(?:is|of|:|为|是)?\s*$"
     r"|(?:\b(?:usd|eur|rmb|cny|gbp)|us\$|[$€¥£])\s*$|每[箱托包盒袋桶捆]\s*(?:装)?\s*$|\d\s?[x×*]\s?$", re.IGNORECASE
 )
 _CJK_COUNT_RE = re.compile(
@@ -295,7 +295,8 @@ _GRADE_NOUN_RE = re.compile(
 _BEARING_RE = re.compile(r"\d{4,5}\s(?:\w+\s)?bearings?\b", re.IGNORECASE)
 # "Tel: +49 40 1234 pcs" and "Our stock is 200 pcs" are not order quantities.
 _PHONE_BEFORE_RE = re.compile(
-    r"(?:\b(?:tel|phone|fax|mobile|cell)\b|电话|手机|传真)\s*[:：.]?\s*[+\d\s().\-]{0,40}$", re.IGNORECASE
+    r"(?:\b(?:tel|phone|fax|mobile|cell)\b|电话|手机|传真)\s*[:：.]?\s*[+\d\s().\-]{0,40}"
+    r"(?:\s*(?:ext|extension|x)\.?\s*\d{0,6})?\s*$", re.IGNORECASE
 )
 _STOCK_BEFORE_RE = re.compile(r"\b(?:stock|inventory|on hand|in stock)\b|库存|现货", re.IGNORECASE)
 _REQUEST_VERB_RE = re.compile(
@@ -933,7 +934,11 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
         line, materials = joined, ()  # positions have moved
     packed = [(m.start(), m.end()) for m in _PACK_TIMES_RE.finditer(line)]
     for m in _QTY_WORD_RE.finditer(line):
-        if free("quantities", m) and not any(a <= m.start("list") < b for a, b in packed):
+        before_qty = line[max(0, m.start() - 40):m.start()]
+        if (
+            free("quantities", m) and not any(a <= m.start("list") < b for a, b in packed)
+            and not _NOT_ORDERED_RE.search(before_qty)
+        ):
             _add_labeled_quantity(m.group("list"), location, out, _period_of(line[max(0, m.start() - 30):m.start()]))
     for m in _PRICE_BREAKS_RE.finditer(line):
         if free("quantities", m):

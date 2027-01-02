@@ -376,6 +376,9 @@ class TestFieldRules(unittest.TestCase):
             ("item 3 - 500 pcs", [(500, "pcs")]),
             ("Order 2027-500 pcs", []),                                # a reference
             ("MOQ 1000 pcs is fine", []),                              # the seller's minimum
+            ("minimum order quantity 100 pcs", []),
+            ("Minimum 100 pcs", []),
+            ("minimum quantity 100 pcs, we need 5000 pcs", [(5000, "pcs")]),
             ("装2个20尺柜", []),                                        # two containers
         ):
             _got, raw = from_text(text)
@@ -389,6 +392,7 @@ class TestFieldRules(unittest.TestCase):
             "包装：每箱20件",
             "RFQ 2027-01: we need 2027 spare parts kits",
             "Tel: +49 40 1234 pcs",
+            "Tel: +49 40 1234-5678 ext 200 pcs",
             "Our stock is 200 pcs.",
             "We need 3 x 500 pcs",
             "Please quote 3 × 500 pcs of the flange",
