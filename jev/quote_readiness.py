@@ -335,11 +335,13 @@ def _why_not_quotable(
         return "EXISTING_QUOTE_OR_ORDER"
     if inquiry_type == "technical_support" and (category != "spare_parts" or _CLAIM_RE.search(text)):
         return "SUPPORT_REQUEST"
-    if inquiry_type in ("other", "unknown"):
-        named = any(evidence.has(f) for f in ("product", "part_number", "material", "drawing"))
-        wanted = evidence.has("quantity") or _WANTED_RE.search(text)
-        if not (has_message and named and wanted):
-            return "NO_PRODUCT_REQUEST"
+    named = any(evidence.has(f) for f in ("product", "part_number", "material", "drawing"))
+    wanted = evidence.has("quantity") or bool(_WANTED_RE.search(text))
+    if inquiry_type in ("other", "unknown") and not (has_message and named and wanted):
+        return "NO_PRODUCT_REQUEST"
+    # A subject of "RFQ" alone is not a product request.
+    if inquiry_type in ("rfq", "rfq_quote") and not named and not _WANTED_RE.search(text):
+        return "NO_PRODUCT_REQUEST"
     return None
 
 
@@ -474,6 +476,8 @@ def quote_fields_for(scenario: str, payload: Mapping[str, Any], decision: Mappin
         rules = classify_inquiry(dict(payload))
         category = rules["product_category"]
         inquiry_type = _TRIAGE_TYPES.get(decision["inquiry_type"], rules["inquiry_type"])
+        if decision["inquiry_type"] == "other":
+            inquiry_type = "other"
         if decision["inquiry_type"] == "rfq_quote" and inquiry_type in ("other", "unknown"):
             inquiry_type = "rfq"
     return assess_quote(payload, inquiry_type=inquiry_type, product_category=category)

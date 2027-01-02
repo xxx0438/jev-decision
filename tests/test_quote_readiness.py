@@ -84,6 +84,16 @@ class TestQuoteReadiness(unittest.TestCase):
         provided = {item["field"] for item in decision["quote_readiness"]["provided_fields"]}
         self.assertTrue({"quantity", "material", "drawing"} <= provided)
 
+    def test_a_message_with_no_product_request_is_not_quotable(self):
+        for subject, body in (
+            ("RFQ", "Hello, we are an export trading company. Looking forward to cooperation."),
+            ("Thanks", "We received your catalog and will review internally."),
+        ):
+            decision = triage(body, subject=subject)["decision"]
+            self.assertEqual(decision["quote_readiness"]["status"], "not_quotable", body)
+        decision = triage("Please quote.")["decision"]
+        self.assertEqual(decision["quote_readiness"]["status"], "needs_info")
+
     def test_spam_is_not_quotable(self):
         decision = triage("You have won a prize. Click here to claim.")["decision"]
         self.assertEqual(decision["quote_readiness"]["status"], "not_quotable")
