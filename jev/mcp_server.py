@@ -424,7 +424,7 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "jev_list_schemas",
         "description": (
-            "Return the Jev v1 decision envelope schema and the decision fields, enums, ranges, and types for Jev scenarios. Use it to interpret jev_decide results; use jev_decide to run a decision or jev_list_inquiries to read inquiries. scenario is one exact lowercase name, identical to jev_decide's, and returns that scenario's schema plus the envelope; omitting it or passing null returns all scenarios under scenarios plus the envelope. Empty strings, lists, and unknown names return validation_error. These are output schemas; input requirements are in jev_decide. Serves bundled static definitions for any backend, without operator credentials: reads no database, stores nothing, and makes no network calls."
+            "Return the Jev v1 decision envelope schema and the decision fields, enums, ranges, and types for Jev scenarios. The same contract is published as schemas/jev-decision-output-1.0.0.schema.json. Use it to interpret jev_decide results; use jev_decide to run a decision or jev_list_inquiries to read inquiries. scenario is one exact lowercase name, identical to jev_decide's, and returns that scenario's schema plus the envelope; omitting it or passing null returns all scenarios under scenarios plus the envelope. Empty strings, lists, and unknown names return validation_error. These are output schemas; input requirements are in jev_decide. Serves bundled static definitions for any backend, without operator credentials: reads no database, stores nothing, and makes no network calls."
         ),
         "title": 'List Jev Decision Schemas',
         "annotations": {

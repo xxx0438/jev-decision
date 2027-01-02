@@ -57,14 +57,15 @@ The launcher works from any working directory. To try it with data, load the fic
 | `jev_submit_review` | Add a human review or correction. Earlier ones are never changed | Local database |
 | `jev_update_inquiry` | Edit stored text or metadata, with an edit history | Local database |
 | `jev_delete_inquiry` | Erase one inquiry after `confirm: true` | Local database |
-| `jev_list_schemas` | Output schemas and enum values | – |
+| `jev_list_schemas` | Output schemas and enum values, including the published JSON Schema contract | – |
 
 ## Missing information and quote readiness
 
 `inquiry_triage` and `inquiry_classification` also return `missing_fields` and `quote_readiness`.
 The required fields depend on the product category. The email, the CRM notes, and the attachment
 extractions are read together. Each missing field has a question in the buyer's language.
-The rules are not evaluated. Details: [`docs/QUOTE_READINESS.md`](docs/QUOTE_READINESS.md).
+The rules are not evaluated. An unread attachment does not fill these fields. Details: [`docs/QUOTE_READINESS.md`](docs/QUOTE_READINESS.md).
+The decision envelope is described by [`schemas/jev-decision-output-1.0.0.schema.json`](schemas/jev-decision-output-1.0.0.schema.json). `schema_version` stays `1.0.0`.
 
 ## Attachment content extraction
 
@@ -77,6 +78,7 @@ unit and entity counts, where the format allows.
 - OCR for scans and photos is off by default. It uses a local Tesseract, and Poppler for PDF pages.
 - Each file is parsed in a separate process with size, page, unpacking, memory, and time limits. Macros and scripts never run.
   Attachment text is never logged, uploaded, or written to disk. Hidden rows and columns are left out.
+- A scanned PDF or an image returns `no_text` and empty fields unless OCR finds text. A password-protected, oversized, or damaged file is left unread.
 - A material grade, a bearing number, a packing count, a phone number, and stock on hand are not order quantities.
   A negated or unticked certificate is left out, and a payment period is not a delivery date.
 - The rules cover English and Chinese and are not evaluated. The test files are hand-made fixtures, not an evaluation set.

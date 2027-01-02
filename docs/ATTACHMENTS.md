@@ -89,6 +89,17 @@ Recognized values have a `location` ending in `(OCR)`. They can contain reading 
 `status`: `ok`, `partial` (see `warnings`), `no_text`, `unsupported`, `encrypted`, `rejected` (a safety limit), `dependency_missing`,
 `timeout`, `failed`, `skipped`. `error.code` and `warnings` are fixed codes.
 
+A scanned or image-only PDF returns `status: no_text` and `error.code: no_text_layer` when OCR is off. An image returns
+`no_text` and `image_without_ocr`. In both cases `fields` and `line_items` stay empty. Jev does not guess values from a file it did not read.
+A password-protected file returns `encrypted`. A file over the size limit returns `rejected` / `file_too_large` and is not parsed.
+A damaged XLSX or DOCX returns `failed` / `corrupt_document`.
+
+`quote_hints` records whether the text that was read states a thickness, tooling, a power supply, a specification, or a machine model.
+The hints are false when the file was not read. Thickness may be written in millimetres or inches. The unit is kept as written.
+
+Labeled quantities keep pound and inch units (`lb`, `in`) as well as kilograms and metres. `500 lb` is not converted to kilograms.
+`500 lb (227 kg)` is one quantity. The parenthetical conversion is not a second order quantity.
+
 ## Limits and safety
 
 - **Separate process.** The calling process never parses a file. Each file goes to its own worker with a memory, CPU time, and

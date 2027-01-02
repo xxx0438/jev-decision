@@ -105,10 +105,14 @@ def extract(data: bytes, header: Dict[str, Any]) -> Dict[str, Any]:
         doc = read_document(data, kind, detail, limits, deadline, use_ocr, header.get("ocr_langs"))
         collector = FieldCollector(limits.max_values_per_field)
         line_items: List[Dict[str, Any]] = []
-        cut = extract_from_tables(doc.tables, collector, line_items, limits.max_line_items)
-        extract_from_lines(doc.lines, collector)
-        for name in doc.part_names:
-            collector.add("part_names", name, "file metadata")
+        # A scan or a photo with no extracted text must not produce guessed fields.
+        if doc.status != "no_text":
+            cut = extract_from_tables(doc.tables, collector, line_items, limits.max_line_items)
+            extract_from_lines(doc.lines, collector)
+            for name in doc.part_names:
+                collector.add("part_names", name, "file metadata")
+        else:
+            cut = False
     except ExtractionStop as stop:
         result["status"] = stop.status
         result["error"] = error_object(stop.code)
@@ -130,6 +134,13 @@ def extract(data: bytes, header: Dict[str, Any]) -> Dict[str, Any]:
         line_items=line_items,
     )
     result["ocr"]["used"] = doc.ocr_used
+    if doc.status in ("ok", "partial"):
+        from ..quote_readiness import hints_from_text
+
+        text = "\n".join(line for _location, line in doc.lines)
+        for table in doc.tables:
+            text += "\n" + "\n".join(" ".join(cells) for _number, cells in table.rows)
+        result["quote_hints"] = hints_from_text(text)
     return result
 
 

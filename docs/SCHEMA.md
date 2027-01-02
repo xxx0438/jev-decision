@@ -1,5 +1,10 @@
 # Jev 返回字段契约与枚举值规范（Schema v1.0.0）
 
+下游程序可以按 [`schemas/jev-decision-output-1.0.0.schema.json`](../schemas/jev-decision-output-1.0.0.schema.json) 校验决策输出。
+`schema_version` 仍为 `"1.0.0"`。`inquiry_triage` 和 `inquiry_classification` 的 `missing_fields` 与 `quote_readiness`
+在 schema 中是可选字段，这样旧版本存下的决策仍然有效。当前引擎给出的这两类决策都会带上这两个字段。
+契约测试见 `tests/test_output_schema.py`。
+
 所有 Jev 决策输出均经过 `jev/validation.py` 严格校验：
 - 不允许缺失字段，不允许出现未声明的多余字段；
 - 所有分类字段均为固定枚举值（小写下划线字符串）；

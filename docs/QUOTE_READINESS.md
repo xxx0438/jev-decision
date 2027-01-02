@@ -47,24 +47,34 @@ The product category chooses the rules. A drawing, a material, and a quantity ar
 made to a drawing. Machines also need a specification. Heavy machinery, construction machinery,
 engineering vehicles, and transportation equipment also need a destination.
 
-| Rule set | Required | Recommended |
-| --- | --- | --- |
-| CNC machined parts, metal fabrication, custom parts | drawing, material, quantity | tolerance, surface finish, delivery date, destination, Incoterm |
-| Sheet metal | drawing, material, thickness, quantity | the same recommended fields |
-| Injection molding | drawing, material, quantity, tooling | annual volume, plus the recommended fields above |
-| Spare parts | product, quantity, and a part number or a machine model | delivery date, destination, Incoterm |
-| Machines and equipment | product, specification, quantity | power supply, certification, delivery terms |
-| Heavy machinery | product, specification, quantity, destination | power supply, certification, delivery date, Incoterm |
-| Construction machinery | product, specification, quantity, destination | emission standard, certification, delivery date, Incoterm |
-| Engineering vehicles | product, specification, quantity, destination | emission standard, steering side, delivery date, Incoterm |
-| Transportation equipment | product, specification, quantity, destination | certification, delivery date, Incoterm |
+| Rule set | Used for | Required | Recommended |
+| --- | --- | --- | --- |
+| `cnc_machined_parts` | CNC parts made to a drawing. A CNC machine tool uses `cnc_machinery` instead | drawing, material, quantity | tolerance, surface finish, delivery date, destination, Incoterm |
+| `cnc_machinery` | A lathe, machining center, or other CNC machine | product, specification, quantity | power supply, certification, delivery date, destination, Incoterm |
+| Metal fabrication, custom parts | Welded or otherwise made-to-drawing parts that are not sheet metal | drawing, material, quantity | tolerance, surface finish, delivery date, destination, Incoterm |
+| Sheet metal | Cut, bent, or stamped sheet | drawing, material, thickness, quantity | the same recommended fields as CNC parts |
+| Injection molding | Molded plastic parts | drawing, material, quantity, tooling | annual volume, plus the recommended fields above |
+| Spare parts | A replacement part, not a whole machine | product, quantity, and a part number or a machine model | delivery date, destination, Incoterm |
+| `mechanical_equipment` and other machines | Pumps, gearboxes, and similar equipment | product, specification, quantity | power supply, certification, delivery date, destination, Incoterm |
+| Heavy machinery | Mining, lifting, and other heavy equipment | product, specification, quantity, destination | power supply, certification, delivery date, Incoterm |
+| Construction machinery | Excavators, loaders, and similar machines | product, specification, quantity, destination | emission standard, certification, delivery date, Incoterm |
+| Engineering vehicles | Cranes, dump trucks, and similar vehicles | product, specification, quantity, destination | emission standard, steering side, delivery date, Incoterm |
+| Transportation equipment | Vehicles and transport equipment | product, specification, quantity, destination | certification, delivery date, Incoterm |
+
+CNC parts need the drawing, the material, and the quantity, because those three decide the process and the price. A CNC machine needs a specification instead of a drawing. Sheet metal also needs thickness. Injection molding also needs to know who supplies the tooling. Spare parts need a part number or the machine they fit. Heavy machinery, construction machinery, engineering vehicles, and transportation equipment also need a destination, because the destination changes the rules and a large part of the cost. Mechanical equipment needs a product, a specification, and a quantity. Destination stays recommended for it.
 
 One of a pair is enough. For spare parts, a part number or a machine model satisfies the pair. The other
 then becomes recommended.
 
 The email, the CRM notes, and the attachment extractions are read together. A quantity in the email and
 a material in the attached parts list both count. A drawing number written in the email counts as a drawing.
-Tolerance, surface finish, and thickness may be left to a 2D drawing that came with the inquiry.
+Thickness written in an attachment counts when the file was read, in millimetres or inches, as written.
+The two systems are not converted into each other.
+
+A file that returned `no_text`, `encrypted`, `failed`, or another unread status does not fill quote fields.
+A drawing file counts as a drawing when its name or type says so. Tolerance, surface finish, and thickness
+are taken from that drawing only when the file was read with status `ok`. An unread scan does not supply them.
+The result then includes `ATTACHMENT_NOT_FULLY_READ`.
 
 ## Reasons
 
@@ -91,5 +101,7 @@ also mentions spare parts stays a machine category. A request only for spare par
 ## Limits
 
 - The rules read what is written. They do not open a drawing to see whether a tolerance is on it.
+- A bare length such as `120 mm` is not read as sheet thickness.
 - A file that was not extracted is reported as not fully read. The buyer is not asked again for a value that may already be in that file.
 - Existing stored decisions without these two fields stay valid. The fields are optional in the schema.
+  The published contract is [`schemas/jev-decision-output-1.0.0.schema.json`](../schemas/jev-decision-output-1.0.0.schema.json).
