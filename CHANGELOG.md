@@ -19,8 +19,8 @@ Notable changes to Jev / InquiryOS. Changes before this file was added are in th
   - Optional local OCR with Tesseract, off by default.
   - Every file is parsed in a separate process with size, page, unpacking, memory, and time limits. Macros never run, and content is never logged.
     The worker cannot write the file to disk, and a path is opened without following a link that appears after the check.
-  - Hidden rows and columns, a negated or unticked value, packing counts, material grades, bearing numbers, and payment periods
-    are not taken as RFQ quantities, certifications, or delivery dates.
+  - Hidden rows and columns, a negated or unticked value, packing counts, pack notation (`3 x 500 pcs`), material grades,
+    bearing numbers, and payment periods are not taken as RFQ quantities, certifications, or delivery dates.
   - The rules are not evaluated (未评测).
 - Optional packages `pypdf` 7.4.2 (BSD-3-Clause) for PDF and `xlrd` 2.0.2 (BSD) for `.xls`. Without them the other formats still work, and
   `jev/` still needs only the standard library.

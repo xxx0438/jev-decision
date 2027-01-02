@@ -934,8 +934,8 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
         raw = m.group("num").lower()
         if any(s.begin <= m.start("num") < s.end for s in materials) or _BEARING_RE.match(line, m.start("num")) or (
             raw in _GRADE_NUMBERS and _GRADE_NOUN_RE.match(line, m.end("num"))
-        ) or _year_not_a_count(raw, line, m.group("rest")):
-            continue  # "6061 aluminum brackets", "4140 steel shafts", "6205 bearings", "2027 spare parts"
+        ) or _year_not_a_count(raw, line, m.group("rest")) or re.match(r"[x×*]\s*\d", m.group("rest"), re.IGNORECASE):
+            continue  # "6061 aluminum brackets", "6205 bearings", "2027 spare parts", "3 x 500 pcs"
         number = _NUMBER_WORDS[raw] if raw in _NUMBER_WORDS else _to_count(raw)
         name = _noun_phrase(m.group("rest"))
         if name and number > 0:
