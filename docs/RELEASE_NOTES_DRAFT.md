@@ -10,6 +10,7 @@ Copyright (C) 2026 MachineryAEO. License: AGPL-3.0-only.
 - `missing_fields` and `quote_readiness` on `inquiry_triage` and `inquiry_classification`.
 - Product categories for injection molding, sheet metal, heavy machinery, construction machinery, engineering vehicles, mechanical equipment, transportation equipment, and spare parts.
 - A published JSON Schema for the decision envelope: `schemas/jev-decision-output-1.0.0.schema.json`. `schema_version` remains `1.0.0`.
+- Consented de-identified usage return. It stays off until the user agrees to label return. Local export consent does not authorize a send.
 
 ## Fail-closed reading
 
@@ -26,4 +27,4 @@ The rules are not evaluated (未评测). There is no accuracy number. The real-i
 
 ## Compatibility
 
-Existing decision fields are unchanged. `missing_fields` and `quote_readiness` are optional in the schema so older stored decisions still validate. The MCP server still has 14 tools.
+Existing decision fields are unchanged. `missing_fields` and `quote_readiness` are optional in the schema so older stored decisions still validate. The MCP server has 15 tools, including `jev_usage_return_send`. Automatic de-identification cannot prove that every identifier was removed. A residual identifier blocks the send.

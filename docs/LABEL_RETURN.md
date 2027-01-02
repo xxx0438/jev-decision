@@ -29,6 +29,7 @@ MCP / 插件：
 {"name": "jev_label_return_consent", "arguments": {"action": "explain"}}
 {"name": "jev_label_return_consent", "arguments": {"action": "agree", "agree": true}}
 {"name": "jev_label_return_send", "arguments": {}}
+{"name": "jev_usage_return_send", "arguments": {}}
 {"name": "jev_label_return_consent", "arguments": {"action": "disable"}}
 ```
 
@@ -52,3 +53,20 @@ python3 -m jev label-return-receiver --store /path/to/collected --port 8765
 ## 标签包格式 `jev-consented-label-return-v1`
 
 `source` 为 `inquiry_intelligence`（app）或 `inquiryos`（MCP/插件）。每条记录包含 `record_id`、脱敏后的 `structured_input`、`original_prediction`、`customer_label`（没有可用人工标签时为 null，并给出 `no_label_reason`）、`customer_corrections`、`customer_review_status`、`label_source`、`reviewed_at`。
+
+## 使用中产生的结构化数据回传（不只是本地文件）
+
+经同意的本地导出（`export-consented`）仍然只写本地文件，默认关闭，同意本地导出**不会**开启上传。
+
+使用中产生的结构化询盘数据（包括还没有人工标注的询盘）可以在**标签回传同意**开启、并且使用者主动发送时，脱敏后 POST 到 `JEV_LABEL_RETURN_URL`。没有默认地址。非本机地址必须是 `https://`。
+
+- 命令行：`python3 -m jev label-return send-usage --db data/inquiryos.db`
+- 预览、不发送：`python3 -m jev label-return preview-usage --db data/inquiryos.db`
+- MCP / 插件：`jev_usage_return_send`，不接受调用方指定的地址。
+- app 设置页：「发送脱敏使用数据」。
+
+标签包沿用收集服务已接受的格式 `jev-consented-label-return-v1`，并标明 `package_kind: usage_data`。残留检查不能确认已脱敏（缺失、非 0、或 `deidentified` 不是 true）时不发送。`fully_deidentified_claimed` 仍为 false。自动脱敏不能证明已完全脱敏。
+
+没有部署可供外部用户访问的公网收集地址。收集服务若只监听服务器本机 `127.0.0.1`，外部使用者无法把数据推到该地址。本仓库的发送端可以在配置了可达的收集地址后发送；在公网 HTTPS 入口具备之前，不能把回环地址当成云端收集地址。
+
+脱敏的最后一步会把其余识别到的疑似姓名替换为 `[PERSON]`，包括独立出现的不常见姓名、单独的姓、中文姓名、首字母加姓，以及句子中间的部分英文和中文姓名。如果导出或上传前的残留检查仍发现疑似姓名，数据包不会上传。通用行业词（如重型机械、机械设备、工程设备、交通运输设备）会保留，具体公司名和已知标识符仍会移除。自动规则可能误替换普通词语，也可能漏掉没有提示的小写姓名或中文姓名，因此仍不能声称已完全脱敏。

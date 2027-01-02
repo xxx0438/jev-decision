@@ -322,6 +322,32 @@ TOOLS: List[Dict[str, Any]] = [
         },
     },
     {
+        "name": "jev_usage_return_send",
+        "description": (
+            "Send de-identified usage data produced while using Jev, including inquiries that have no human label, "
+            "to the configured collection address (JEV_LABEL_RETURN_URL). This is not the local export file. "
+            "The destination cannot be chosen by the caller: this tool takes no arguments, and a call that passes "
+            "destination_url (or any other argument) is refused without contacting any address. Only works after "
+            "the user agreed with jev_label_return_consent action='agree'. Agreeing only to the local export does "
+            "not allow this send. Opens the inquiry database read-only, and only when the user asks. Sends nothing "
+            "if consent is off, if no destination is configured, or if the residual identifier check cannot confirm "
+            "de-identification. Automatic de-identification cannot prove full de-identification."
+        ),
+        "title": "Send Consented De-identified Usage Data",
+        "annotations": {
+            "title": "Send Consented De-identified Usage Data",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "jev_submit_review",
         "description": (
             "Append one human review or correction to a stored inquiry in the local InquiryOS SQLite database. Use it after a person reviews an inquiry found with jev_list_inquiries or jev_get_inquiry; use jev_update_inquiry to edit text or metadata, jev_delete_inquiry to remove an inquiry, or jev_get_inquiry to read reviews. corrections patch the latest review's effective classification, or the original prediction if unreviewed; omitted, null, and empty values leave fields unchanged, whereas is_spam=false is a real value. Only status=corrected may change fields, and it needs at least one change or a non-blank note; approved and rejected refuse changes but keep earlier corrections. Every successful call, including an identical retry, appends a separate review; the latest one sets review_status. Earlier reviews and original predictions are never changed, so check history before retrying. With an operators file configured, the server environment must supply an admin or reviewer, whose name overrides reviewer. Returns review (id, status, corrected_fields with from/to, effective_decision, reviewer, note, created_at), review_status, review_count, and effective_classification. Unknown or deleted inquiries return not_found; invalid values return validation_error. Append-only history is protected by database triggers, not cryptography, so someone who can edit the database file can bypass it."
@@ -613,6 +639,34 @@ class JevMCPServer:
                 except lr.LabelReturnError as exc:
                     return True, {"error": "consent_not_confirmed", "message": str(exc), **lr.status(self.db_path)}
                 return False, lr.status(self.db_path)
+
+            if name == "jev_usage_return_send":
+                from . import label_return as lr
+
+                if args:
+                    if "destination_url" in args:
+                        msg = ("'destination_url' is not accepted. Usage return sends only to the address "
+                               f"configured in {lr.DESTINATION_ENV}. Nothing was read or sent.")
+                    else:
+                        msg = "jev_usage_return_send takes no arguments. Nothing was read or sent."
+                    return True, {
+                        "error": "destination_override_refused" if "destination_url" in args else "validation_error",
+                        "message": msg,
+                        "sent": False,
+                    }
+                try:
+                    result = lr.send_usage(self.db_path, source="inquiryos", channel="mcp")
+                except lr.ReturnConsentRequired as exc:
+                    return True, {
+                        "error": "label_return_consent_required",
+                        "message": str(exc),
+                        "purpose": lr.PURPOSE,
+                        "label_return_enabled": False,
+                        "sent": False,
+                    }
+                except lr.LabelReturnError as exc:
+                    return True, {"error": "label_return_error", "message": str(exc), "sent": False}
+                return (result.get("status") == "failed"), result
 
             if name == "jev_label_return_send":
                 from . import label_return as lr

@@ -1,7 +1,7 @@
 {
   "name": "jev-inquiryos",
   "version": "1.0.0",
-  "description": "Local stdio MCP plugin for Jev structured decisions and InquiryOS industrial B2B inquiry classification, missing quote fields and quote readiness, RFQ attachment content extraction (PDF, Excel, CSV, Word, CAD metadata), browsing, safe local import, human review, and inquiry editing and deletion.",
+  "description": "Local stdio MCP plugin for Jev structured decisions and InquiryOS industrial B2B inquiry classification, missing quote fields and quote readiness, consented de-identified usage return, RFQ attachment content extraction (PDF, Excel, CSV, Word, CAD metadata), browsing, safe local import, human review, and inquiry editing and deletion.",
   "repository": "https://github.com/xxx0438/jev-decision",
   "published_to_marketplace": false,
   "transport": "stdio",
@@ -25,6 +25,7 @@
     "jev_export_deidentified",
     "jev_label_return_consent",
     "jev_label_return_send",
+    "jev_usage_return_send",
     "jev_submit_review",
     "jev_update_inquiry",
     "jev_delete_inquiry",

@@ -540,5 +540,357 @@ class AppConsentOriginTest(unittest.TestCase):
             self.assertEqual(c.post("/settings/export-consent/disable", headers={"origin": "https://evil.example"}).status_code, 403)
             self.assertTrue(enabled())
 
+# --- Follow-up fixes for the 232966c challenge review (C1, C2) and final verification (partial names).
+# All data fictional. Each case: (label, body, sender, company, identifiers that must not remain).
+FOLLOWUP_CASES = (
+    ("lower", "My colleague anja weiss will follow up.", "", "", ("anja", "weiss")),
+    ("upper", "Please contact ANJA WEISS for drawings", "", "", ("ANJA", "WEISS")),
+    ("sales engineer", "Our sales engineer Anja Weiss will call you.", "", "", ("Anja", "Weiss")),
+    ("from purchasing", "Anja Weiss from purchasing will follow up.", "", "", ("Anja", "Weiss")),
+    ("dash label", "Contact person - Peter Novak", "", "", ("Peter", "Novak")),
+    ("attn-dot", "Attn.: Peter Novak", "", "", ("Peter", "Novak")),
+    ("cc", "cc: Lukas Meier", "", "", ("Lukas", "Meier")),
+    ("accent", "Please contact José Álvarez for drawings", "", "", ("José", "Álvarez")),
+    ("middle initial", "Please contact Peter J. Novak", "", "", ("Peter", "Novak")),
+    ("hyphen surname", "Kindly contact Peter Novak-Schmidt.", "", "", ("Novak", "Schmidt")),
+    ("cn cue", "请联系王强报价", "", "", ("王强",)),
+    ("spaced email", "mail me: peter @ example . com", "", "", ("peter", "example")),
+    ("fullwidth email", "mail me: peter（at）example（dot）com", "", "", ("peter", "example")),
+    ("aet email", "mail me: peter(ät)example.de", "", "", ("peter", "example")),
+    ("known obfuscated", "peter @ example . com or peter（at）example（dot）com", "Peter Novak <peter@example.com>", "", ("peter", "example")),
+    ("domain no tld", "Also see nordwind-maschinenbau.", "Tobias Krueger <tobias.krueger@nordwind-maschinenbau.de>", "", ("nordwind",)),
+    ("city postcode", "Stuttgart, 70565", "", "", ("70565",)),
+    ("country postcode", "D-70565 Stuttgart", "", "", ("70565",)),
+    ("via", "Via Roma 12, 20121 Milano", "", "", ("Via Roma", "20121")),
+    ("us zip", "1234 Industrial Blvd, Suite 5, Houston TX 77001", "", "", ("Suite 5", "77001")),
+    ("po box", "PO Box 1234, Dallas", "", "", ("1234",)),
+    ("postfach", "Postfach 12 34 56", "", "", ("12 34 56",)),
+    ("cn street community", "深圳市宝安区福永街道凤凰社区", "", "", ("凤凰社区", "福永")),
+    ("vat-id", "VAT-ID: DE123456789", "", "", ("DE123456789",)),
+    ("eori", "EORI GB123456789000", "", "", ("GB123456789000",)),
+    ("duns", "DUNS 123456789", "", "", ("123456789",)),
+    ("same line signoff", "Please quote. Best, Sarah Connor, Cyberdyne Systems", "", "", ("Sarah", "Connor", "Cyberdyne")),
+    ("yours faithfully", "Please quote.\nYours faithfully,\nSarah Connor", "", "", ("Sarah", "Connor")),
+    ("br", "Please quote.\nBR,\nSarah Connor", "", "", ("Sarah", "Connor")),
+    ("spelling variant", "Anja Weiß will follow up.", "Anja Weiss <anja@fictional-w.de>", "", ("Weiß", "Anja")),
+    ("company short", "Nordwind can deliver.", "", "Nordwind Maschinenbau GmbH", ("Nordwind",)),
+    ("partial first name 1", "My colleague Anja Weiss will follow up.", "Anja <anja@weiss-fixture.example>", "", ("Anja", "Weiss")),
+    ("partial first name 2", "Contact: Tobias Krueger.", "Tobias <tobias@x-fixture.example>", "", ("Tobias", "Krueger")),
+    ("known hyphen continuation", "Kindly contact Peter Novak-Schmidt.", "Peter Novak <peter.novak@fictional-n.example>", "", ("Schmidt",)),
+)
+
+# Ordinary business text that must stay unchanged.
+FOLLOWUP_KEEP = (
+    "Please ship to our warehouse.",
+    "Delivery to be confirmed.",
+    "Please contact us next Monday.",
+    "Please contact our purchasing team.",
+    "Please contact Sales Team",
+    "Attn: Purchasing Department",
+    "Contact surface must be flat.",
+    "Please ask for ISO 9001 certificate.",
+    "Please reach out to us.",
+    "Engineer drawings attached",
+    "cc: drawings attached",
+    "Best, please send drawings",
+    "Looking forward to your best offer.",
+    "Quantity 20000 30000 pcs",
+    "Order 70565 confirmed",
+    "Suite 5",
+    "name: bracket",
+)
+
+
+class ConsentedExportFollowupFixesTest(unittest.TestCase):
+    """Fixes for the 232966c challenge review and independent verification."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _export(self, rows):
+        db = self.dir / f"inq-{len(list(self.dir.iterdir()))}.db"
+        conn = store.connect(str(db))
+        try:
+            for subject, body, sender, company in rows:
+                store.import_paste(conn, subject=subject, body=body, sender=sender, company=company, source_name="fictional_followup")
+        finally:
+            conn.close()
+        ce.agree(str(db), confirmed=True)
+        out = db.with_suffix(".json")
+        ce.export_inquiryos(str(db), out)
+        return json.loads(out.read_text(encoding="utf-8"))
+
+    def test_followup_variants_are_removed_and_export_reports_zero_only_when_clean(self):
+        doc = self._export([(f"RFQ {i}", c[1], c[2], c[3]) for i, c in enumerate(FOLLOWUP_CASES)])
+        by = {rec["input"]["subject"]: rec["input"]["body"] for rec in doc["records"]}
+        for i, (label, body, _, _, idents) in enumerate(FOLLOWUP_CASES):
+            key = f"RFQ {i}"
+            for ident in idents:
+                self.assertNotIn(ident, by[key], f"{label}: {ident!r} left in {by[key]!r}")
+        self.assertEqual(doc["residual_identifier_check"]["residual_count"], 0, doc["residual_identifier_check"])
+
+    def test_residual_check_flags_followup_variants_in_original_text(self):
+        for label, body, sender, company, _ in FOLLOWUP_CASES:
+            red = ce.Redactor()
+            red.add_known(sender, "[EMAIL]")
+            red.add_known(company, "[COMPANY]")
+            self.assertTrue(ce.residual_scan([body], red.known), f"{label}: {body!r} not flagged")
+
+    def test_business_text_is_kept(self):
+        red = ce.Redactor()
+        for text in FOLLOWUP_KEEP:
+            self.assertEqual(red.text(text), text)
+
+    def test_partial_known_first_name_removes_adjacent_surname(self):
+        red = ce.Redactor()
+        red.add_known("Anja <anja@weiss-fixture.example>", "[EMAIL]")
+        self.assertEqual(red.text("My colleague Anja Weiss will follow up."), "My colleague [PERSON] will follow up.")
+        red = ce.Redactor()
+        red.add_known("Greta", "[PERSON]")
+        self.assertEqual(red.text("Please ask Greta Hoffmann about tolerances."), "Please ask [PERSON] about tolerances.")
+        self.assertEqual(red.text("Please ask Greta Brenner about tolerances."), "Please ask [PERSON] about tolerances.")
+
+    def test_residual_check_flags_surname_left_after_person_placeholder(self):
+        for text in ("My colleague [PERSON] Weiss will follow up.", "Please ask [PERSON] Hoffmann about tolerances.", "[PERSON]-Schmidt"):
+            doc = ce.make_document("inquiryos", [{"input": {"body": text}}], {})
+            self.assertGreater(doc["residual_identifier_check"]["residual_count"], 0, text)
+            self.assertIs(doc["deidentified"], False)
+        self.assertEqual(ce.residual_scan(["My colleague [PERSON] will follow up.", "Dear [PERSON],"]), [])
+
+    def test_timestamp_fractional_seconds_are_not_phones(self):
+        for ts in ("2026-12-24T07:37:02.159727+00:00", "2026-12-24T07:37:02.159727Z", "2026-12-24 07:37:02.012345"):
+            self.assertEqual(ce.residual_scan([ts]), [], ts)
+        # Real phones are still reported.
+        for phone in ("reach me on 0171 2345678", "call 021 5555 1234", "0171-2345678"):
+            self.assertTrue(any(r["kind"] == "phone" for r in ce.residual_scan([phone])), phone)
+        self.assertTrue(any(r["kind"] == "phone" for r in ce.residual_scan(["received 2026-12-24T07:37:02.159727+00:00, reach me on 0171 2345678"])))
+
+
+@unittest.skipIf(importlib.util.find_spec("fastapi") is None, "fastapi not installed")
+class AppExportFollowupTest(unittest.TestCase):
+    def setUp(self):
+        from app import config
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.db = self.dir / "ii.db"
+        self._old = {k: os.environ.get(k) for k in ("DATABASE_URL", "DECISION_ENGINE_MODE", "HUBSPOT_SYNC_MODE")}
+        os.environ["DATABASE_URL"] = f"sqlite:///{self.db}"
+        os.environ["DECISION_ENGINE_MODE"] = "mock"
+        os.environ["HUBSPOT_SYNC_MODE"] = "mock"
+        config.get_settings.cache_clear()
+
+    def tearDown(self):
+        from app import config
+
+        for k, v in self._old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        config.get_settings.cache_clear()
+        self.tmp.cleanup()
+
+    def _download(self, payloads):
+        from fastapi.testclient import TestClient
+        from app.main import create_app
+
+        with TestClient(create_app()) as c:
+            for p in payloads:
+                self.assertEqual(c.post("/api/v1/inquiries/ingest/text", json=p).status_code, 201)
+            c.get("/settings")
+            token = c.cookies.get("jev_export_form_token")
+            r = c.post(
+                "/settings/export-consent/agree",
+                data={"confirm": "yes", "csrf_token": token},
+                headers={"sec-fetch-site": "same-origin", "origin": "http://testserver"},
+                follow_redirects=False,
+            )
+            self.assertEqual(r.status_code, 303)
+            r = c.post("/settings/export-consented", data={"csrf_token": token}, headers={"sec-fetch-site": "same-origin", "origin": "http://testserver"})
+            self.assertEqual(r.status_code, 200)
+            return json.loads(r.content)
+
+    def test_app_export_partial_sender_name_and_timestamps(self):
+        doc = self._download([
+            dict(sender_name="Greta", sender_email="greta@hoffmann-fixture.example", subject="T1",
+                 raw_email_text="Please ask Greta Hoffmann about tolerances."),
+            dict(sender_name="", sender_email="buyer@fictional-clean.example", subject="T2",
+                 raw_email_text="We need 200 pcs aluminum housings, please quote."),
+            dict(sender_name="Grete Bach", sender_email="grete@bach-fixture.de", subject="T3",
+                 raw_email_text="Our sales engineer Anja Weiss will call you.\nmail me: peter @ example . com\nD-70565 Stuttgart\nVAT-ID: DE123456789\nPlease quote. Best, Sarah Connor, Cyberdyne Systems"),
+        ])
+        bodies = {rec["input"]["subject"]: rec["input"]["body"] for rec in doc["records"]}
+        self.assertNotIn("Hoffmann", bodies["T1"])
+        for ident in ("Anja", "Weiss", "peter", "example", "70565", "DE123456789", "Sarah", "Connor", "Cyberdyne"):
+            self.assertNotIn(ident, bodies["T3"], bodies["T3"])
+        stamps = [rec["received_at"] for rec in doc["records"]]
+        self.assertTrue(any("." in (s or "") for s in stamps), stamps)  # app timestamps carry microseconds
+        residuals = doc["residual_identifier_check"]["residuals"]
+        self.assertFalse([r for r in residuals if r["kind"] == "phone"], residuals)
+        self.assertEqual(doc["residual_identifier_check"]["residual_count"], 0, residuals)
+        self.assertIs(doc["deidentified"], True)
+
+
+# --- Fixes for the ee4b7ca challenge review and independent verification, plus the leftovers
+# reported by the label-return verification of 626e727 (which reuses this redactor).
+# All data fictional. Each row is exported on its own, so known names from other rows cannot help.
+# (label, body, sender, company, identifiers that must not remain)
+EE4B7CA_CASES = (
+    ("apostrophe", "My colleague Anja O'Brien will follow up.", "Anja <anja@w-fixture.example>", "", ("Brien",)),
+    ("curly apostrophe", "My colleague Anja O\u2019Brien will follow up.", "Anja <anja@w-fixture.example>", "", ("Brien",)),
+    ("oneill", "Please contact Sean O'Neill.", "Sean <s-fixture@w-fixture.example>", "", ("Neill",)),
+    ("van der berg", "My colleague Jan van der Berg will follow up.", "Jan <j-fixture@w-fixture.example>", "", ("Berg", "van der")),
+    ("van dijk", "Please contact Pieter van Dijk.", "Pieter <p-fixture@w-fixture.example>", "", ("Dijk",)),
+    ("von stein", "Please contact Klaus von Stein.", "Klaus <k-fixture@w-fixture.example>", "", ("Stein",)),
+    ("von der stein", "Please contact Klaus von der Stein.", "Klaus <k-fixture@w-fixture.example>", "", ("Stein",)),
+    ("de souza", "Please contact Maria de Souza.", "Maria <m-fixture@w-fixture.example>", "", ("Souza",)),
+    ("lowercase surname", "My colleague Anja weiss will follow up.", "Anja <a-fixture@w-fixture.example>", "", ("weiss",)),
+    ("lowercase both", "Please contact peter novak.", "Peter <p2-fixture@w-fixture.example>", "", ("novak",)),
+    ("sender name only", "My colleague Anja Weiss will follow up.", "Anja", "", ("Anja", "Weiss", "[EMAIL]")),
+    ("sender name only contact", "Contact: Anja Weiss. Please quote.", "Anja", "", ("Weiss", "[EMAIL]")),
+    ("middle initial", "Please contact Peter J. Novak", "Peter <p3-fixture@w-fixture.example>", "", ("Novak", " J.")),
+    ("cn one char sender", "\u738b\u5f3a\u662f\u6211\u4eec\u7684\u91c7\u8d2d\uff0c\u8bf7\u62a5\u4ef7\u3002", "\u738b <w-fixture@wang-fixture.cn>", "", ("\u738b\u5f3a",)),
+    ("cn one char sender 2", "\u674e\u5a1c\u8d1f\u8d23\u8fd9\u4e2a\u9879\u76ee\u3002", "\u674e <l-fixture@li-fixture.cn>", "", ("\u674e\u5a1c",)),
+    ("cn spaced label", "\u8054\u7cfb\u4eba\uff1a\u738b \u5f3a", "", "", ("\u738b \u5f3a", "\u5f3a")),
+    ("cn fullwidth space", "\u8054\u7cfb\u4eba\uff1a\u738b\u3000\u5f3a", "", "", ("\u5f3a",)),
+    ("cn surname gong", "\u738b\u5de5\u8d1f\u8d23\u8fd9\u4e2a\u9879\u76ee", "", "", ("\u738b\u5de5",)),
+    ("cn surname gong 2", "\u674e\u5de5\u660e\u5929\u6765\u7535", "", "", ("\u674e\u5de5",)),
+    ("colleague first name", "My colleague Anja will follow up.", "", "", ("Anja",)),
+    ("our colleague first name", "Our colleague Anja will follow up.", "", "", ("Anja",)),
+    ("cn city company", "\u5b81\u6ce2\u6d77\u5929\u5851\u673a\u9700\u8981 500 \u4ef6", "", "", ("\u6d77\u5929",)),
+    ("cn city company 2", "\u82cf\u5dde\u660e\u8f89 \u9700\u8981\u62a5\u4ef7", "", "", ("\u660e\u8f89",)),
+    ("surname next line", "My colleague Anja\nWeiss will follow up.", "Anja <a2-fixture@w-fixture.example>", "", ("Weiss",)),
+    ("surname after comma", "Contact: Anja, Weiss", "Anja <a3-fixture@w-fixture.example>", "", ("Weiss",)),
+    ("surname before", "Weiss, Anja is our buyer. Please reply to Weiss.", "Anja <a4-fixture@w-fixture.example>", "", ("Weiss",)),
+    ("surname later", "My colleague Anja Weiss will follow up. Weiss is on leave.", "Anja <a5-fixture@w-fixture.example>", "", ("Weiss",)),
+    ("vat nr", "VAT Nr. DE123456789", "", "", ("DE123456789",)),
+    ("ust-id", "USt-ID DE123456789", "", "", ("DE123456789",)),
+    ("uid", "UID: ATU12345678", "", "", ("ATU12345678",)),
+    ("vat-no is", "Our VAT-No is DE123456789", "", "", ("DE123456789",)),
+    ("fao", "FAO Peter Novak", "", "", ("Peter", "Novak")),
+    ("for the attention of", "For the attention of Peter Novak", "", "", ("Peter", "Novak")),
+    ("sender label", "Sender: Peter Novak", "", "", ("Peter", "Novak")),
+    ("last, first", "Contact: Novak, Peter", "", "", ("Novak", "Peter")),
+    ("dotted name", "Please contact peter.novak", "", "", ("novak",)),
+    ("attn initial", "Attn:P.Novak", "", "", ("Novak",)),
+    ("thanks same line", "Please quote. Thanks, Sarah Connor", "", "", ("Sarah", "Connor")),
+    ("postcode city", "70565, Stuttgart", "", "", ("70565", "Stuttgart")),
+    ("plz", "PLZ 70565", "", "", ("70565",)),
+    ("hyphen company", "Nordwind-Maschinenbau can deliver.", "", "Nordwind Maschinenbau GmbH", ("Maschinenbau", "Nordwind")),
+    ("label return priya", "Dear Sir, I am Priya Venkataraman from Nordwind Hydraulik GmbH. Please quote 200 pcs. Reach me at priya.v@nordwind-hydraulik.example or +49 30 1234 5678.", "priya.v@nordwind-hydraulik.example", "Nordwind Hydraulik GmbH", ("Priya", "Venkataraman", "nordwind-hydraulik")),
+    ("label return chen", "Hello, Chen Wei here from Suzhou Bright Mold Co. We need spare heater bands.", "chen.wei@brightmold-example.cn", "Suzhou Bright Mold Co", ("Chen", "Wei")),
+    ("label return baltic", "Hi, this is Tomasz Kowalski, Baltic Sheet Metal Sp. z o.o. Please send price.", "tomasz.k@baltic-sheet.example", "", ("Tomasz", "Kowalski", "Baltic", "o.o.")),
+    ("email placeholder domain", "Reach me at [EMAIL]@nordwind-hydraulik.example", "", "", ("nordwind",)),
+)
+
+EE4B7CA_KEEP = (
+    "Contact angle 30 degrees",
+    "Please ask ISO 9001 certificate.",
+    "Please contact FedEx.",
+    "Contact person - see below",
+    "Please contact us at sales at any time.",
+    "Attn: Accounts Payable",
+    "Sender: unknown",
+    "Thanks, Best",
+    "Quantity 70565, pieces",
+    "\u5458\u5de5\u8d1f\u8d23\u8fd9\u4e2a\u9879\u76ee",
+    "\u5f00\u5de5\u65f6\u95f4",
+    "I am interested in 200 pcs.",
+    "This is urgent, please quote.",
+)
+
+
+class ConsentedExportEe4b7caFixesTest(unittest.TestCase):
+    """Each case is exported alone; leftovers must be gone, and residual_count 0 only if clean."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _export_one(self, subject, body, sender, company):
+        db = self.dir / f"inq-{len(list(self.dir.iterdir()))}.db"
+        conn = store.connect(str(db))
+        try:
+            store.import_paste(conn, subject=subject, body=body, sender=sender, company=company, source_name="fictional_ee4b7ca")
+        finally:
+            conn.close()
+        ce.agree(str(db), confirmed=True)
+        out = db.with_suffix(".json")
+        ce.export_inquiryos(str(db), out)
+        return json.loads(out.read_text(encoding="utf-8"))
+
+    def test_each_case_exported_alone_is_clean(self):
+        for label, body, sender, company, idents in EE4B7CA_CASES:
+            with self.subTest(label):
+                doc = self._export_one("RFQ", body, sender, company)
+                got = doc["records"][0]["input"]["body"]
+                for ident in idents:
+                    self.assertNotIn(ident, got, f"{label}: {ident!r} left in {got!r}")
+                self.assertEqual(doc["residual_identifier_check"]["residual_count"], 0, (label, got, doc["residual_identifier_check"]))
+
+    def test_same_name_registered_twice_is_deterministic(self):
+        outputs = set()
+        for i in range(3):
+            db = self.dir / f"nd-{i}.db"
+            conn = store.connect(str(db))
+            try:
+                store.import_paste(conn, subject="A", body="My colleague Anja Weiss will follow up.", sender="Anja <anja@weiss-fixture.example>", company="", source_name="f")
+                store.import_paste(conn, subject="B", body="My colleague Anja Weiss will follow up.", sender="Anja", company="", source_name="f")
+            finally:
+                conn.close()
+            ce.agree(str(db), confirmed=True)
+            out = db.with_suffix(".json")
+            ce.export_inquiryos(str(db), out)
+            doc = json.loads(out.read_text(encoding="utf-8"))
+            outputs.add(tuple(r["input"]["body"] for r in doc["records"]))
+        self.assertEqual(outputs, {("My colleague [PERSON] will follow up.", "My colleague [PERSON] will follow up.")})
+        red = ce.Redactor()
+        red.add_known("Anja", "[EMAIL]")
+        self.assertEqual(red.text("My colleague Anja Weiss will follow up."), "My colleague [PERSON] will follow up.")
+
+    def test_residual_check_flags_leftovers_after_placeholders(self):
+        for text in (
+            "My colleague [PERSON]'Brien will follow up.",
+            "My colleague [PERSON]\u2019Brien will follow up.",
+            "My colleague [PERSON] van der Berg will follow up.",
+            "Please contact [PERSON] van Dijk.",
+            "My colleague [PERSON] weiss will follow up.",
+            "Please contact [PERSON]. Novak",
+            "Please contact [PERSON].novak",
+            "My colleague [PERSON]\nWeiss will follow up.",
+            "Contact: [PERSON], Weiss",
+            "My colleague [EMAIL] Weiss will follow up.",
+            "[PERSON]-Schmidt",
+            "\u8054\u7cfb\u4eba\uff1a\u738b \u5f3a",
+            "\u738b\u5de5\u8d1f\u8d23\u8fd9\u4e2a\u9879\u76ee",
+            "I am Priya Venkataraman from [COMPANY].",
+            "Hello, Chen Wei here from [COMPANY]",
+        ):
+            with self.subTest(text):
+                self.assertTrue(ce.residual_scan([text]), text)
+        for text in ("My colleague [PERSON] will follow up.", "Dear [PERSON],", "[PERSON]\nPurchasing Department"):
+            self.assertEqual(ce.residual_scan([text]), [], text)
+
+    def test_residual_check_false_positives_fixed(self):
+        self.assertEqual(ce.residual_scan(["Please quote. Best, [SIGNATURE]\nAttn.: [PERSON]"]), [])
+        self.assertEqual(ce.residual_scan(["Please quote. Best, [SIGNATURE]\nHello there"]), [])
+        self.assertEqual(ce.residual_scan(["Please contact us at sales at any time."]), [])
+        # A real signature block is still reported.
+        self.assertTrue(any(r["kind"] == "signature" for r in ce.residual_scan(["Please quote.\nBest regards,\nSarah Connor"])))
+
+    def test_business_text_not_over_redacted(self):
+        red = ce.Redactor()
+        for text in EE4B7CA_KEEP:
+            self.assertEqual(red.text(text), text)
+
+
 if __name__ == "__main__":
     unittest.main()

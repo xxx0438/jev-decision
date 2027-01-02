@@ -3,7 +3,7 @@
   "name": "jev-inquiryos",
   "displayName": "Jev / InquiryOS",
   "version": "1.0.0",
-  "description": "Local stdio MCP server for Jev structured decisions and InquiryOS industrial inquiry classification, missing quote fields, RFQ attachment content extraction (PDF, Excel, CSV, Word, CAD metadata), browsing, local import, human review, and inquiry editing and deletion. AGPL-3.0.",
+  "description": "Local stdio MCP server for Jev structured decisions and InquiryOS industrial inquiry classification, missing quote fields, consented de-identified usage return, RFQ attachment content extraction (PDF, Excel, CSV, Word, CAD metadata), browsing, local import, human review, and inquiry editing and deletion. AGPL-3.0.",
   "logo": "assets/logo.jpg",
   "suggestedPrompts": [
     "List the Jev tools and show me the inquiries stored in the local InquiryOS database",

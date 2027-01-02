@@ -8,6 +8,14 @@ Notable changes to Jev / InquiryOS. Changes before this file was added are in th
 
 ### Added
 
+- **Consented usage return.** After label-return consent, `jev_usage_return_send` and `label-return send-usage` can send de-identified usage data, including inquiries with no human label. Local export consent does not authorize the send. The MCP tool cannot choose the destination. A residual identifier blocks the send.
+- Person names after `微信` and similar cues, two names after a sign-off, and a company written as `Co` without a period are removed. The residual check reports those forms if they remain.
+- Messaging ids written without a colon, such as `WeChat is Novak2024`, and Chinese trade-company names that contain a Latin name are removed before a consented send. Quote-readiness question templates are left unchanged.
+
+### Changed
+
+- The MCP server now has 15 tools.
+
 - **Release hardening.** A scanned or image-only PDF returns `no_text` and leaves every field empty. Password-protected,
   oversized, and damaged files fail closed. Sheet thickness is read only when the text says it is a thickness, in millimetres
   or inches, and the units are not converted. An unread drawing does not supply tolerance or thickness.

@@ -110,6 +110,8 @@
   {% elif m == "sent" %}<p class="text-xs text-green-700 mb-2">已发送脱敏标签包，接收端已确认保存。</p>
   {% elif m == "blocked" %}<p class="text-xs text-red-600 mb-2">残留标识检查发现问题，未发送。</p>
   {% elif m == "nothing_to_send" %}<p class="text-xs text-amber-700 mb-2">还没有人工复核记录，没有可回传的标签，未发送。</p>
+  {% elif m == "usage_sent" %}<p class="text-xs text-green-700 mb-2">已发送脱敏使用数据，接收端已确认保存。</p>
+  {% elif m == "nothing_usage" %}<p class="text-xs text-amber-700 mb-2">没有可发送的使用数据，未发送。</p>
   {% elif m == "failed" %}<p class="text-xs text-red-600 mb-2">发送失败，接收端未确认保存。</p>
   {% elif m == "not_configured" %}<p class="text-xs text-red-600 mb-2">回传未配置：没有设置收集地址，未读取、未发送。</p>
   {% elif m == "error" %}<p class="text-xs text-red-600 mb-2">未发送：请检查收集地址是否有效。</p>
@@ -125,6 +127,10 @@
     <form method="post" action="/settings/label-return/send">
       <input type="hidden" name="csrf_token" value="{{ export_csrf_token }}" />
       <button type="submit" class="px-3 py-1 bg-blue-600 text-white text-xs rounded" {% if not label_return.destination_configured %}disabled title="回传未配置"{% endif %}>发送脱敏标签包</button>
+    </form>
+    <form method="post" action="/settings/label-return/send-usage">
+      <input type="hidden" name="csrf_token" value="{{ export_csrf_token }}" />
+      <button type="submit" class="px-3 py-1 bg-blue-600 text-white text-xs rounded" {% if not label_return.destination_configured %}disabled title="回传未配置"{% endif %}>发送脱敏使用数据</button>
     </form>
     <form method="post" action="/settings/label-return/disable">
       <input type="hidden" name="csrf_token" value="{{ export_csrf_token }}" />

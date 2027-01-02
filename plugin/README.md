@@ -68,7 +68,7 @@ Restart or reload the MCP client after saving the configuration.
 
 ## 5. Check that it works
 
-In the client, ask it to list the Jev tools, then call `jev_list_inquiries`. You should see these fourteen tools: `jev_decide`, `jev_classify_inquiry`, `jev_list_inquiries`, `jev_get_inquiry`, `jev_import_inquiry`, `jev_extract_attachment`, `jev_export_consent`, `jev_export_deidentified`, `jev_label_return_consent`, `jev_label_return_send`, `jev_submit_review`, `jev_update_inquiry`, `jev_delete_inquiry`, `jev_list_schemas`.
+In the client, ask it to list the Jev tools, then call `jev_list_inquiries`. You should see these fifteen tools: `jev_decide`, `jev_classify_inquiry`, `jev_list_inquiries`, `jev_get_inquiry`, `jev_import_inquiry`, `jev_extract_attachment`, `jev_export_consent`, `jev_export_deidentified`, `jev_label_return_consent`, `jev_label_return_send`, `jev_usage_return_send`, `jev_submit_review`, `jev_update_inquiry`, `jev_delete_inquiry`, `jev_list_schemas`.
 
 ## Exposed MCP Tools
 
@@ -84,6 +84,7 @@ In the client, ask it to list the Jev tools, then call `jev_list_inquiries`. You
 | `jev_export_deidentified` | Write de-identified structured inquiry data to a local file chosen by the user. Only works after consent; opens the inquiry database read-only; uploads nothing |
 | `jev_label_return_consent` | Show the purpose and consent status of the optional label return to MachineryAEO, agree to turn it on (`agree: true` required), or turn it off. Each agree or disable appends a local consent-history record, even when repeated. Off by default and separate from local-export consent (`jev_export_consent`). Never opens the inquiry database |
 | `jev_label_return_send` | Send the de-identified customer labels and structured inquiry data to the configured collection address (`JEV_LABEL_RETURN_URL`). Only works after label-return consent and when the user asks; sends nothing if the residual identifier check finds anything |
+| `jev_usage_return_send` | Send de-identified usage data, including inquiries with no human label, to the same configured address. Uses label-return consent, not local-export consent. Takes no arguments and cannot choose the destination |
 | `jev_submit_review` | Append a human review or correction (approved / corrected / rejected) to a stored inquiry; earlier reviews are never rewritten. Write |
 | `jev_update_inquiry` | Edit stored inquiry text and metadata (subject, body, sender, received_at, company, crm_industry, crm_stage, demo_label) and append an edit-history entry; classification labels are changed with `jev_submit_review`. Write |
 | `jev_delete_inquiry` | Remove a stored inquiry after `confirm: true`: its text is erased and it is hidden from listing, detail, and future consented exports and label returns; append-only classification and review rows are kept. Destructive write |

@@ -40,7 +40,7 @@ python3 -m jev extract-attachment --input path/to/bom.xlsx
 The launcher works from any working directory. To try it with data, load the fictional demo inquiries first:
 `python3 -m jev inquiries load-demo --db data/inquiryos.db`. Details are in [`plugin/README.md`](plugin/README.md).
 
-### Tools (14)
+### Tools (15)
 
 | Tool | Purpose | Writes |
 | :--- | :--- | :--- |
@@ -54,6 +54,7 @@ The launcher works from any working directory. To try it with data, load the fic
 | `jev_export_deidentified` | Write a de-identified export to a local file, after consent | One new file |
 | `jev_label_return_consent` | Separate consent for returning labels to MachineryAEO (off by default) | Consent record |
 | `jev_label_return_send` | Send de-identified labels to the configured address, after consent | Network |
+| `jev_usage_return_send` | Send de-identified usage data, including unreviewed inquiries, after the same label-return consent. Takes no destination argument | Network |
 | `jev_submit_review` | Add a human review or correction. Earlier ones are never changed | Local database |
 | `jev_update_inquiry` | Edit stored text or metadata, with an edit history | Local database |
 | `jev_delete_inquiry` | Erase one inquiry after `confirm: true` | Local database |
