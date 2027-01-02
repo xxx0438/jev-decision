@@ -18,6 +18,9 @@ Notable changes to Jev / InquiryOS. Changes before this file was added are in th
     Inquiry Intelligence app show it. `JEV_ATTACHMENT_EXTRACTION=off` turns this off.
   - Optional local OCR with Tesseract, off by default.
   - Every file is parsed in a separate process with size, page, unpacking, memory, and time limits. Macros never run, and content is never logged.
+    The worker cannot write the file to disk, and a path is opened without following a link that appears after the check.
+  - Hidden rows and columns, a negated or unticked value, packing counts, material grades, bearing numbers, and payment periods
+    are not taken as RFQ quantities, certifications, or delivery dates.
   - The rules are not evaluated (未评测).
 - Optional packages `pypdf` 7.4.2 (BSD-3-Clause) for PDF and `xlrd` 2.0.2 (BSD) for `.xls`. Without them the other formats still work, and
   `jev/` still needs only the standard library.
@@ -32,5 +35,5 @@ Notable changes to Jev / InquiryOS. Changes before this file was added are in th
 
 - 新增**询盘附件内容提取**：读取 PDF（文字层）、XLSX / XLS / CSV、TXT、DOCX 中的零件名称、材料、数量、公差、表面处理、图纸、交期、目的地 / 贸易术语和认证，
   以及 STEP / IGES / DXF / DWG 的基本信息；新增 MCP 工具 `jev_extract_attachment`（共 14 个工具）和命令 `extract-attachment`；导入 `.eml` 时自动读取附件；OCR 可选，默认关闭。
-- 每个文件在独立的受限进程中读取，不执行宏，不记录附件内容。规则未评测。
+- 每个文件在独立的受限进程中读取，不执行宏，不记录附件内容，也不把附件写到磁盘。隐藏行列、否定或未勾选的值、包装数量、材料牌号、轴承型号和付款期限不会当成订购数量、认证或交期。规则未评测。
 - 删除询盘时，附件提取结果一并删除。新增英文 README 和本更新日志。

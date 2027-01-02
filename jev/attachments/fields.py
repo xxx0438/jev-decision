@@ -44,6 +44,7 @@ _LABELS: Dict[str, Tuple[str, ...]] = {
     ),
     "quantities": (
         "estimated annual usage", "annual quantity", "annual volume", "annual usage", "annual demand", "order quantity",
+        "monthly quantity", "monthly volume", "monthly usage", "monthly demand", "月用量", "月需求量", "每月数量",
         "order qty", "quantity required", "required quantity", "required qty", "total quantity", "total qty",
         "batch size", "lot size", "quantity", "qty", "q'ty", "eau",
         "采购数量", "订购数量", "需求数量", "订单数量", "年需求量", "年用量", "需求量", "数量", "批量",
@@ -96,9 +97,9 @@ _HEADER_ONLY: Dict[str, Tuple[str, ...]] = {
     "unit": ("unit", "uom", "units", "u/m", "单位", "计量单位"),
     "specification": ("specification", "specifications", "spec", "size", "dimension", "dimensions", "dim",
                       "规格", "规格型号", "尺寸", "外形尺寸", "技术参数", "参数"),
-    "quantity": ("quantities", "qty required", "pcs", "order", "件数", "台数", "采购量"),
+    "quantity": ("quantities", "pcs", "件数", "台数", "采购量", "总数量", "总数", "合计数量"),
     "drawing": ("drawings", "drawing file", "cad file", "图纸文件"),
-    "ignore": ("no", "#", "s/n", "sn", "serial no", "pos", "position", "line", "index", "序号", "项次", "行号",
+    "ignore": ("no", "#", "s/n", "sn", "s no", "sr no", "sl no", "line no", "serial no", "order no", "po no", "pos", "position", "line", "index", "序号", "项次", "行号",
                "unit price", "price", "total price", "amount", "total", "currency", "target price", "目标价",
                "单价", "总价", "金额", "价格", "remark", "remarks", "note", "notes", "comment", "comments",
                "备注", "说明", "weight", "重量", "单重", "总重", "rev", "revision", "版本", "picture", "photo",
@@ -147,9 +148,14 @@ _PLACEHOLDER_RE = re.compile(
     r"无|待定|待确认|未定|见图(?:纸)?|详见图纸|按图(?:纸)?(?:要求)?|见附件|如图|什么.{0,10}|多少.{0,10}|请.{0,20})\s*[?.!]?$",
     re.IGNORECASE,
 )
+_UNTICKED_RE = re.compile(r"(?:\[\s?\]|[☐□])\s?$")
+# "ISO 9001 is not required"
+_NEGATION_AFTER_RE = re.compile(
+    r"\s?(?:(?:is|are|was)\s)?(?:not|n't|no longer)\s(?:\w+\s)?(?:required|needed|necessary|requested)|\s?(?:不需要|不要求|不用|无需|非必须)", re.I
+)
 _NEGATION_BEFORE_RE = re.compile(
     r"(?:(?<!part\s)(?<!item\s)(?<!drawing\s)(?<!order\s)(?<!serial\s)(?<!material\s)\b(?:no|not|without|never)\s+(?:\w+\s+){0,2}"
-    r"|n't\s+(?:\w+\s+){0,2}|不需要?|无需|无|不要|不用|未)$",
+    r"|n't\s+(?:\w+\s+){0,2}|不需要?|无需|无|不要|不用|未|\[\s?\]\s?|[☐□]\s?)$",
     re.IGNORECASE,
 )
 
@@ -166,11 +172,12 @@ _UNIT_WORDS: Dict[str, Tuple[str, ...]] = {
     "lot": ("lots", "lot", "batches", "batch"),
     "roll": ("rolls", "roll", "卷"),
     "kg": ("kgs", "kg", "公斤", "千克"),
-    "t": ("tonnes", "tonne", "tons", "ton", "mt", "吨"),
+    "t": ("tonnes", "tonne", "tons", "ton", "mt", "t", "吨"),
     "m": ("meters", "metres", "meter", "metre", "m", "米"),
     "m2": ("sqm", "m2", "平方米"),
 }
 _UNIT_OF = {word: unit for unit, words in _UNIT_WORDS.items() for word in words}
+_MAX_QUANTITY = 1_000_000_000  # a longer number is an order or part number
 # In running text a weight or a length is usually a dimension, and "2 lots" is usually a shipping plan.
 _COUNT_UNITS = [w for unit in ("pcs", "set", "unit", "pair", "roll") for w in _UNIT_WORDS[unit]]
 _MEASURED_UNITS = frozenset({"kg", "t", "m", "m2"})  # "1.000 kg" may be one kilogram or one thousand
@@ -181,25 +188,46 @@ def _alternatives(words: Iterable[str]) -> str:
 
 
 # "1.000 pcs" is one thousand pieces in most of Europe, and nobody orders a thousandth of a piece.
-_COUNT_NUMBER = r"\d{1,3}(?:[,.]\d{3})+(?!\d)|\d+(?:\.\d+)?"
+_MULTIPLIER = r"k\b|thousand\b|million\b|mio\b|hundred\b|dozens?\b|[千万]"
+_MULTIPLIERS = {"万": 10_000, "million": 1_000_000, "mio": 1_000_000, "hundred": 100, "dozen": 12, "dozens": 12}
+# "1.234,56" and "1,234.56" are one number. A thousands group is not read when a decimal part follows.
+_COUNT_NUMBER = (
+    r"\d{1,3}(?:\.\d{3})+,\d+"
+    r"|\d{1,3}(?:,\d{3})+\.\d+"
+    r"|\d{1,3}(?:[,.]\d{3})+(?![,.\d])"
+    r"|\d+(?:\.\d+|,\d{1,2}(?!\d))?"
+)
 _COUNT_UNIT = (
     rf"(?:(?:{_alternatives(w for w in _COUNT_UNITS if w.isascii())})(?![A-Za-z0-9])"
     # "2个月" is two months, and "2个20尺柜" is two containers.
     rf"|(?:{_alternatives(w for w in _COUNT_UNITS if not w.isascii())})"
-    r"(?!月|工作日|小时|星期|周|人|国|分|门|型号|规格|问题|项目|方面|\s?\d{2}\s?(?:尺|呎|英尺|HQ|GP|')))"
+    r"(?!月|工作日|小时|星期|周|人|国|分|门|型号|规格|问题|项目|方面|(?:螺纹|螺栓|螺丝|通|沉|盲|圆|安装|定位|腰)?孔|槽|齿|\s?\d{2}\s?(?:尺|呎|英尺|HQ|GP|')))"
 )
 _COUNT_RE = re.compile(
     rf"(?<![A-Za-z0-9_.,/#\-])(?:(?P<low>{_COUNT_NUMBER})\s?(?:[\-–—~至到]|to)\s?)?"
-    rf"(?P<num>{_COUNT_NUMBER})\s*(?P<k>k\b|[千万])?\s*(?P<unit>{_COUNT_UNIT})",
+    rf"(?P<num>{_COUNT_NUMBER})\s*(?P<k>{_MULTIPLIER})?\s*(?P<unit>{_COUNT_UNIT})",
     re.IGNORECASE,
 )
 # "20 pcs per carton" describes the packing, not the order.
-_PACKING_RE = re.compile(r"\s*(?:/|per|in (?:a|each|one|every))\s*(?:carton|box|pallet|bag|package|pack|case|crate|container|箱|托|包)", re.I)
-_MINIMUM_ORDER_RE = re.compile(r"(?:\bmoq|minimum\s(?:order|quantity)(?:\s(?:quantity|qty))?|起订量|起订)\s?(?:is|of|:|为|是)?\s*$", re.I)
-_CJK_COUNT_RE = re.compile(r"(?P<num>[一二两三四五六七八九十]{1,3})(?P<unit>台|套|辆|件)")
-_CJK_DIGITS = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"两": 2}
+_PACKING_RE = re.compile(r"\s*(?:/|per|in (?:a|each|one|every))\s*(?:carton|ctn|box|pallet|bag|package|pkg|pack|case|crate|container|箱|托|包|盒|袋)", re.I)
+# "MOQ 1000 pcs" is the seller's minimum, "USD 12 each" a price, "每箱20件" packing, "3 x 500 pcs" a product.
+_NOT_ORDERED_RE = re.compile(
+    r"(?:\bmoq|minimum\s(?:order|quantity)(?:\s(?:quantity|qty))?|\bmin\.?|起订量|起订)\s?(?:is|of|:|为|是)?\s*$"
+    r"|(?:\b(?:usd|eur|rmb|cny|gbp)|us\$|[$€¥£])\s*$|每[箱托包盒袋桶捆]\s*(?:装)?\s*$|\d\s?[x×*]\s?$", re.IGNORECASE
+)
+_CJK_COUNT_RE = re.compile(
+    r"(?<![零〇一二两三四五六七八九十百千万\d每这那第任某同])(?:(?P<num>[零〇一二两三四五六七八九十百千万]{1,9})(?P<unit>台|套|辆|件)"
+    r"|(?P<large>[零〇一二两三四五六七八九]?[十百千万][零〇一二两三四五六七八九十百千万]{0,7})(?P<piece>个|只|支|根|片|块|条)(?!月|型号|问题))"
+)
+_CJK_DIGITS = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"〇": 0, "两": 2}
+_CJK_POWERS = {"十": 10, "百": 100, "千": 1_000, "万": 10_000}
 _ANY_QUANTITY_RE = re.compile(
-    rf"(?P<num>{_COUNT_NUMBER})\s*(?P<k>k\b|[千万])?\s*(?P<unit>{_alternatives(_UNIT_OF)})?(?![A-Za-z0-9])", re.IGNORECASE
+    rf"(?P<num>{_COUNT_NUMBER})\s*(?P<k>{_MULTIPLIER})?\s*(?P<unit>{_alternatives(_UNIT_OF)})?(?![A-Za-z0-9])", re.IGNORECASE
+)
+_ABOUT_RE = re.compile(r"(?:about|approx\.?|approximately|around|ca\.?|circa|total|[~≈]|大约|约|共|合计)\s*:?\s*", re.IGNORECASE)
+_NOT_A_COUNT_RE = re.compile(
+    r"\s*(?:weeks?|days?|months?|years?|hours?|hrs?|percent|%|mm|cm|inch|kw|hp|hz|bar|usd|eur|rmb|containers?|pallets?|boxes|cartons?|crates?|fcl"
+    r"|[$€¥°\"]|[x×*]\s?\d|周|天|个?月|年|小时|毫米|元|柜|托|箱)", re.IGNORECASE
 )
 _RANGE_END_RE = re.compile(
     rf"\s?(?:[\-–—~至到]|to)\s?(?:{_COUNT_NUMBER})\s*(?P<unit>{_alternatives(_UNIT_OF)})(?![A-Za-z0-9])", re.IGNORECASE
@@ -210,6 +238,10 @@ _SPACED_THOUSANDS_RE = re.compile(
     r"(?P<before>^|\b(?:needs?|requires?|wants?|quote|orders?|ordering|buy|purchase|about|approx\.?|around|of|for|supply|total|qty|quantity)\s*:?\s)"
     r"(?P<num>\d{1,3}(?:\s\d{3})+)(?!\d)(?=\s?(?P<unit>[^\W\d_]{1,6}))",
     re.IGNORECASE,
+)
+_SPACE_BEFORE_COUNT_RE = re.compile(r"(?<![\w.,])\d{1,3}(?:\s\d{3})*\s$")
+_SIZE_OR_ITEM_RE = re.compile(
+    r"(?:(?<![A-Za-z])(?:x|item|pos|position|no|nr|line|size|length|len|l|z|teeth|od|id)\.?|[×*ØøφΦ=#])\s?[:#=]?\s?\d{1,3}\s$", re.IGNORECASE
 )
 # Price breaks: "1000/5000/10000 pcs"
 _QUANTITY_LIST_RE = re.compile(
@@ -228,7 +260,26 @@ _REQUEST_COUNT_RE = re.compile(
     r"(?:\d+(?:\.\d+)?[\s\-]?(?:tons?|tonnes?|t|kw|hp|kva|mm|cm|m|m3|cbm|l|liters?|inch)\s+)?(?P<rest>[A-Za-z][^\n,.;:()]{2,80})",
     re.IGNORECASE,
 )
+# "4140 steel shafts": a grade, not a quantity.
+_GRADE_NUMBERS = frozenset(
+    "201 202 301 302 303 304 305 309 310 316 317 321 347 403 409 410 416 420 430 431 440 630 904 "
+    "1018 1020 1040 1045 1050 1060 1070 1095 1100 1117 1144 1215 2011 2014 2017 2024 3003 4130 4140 4142 4150 4340 "
+    "5052 5083 5086 5140 5160 5754 6005 6060 6061 6063 6082 6150 7005 7050 7075 8620 9310 52100".split()
+)
+_GRADE_NOUN_RE = re.compile(
+    r"\s*(?:-?T\d|stainless|steel|alloy|alumin|series|grade|bar|plate|sheet|tub|pipe|rod|round|coil|ss\b)", re.IGNORECASE
+)
+_BEARING_RE = re.compile(r"\d{4,5}\s(?:\w+\s)?bearings?\b", re.IGNORECASE)
+# "Tel: +49 40 1234 pcs" and "Our stock is 200 pcs" are not order quantities.
+_PHONE_BEFORE_RE = re.compile(
+    r"(?:\b(?:tel|phone|fax|mobile|cell)\b|电话|手机|传真)\s*[:：.]?\s*[+\d\s().\-]{0,40}$", re.IGNORECASE
+)
+_STOCK_BEFORE_RE = re.compile(r"\b(?:stock|inventory|on hand|in stock)\b|库存|现货", re.IGNORECASE)
+_REQUEST_VERB_RE = re.compile(
+    r"\b(?:need|quote|order|buy|purchase|require|want|supply)\b|请报|需要|采购|订购", re.IGNORECASE
+)
 _MEASURE_WORDS = frozenset(
+    "micron microns foot watt watts gsm mesh gallon gallons liter liters litre litres psi degree degrees ohm amp amps cc "
     "mm cm m km inch inches in ft feet kg kgs g lb lbs t ton tons tonne tonnes hp kw v volt hz rpm bar mpa day days "
     "week weeks month months year years hour hours minute minutes percent axis phase more other different of".split()
 )
@@ -278,6 +329,7 @@ _MATERIAL_WORD_RE = re.compile(
       (?:(?:AISI|grade)\s?)?(?:\d{3}L?\s)?stainless[\s\-]steel(?:\s(?:AISI\s?|SUS\s?|grade\s)?\d{3}L?(?![\d\w]))?
     | (?:carbon|mild|alloy|tool|spring|cast|galvani[sz]ed|structural|high[\s\-]tensile|manganese|wear[\s\-]resistant|cold[\s\-]rolled|hot[\s\-]rolled)\ssteel
     | (?:\d{4}(?:-?T\d{1,3})?\s)?alumin(?:i)?um(?:\salloy)?(?:\s\d{4}(?:[\s\-]?T\d{1,3})?)?
+    | (?:AISI\s?|SAE\s?)?(?:1018|1020|1045|4130|4140|4142|4150|4340|8620)\s(?:steel|alloy)
     | (?:ductile|gr[ae]y|nodular|malleable|cast)\s(?:cast\s)?iron
     | brass|bronze|copper|titanium(?:\salloy)?|zinc\salloy|magnesium\salloy
     | polypropylene|polycarbonate|polyethylene|polyamide|nylon(?:\s?\d{1,2})?|acetal|delrin|acrylic|teflon|silicone(?:\srubber)?
@@ -300,7 +352,7 @@ _FINISH_RE = re.compile(
     | (?:mirror[\s\-]|electro[\s\-]?)?polish(?:ed|ing)|brushed
     | (?:sand|bead|shot)[\s\-]?blast(?:ed|ing)|painted|painting|primer
     | RAL\s?\d{4}|VDI\s?\d{2}|SPI[\s\-][ABCD]-?\d|MT-?\d{5}
-    | R[az]\s?[<≤]?\s?\d{1,3}(?:\.\d{1,2})?(?:\s?(?:μm|um|µm))?
+    | R[az]\s?[<≤]?\s?\d{1,3}(?:[.,]\d{1,2})?(?!\d|\.\d|,\d)(?:\s?(?:μm|um|µm))?
     )(?![A-Za-z0-9])""",
     re.VERBOSE | re.IGNORECASE,
 )
@@ -311,9 +363,9 @@ _FINISH_CJK_RE = re.compile(
 
 _TOLERANCE_RE = re.compile(
     r"""(?:
-      (?:±|\+\s?/\s?-)\s?\d{1,3}(?:\.\d{1,4})?(?![\d.]|\s?(?:%|°?[CF]\b|kg|g\b|bar|V\b|MPa|Hz|rpm|days?\b|pcs|件|天))
+      (?:±|\+\s?/\s?-)\s?\d{1,3}(?:[.,]\d{1,4})?(?!\d|\.\d|,\d|\s?(?:%|°?[CF]\b|kg|g\b|bar|V\b|MPa|Hz|rpm|days?\b|pcs|件|天))
         (?:\s?(?:mm|cm|μm|um|inch|in\b|"|°))?
-    | \+\s?\d{1,2}\.\d{1,4}\s?/\s?-\s?\d{1,2}(?:\.\d{1,4})?
+    | (?<![\w.,+\-])(?:[+\-]\s?\d{1,2}(?:[.,]\d{1,4})?|0)\s?/\s?(?:[+\-]\s?\d{1,2}(?:[.,]\d{1,4})?|0)(?![\w.,]*\d)(?:\s?mm)?
     | (?:DIN\s?)?ISO\s?2768(?:[\s\-]{0,3}[fmcv][HKL]?\b)?
     | GB/?T\s?1804(?:[\s\-]{0,3}[fmcv]\b)?
     | DIN\s?(?:16742|16901)(?:[\s\-]{0,3}TG\s?\d)?
@@ -342,6 +394,7 @@ _REFERENCE_RE = re.compile(r"(?=[A-Za-z0-9\-_./]{0,60}\d)[A-Za-z0-9][A-Za-z0-9\-
 
 _INCOTERM_RE = re.compile(
     r"(?<![A-Za-z])(?P<term>EXW|FCA|FAS|FOB|CFR|CNF|C&F|CIF|CPT|CIP|DAP|DPU|DAT|DDP|DDU|(?i:fob|cif|exw|ddp|ddu|cfr))(?![A-Za-z])"
+    r"(?!\s?(?:Part\b|§|\d{2,3}[.\s])|\s(?i:clean\w*|system|skid|station|unit|process))"  # "21 CFR Part 177", "CIP cleaning"
 )
 # Under C and D terms the named place is the buyer's side. Under E and F terms it is the seller's.
 _DESTINATION_TERMS = frozenset({"CFR", "CIF", "CPT", "CIP", "DAP", "DPU", "DAT", "DDP", "DDU"})
@@ -355,7 +408,7 @@ _NOT_PLACES = frozenset(
     "价格 报价 条款 价 报 条件".split()
 )
 _DESTINATION_PHRASE_RE = re.compile(
-    r"(?:(?:\b(?i:ship(?:ped|ping|ment)?|deliver(?:ed|y)?|export(?:ed)?|dhl|fedex|ups|courier|freight|transport)\s*:?|,)"
+    r"(?:(?:\b(?i:ship(?:ped|ping|ment)?|deliver(?:ed|y)?|export|dhl|fedex|ups|courier|freight|transport)\s*:?|,)"
     r"\s+to\s+(?i:the\s+)?(?i:port\s+of\s+)?(?!Whom\b|Mr\b|Mrs\b|Ms\b|Dear\b)"
     rf"(?P<en>{_PLACE})"
     r"|(?:发往|运往|运至|运到|出口到|交货到|目的港|目的地|目的国|卸货港)(?:为|是)?\s?(?P<zh>[\u4e00-\u9fff]{2,10}?)(?=[\s,。;:().]|的|港|$))"
@@ -422,29 +475,69 @@ _MARK_BEFORE_RE = re.compile(r"(?:certif\w*|approv\w*|complian\w*|comply\w*|认�
 # ---------------------------------------------------------------------------
 
 
+# NFKC alone would turn "1½" into "11/2", "①100" into "1100", and "10²" into "102".
+_KEEP_MEANING_RE = re.compile("([\u2460-\u249b\u24ea-\u24ff\u2776-\u2793])|([\u00bc-\u00be\u2150-\u215e\u2189])|([\u00b2\u00b3\u00b9\u2070-\u2079]+)|[™®©℠]")
+
+
+def _keep_meaning(m: "re.Match[str]") -> str:
+    before = m.string[m.start() - 1] if m.start() else ""
+    if m.group(1):  # circled and bracketed list numbers
+        number = unicodedata.numeric(m.group(1), None)
+        return f" ({int(number)}) " if number is not None else " "
+    if m.group(2):
+        fraction = unicodedata.normalize("NFKC", m.group(2)).replace("\u2044", "/")
+        return f" {fraction}" if before.isdigit() else fraction
+    if m.group(3) and before.isdigit():
+        return "^" + unicodedata.normalize("NFKC", m.group(3))
+    return m.group(3) or ""
+
+
 def normalize_text(text: str) -> str:
     """NFKC-normalize (full-width to half-width) and drop hidden characters."""
+    text = re.sub(r"(?<=\d)，(?=\d{3}(?!\d))", ",", text)  # "1，000"
     text = text.replace("，", ", ").replace("；", "; ").replace("、", ", ")
-    return strip_invisible(unicodedata.normalize("NFKC", text))
+    return strip_invisible(unicodedata.normalize("NFKC", _KEEP_MEANING_RE.sub(_keep_meaning, text)))
 
 
 def _clean_value(text: str) -> str:
-    text = re.sub(r"\s+", " ", text).strip(" \t,;:|/-*•·。")
+    text = re.sub(r"\s+", " ", text).strip(" \t,;:|/*•·。").rstrip("-")
+    text = re.sub(r"^[-\s]+(?![\d.])", "", text)  # a list dash, but not the sign of "-0.05"
     if text.endswith(".") and not re.search(r"\b(?:No|Ltd|Co|Inc)\.$", text):
         text = text[:-1]
     return text[:_MAX_VALUE].strip()
 
 
+def _plain_number(raw: str) -> str:
+    """"1.234,56" -> "1234.56", "1,234.56" -> "1234.56", "2,5" -> "2.5", "2,500" -> "2500"."""
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+,\d+", raw):
+        return raw.replace(".", "").replace(",", ".")
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d+", raw):
+        return raw.replace(",", "")
+    return re.sub(r",(\d{1,2})$", r".\1", raw).replace(",", "")
+
+
 def _to_number(raw: str, multiplier: Optional[str] = None) -> Any:
-    """"1,200" -> 1200, ("10", "k") -> 10000, ("2", "万") -> 20000."""
-    value = round(float(raw.replace(",", "")) * {"": 1, "万": 10_000}.get(multiplier or "", 1_000), 4)
+    """"1,200" -> 1200, ("10", "k") -> 10000, ("2", "万") -> 20000, "1.234,56" -> 1234.56."""
+    factor = _MULTIPLIERS.get(multiplier.lower(), 1_000) if multiplier else 1
+    value = round(float(_plain_number(raw)) * factor, 4)
     return int(value) if value == int(value) else value
 
 
 def _to_count(raw: str, multiplier: Optional[str] = None) -> Any:
+    """A number of pieces. 0 if it cannot be one: "12.50 each" is a price, "03/2027" a date.
+
+    "2,5 pcs" is two and a half. "1.234,56 pcs" is not a whole number of pieces, so it is not a count.
+    """
     if re.fullmatch(r"\d{1,3}(?:\.\d{3})+", raw):
         raw = raw.replace(".", "")
-    return _to_number(raw, multiplier)
+    number = _to_number(raw, multiplier)
+    if re.match(r"0\d", raw):
+        return 0
+    if isinstance(number, int):
+        return number
+    if isinstance(number, float) and re.fullmatch(r"\d+,\d{1,2}", raw):
+        return number
+    return 0
 
 
 def _join_spaced_thousands(text: str, *, at_start: bool) -> str:
@@ -457,10 +550,27 @@ def _join_spaced_thousands(text: str, *, at_start: bool) -> str:
 
 
 def _cjk_number(raw: str) -> Optional[int]:
-    if "十" in raw:
-        tens, _, ones = raw.partition("十")
-        return _CJK_DIGITS.get(tens, 1 if not tens else 0) * 10 + (_CJK_DIGITS.get(ones, 0) if ones else 0)
-    return _CJK_DIGITS.get(raw)
+    """"一百二十" -> 120, "一万二千" -> 12000, "三千五" -> 3500. None for "三五" (three to five)."""
+    total = section = 0
+    digit: Optional[int] = None
+    power = 1
+    for ch in raw:
+        if ch in _CJK_DIGITS:
+            if digit:
+                return None
+            if ch in "零〇":
+                power = 1
+            digit = _CJK_DIGITS[ch] or None
+        elif ch == "万":
+            total += (section + (digit or 0) or 1) * 10_000
+            section, digit, power = 0, None, 10_000
+        else:
+            power = _CJK_POWERS[ch]
+            section += (1 if digit is None else digit) * power
+            digit = None
+    if digit and power >= 100:
+        digit *= power // 10  # "三千五"
+    return total + section + (digit or 0)
 
 
 def parse_date(text: str) -> Optional[Tuple[str, Optional[str]]]:
@@ -505,6 +615,7 @@ class FieldCollector:
     def __init__(self, max_values: int) -> None:
         self.values: Dict[str, List[Dict[str, Any]]] = {name: [] for name in FIELD_NAMES}
         self.truncated = False
+        self.notes: Set[str] = set()  # warning codes
         self._seen: Dict[str, Set[str]] = {name: set() for name in FIELD_NAMES}
         self._max = max_values
 
@@ -533,7 +644,7 @@ class _Span(NamedTuple):
 
 _LABEL_RE = re.compile(
     "(?P<label>" + "|".join(
-        (r"(?<![A-Za-z])" if w.isascii() else "")
+        (r"(?<![A-Za-z])" if w.isascii() else r"(?<![\u4e00-\u9fff])" if w == "名称" else "")  # not "公司名称"
         + r"[\s_\-]{0,3}".join(re.escape(part) for part in w.split(" "))
         + (r"s?\.?" if w.isascii() else "")
         for w in sorted({w for words in _LABELS.values() for w in words}, key=lambda w: (-len(w), w))
@@ -561,7 +672,7 @@ _VALUE_END_RE = re.compile(
 
 
 def _labeled_values(line: str) -> List[Tuple[str, str, int, int]]:
-    """Find ``label: value`` pairs, several per line if needed. Returns (field, label, begin, end) of values."""
+    """Find ``label: value`` pairs, several per line if needed. Returns (field, label text, begin, end) of values."""
     matches = list(_LABEL_RE.finditer(line))
     found: List[Tuple[str, str, int, int]] = []
     for i, m in enumerate(matches):
@@ -572,7 +683,7 @@ def _labeled_values(line: str) -> List[Tuple[str, str, int, int]]:
         stop = _VALUE_END_RE.search(line, m.end(), limit)
         end = stop.start() if stop else limit
         if line[m.end():end].strip():
-            found.append((field, m.group("label").lower(), m.end(), end))
+            found.append((field, line[max(0, m.start() - 15):m.end()], m.end(), end))
     return found
 
 
@@ -583,8 +694,14 @@ def extract_from_lines(lines: Iterable[Tuple[str, str]], out: FieldCollector) ->
         if pending and ":" not in text:
             text = f"{pending} {text}"
         pending = text.strip() if text.rstrip().endswith(":") and len(text) <= 60 else ""
-        for begin in range(0, len(text), _MAX_LINE):
-            _extract_line(text[begin:begin + _MAX_LINE], location, out)
+        begin = 0
+        while begin < len(text):
+            end = min(begin + _MAX_LINE, len(text))
+            if end < len(text):
+                space = text.rfind(" ", begin + _MAX_LINE // 2, end)
+                end = space if space > 0 else end
+            _extract_line(text[begin:end], location, out)
+            begin = end
 
 
 def _extract_line(line: str, location: str, out: FieldCollector) -> None:
@@ -599,7 +716,9 @@ def _extract_line(line: str, location: str, out: FieldCollector) -> None:
         """Not already covered by a labeled value, and not negated ("no anodizing")."""
         if any(s.field == field and s.begin <= m.start() < s.end for s in used):
             return False
-        return not _NEGATION_BEFORE_RE.search(line[max(0, m.start() - 24):m.start()])
+        return not (
+            _NEGATION_BEFORE_RE.search(line[max(0, m.start() - 24):m.start()]) or _NEGATION_AFTER_RE.match(line, m.end())
+        )
 
     for pattern in (_MATERIAL_WORD_RE, _MATERIAL_RE, _MATERIAL_CJK_RE):
         for m in pattern.finditer(line):
@@ -618,7 +737,7 @@ def _extract_line(line: str, location: str, out: FieldCollector) -> None:
         if free("part_numbers", m) and not parse_date(m.group("ref")):
             out.add("part_numbers", m.group("ref"), location)
     _add_title(line, location, out)
-    _add_quantities(line, location, out, free)
+    _add_quantities(line, location, out, free, [s for s in used if s.field == "materials"])
     _add_incoterms(line, location, out)
     for m in _DESTINATION_PHRASE_RE.finditer(line):
         place = _AFTER_PLACE_RE.split(m.group("en") or m.group("zh"), maxsplit=1)[0]
@@ -633,7 +752,7 @@ def _add_labeled(field: str, label: str, raw: str, location: str, out: FieldColl
     if not value or _PLACEHOLDER_RE.match(value):
         return False
     if field == "quantities":
-        return _add_labeled_quantity(value, location, out, per_year=_is_yearly(label))
+        return _add_labeled_quantity(value, location, out, _period_of(label))
     if field == "delivery_dates":
         return _add_delivery(value, location, out)
     if field == "incoterms":
@@ -670,8 +789,12 @@ _PERIODS = {"year": "year", "yr": "year", "annum": "year", "annually": "year", "
 _YEARLY_RE = re.compile(r"annual|yearly|\beau\b|per year|/\s?year|年(?:用|需|采购)|/\s?年", re.IGNORECASE)
 
 
-def _is_yearly(label: str) -> bool:
-    return bool(_YEARLY_RE.search(label))
+_MONTHLY_RE = re.compile(r"\bmonthly\b|per month|/\s?month|月(?:用|需|采购)|每月|/\s?月", re.IGNORECASE)
+
+
+def _period_of(label: str) -> Optional[str]:
+    """"Annual usage" -> "year", "Monthly quantity" -> "month"."""
+    return "year" if _YEARLY_RE.search(label) else "month" if _MONTHLY_RE.search(label) else None
 
 
 def _period_after(text: str) -> Optional[str]:
@@ -679,52 +802,86 @@ def _period_after(text: str) -> Optional[str]:
     return _PERIODS[(m.group("en") or m.group("adv") or m.group("zh")).lower()] if m else None
 
 
-def _add_labeled_quantity(value: str, location: str, out: FieldCollector, per_year: bool = False) -> bool:
+def _add_labeled_quantity(value: str, location: str, out: FieldCollector, period: Optional[str] = None) -> bool:
     value = _join_spaced_thousands(value, at_start=True)
-    period = "year" if per_year else None
     breaks = _QUANTITY_LIST_RE.match(value)
-    if breaks:
-        _add_price_breaks(breaks, location, out, period)
+    if breaks and _add_price_breaks(breaks, location, out, period):
         return True
     counted = _COUNT_RE.match(value)
     if counted and counted.group("low"):
         _add_count(counted, value, location, out, period)
         return True
     found = False
-    # A bare number counts only at the start of the value; later numbers need a unit ("500 pcs, then 1000 pcs").
+    # A bare number counts only at the start of the value ("same as PO 4500012345" has none there);
+    # later numbers need a unit ("500 pcs, then 1000 pcs").
+    lead = _ABOUT_RE.match(value)
+    start = lead.end() if lead else 0
     for i, m in enumerate(_ANY_QUANTITY_RE.finditer(value)):
-        if i and not m.group("unit"):
+        if not m.group("unit") and (m.start() != start or _NOT_A_COUNT_RE.match(value, m.end())):
+            continue
+        if _NOT_ORDERED_RE.search(value[:m.start()]) or _PACKING_RE.match(value, m.end()):
             continue
         in_range = None if m.group("unit") else _RANGE_END_RE.match(value, m.end())  # "20-25 tons"
         unit = _UNIT_OF.get(((m if in_range is None else in_range).group("unit") or "").lower())
         convert = _to_number if unit in _MEASURED_UNITS else _to_count
         number = convert(m.group("num"), m.group("k"))
-        if number <= 0:
+        if not 0 < number <= _MAX_QUANTITY:
             continue
         out.add("quantities", m.group(0), location, quantity=number, unit=unit,
                 period=_period_after(value[m.end():]) or period)
         found = True
         if i >= 9:
             break
+    # "Quantity: bolts M12x50, 200". A year at the end is a date, not a count.
+    tail = None if found else re.search(r",\s*(\d{1,6})\s*$", value)
+    if tail:
+        number = _to_count(tail.group(1))
+        if 0 < number <= _MAX_QUANTITY and not (len(tail.group(1)) == 4 and 1990 <= number <= 2100):
+            out.add("quantities", tail.group(1), location, quantity=number, unit=None, period=period)
+            found = True
     return found
 
 
-def _add_price_breaks(m: "re.Match[str]", location: str, out: FieldCollector, period: Optional[str]) -> None:
+def _add_price_breaks(m: "re.Match[str]", location: str, out: FieldCollector, period: Optional[str]) -> bool:
     unit = _UNIT_OF.get((m.group("unit") or "").lower())
-    for raw in m.group("list").split("/"):
-        number = _to_number(raw.strip().strip(","))
-        if number > 0:
-            out.add("quantities", f"{raw.strip()} {unit or ''}", location, quantity=number, unit=unit, period=period)
+    texts = [raw.strip().strip(",") for raw in m.group("list").split("/")]
+    numbers = [_to_count(raw) for raw in texts]
+    if numbers != sorted(set(numbers)) or not 0 < numbers[0] <= numbers[-1] <= _MAX_QUANTITY or (
+        not unit and len(numbers) == 2 and numbers[0] <= 31 and 2000 < numbers[1] < 2100
+    ):
+        return False
+    for raw, number in zip(texts, numbers):
+        out.add("quantities", f"{raw} {unit or ''}", location, quantity=number, unit=unit, period=period)
+    return True
+
+
+def _stock_not_ordered(before: str) -> bool:
+    """"Our stock is 200 pcs" is not an order. "stock is low, please quote 500 pcs" is."""
+    stock = None
+    for stock in _STOCK_BEFORE_RE.finditer(before):
+        pass
+    return stock is not None and not _REQUEST_VERB_RE.search(before[stock.end():])
+
+
+def _year_not_a_count(raw: str, line: str, rest: str) -> bool:
+    """"we need 2027 spare parts" and a year already written as "2027-01" are not quantities."""
+    if not (raw.isdigit() and len(raw) == 4 and 1990 <= int(raw) <= 2100):
+        return False
+    return bool(
+        re.search(rf"\b{raw}[-/.]", line)
+        or re.search(rf"\b(?:rfq|fy|year)\s*{raw}\b", line, re.IGNORECASE)
+        or re.match(r"\s*spare\s+parts?\b", rest, re.IGNORECASE)
+    )
 
 
 def _add_count(m: "re.Match[str]", line: str, location: str, out: FieldCollector, period: Optional[str] = None) -> bool:
     """One counted quantity, or both ends of a range such as "500-1000 pcs"."""
     high = _to_count(m.group("num"), m.group("k"))
     low = _to_count(m.group("low")) if m.group("low") else None
-    if high <= 0 or (low is not None and low >= high):
+    if not 0 < high <= _MAX_QUANTITY or (low is not None and low >= high):
         return False  # "2027-500 pcs" is a reference, not a range
     unit = _UNIT_OF[m.group("unit").lower()]
-    period = _period_after(line[m.end():]) or period or ("year" if _YEARLY_RE.search(line[max(0, m.start() - 30):m.start()]) else None)
+    period = _period_after(line[m.end():]) or period or _period_of(line[max(0, m.start() - 30):m.start()])
     text = m.group(0)
     if low is not None and low * 50 < high:  # "item 3 - 500 pcs"
         low, text = None, text[m.start("num") - m.start():]
@@ -734,28 +891,40 @@ def _add_count(m: "re.Match[str]", line: str, location: str, out: FieldCollector
     return True
 
 
-def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree) -> None:
-    line = _join_spaced_thousands(line, at_start=False)
+def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree, materials: Sequence[_Span]) -> None:
+    joined = _join_spaced_thousands(line, at_start=False)
+    if joined != line:
+        line, materials = joined, ()  # positions have moved
     for m in _QTY_WORD_RE.finditer(line):
         if free("quantities", m):
-            _add_labeled_quantity(m.group("list"), location, out, per_year=_is_yearly(line[max(0, m.start() - 30):m.start()]))
+            _add_labeled_quantity(m.group("list"), location, out, _period_of(line[max(0, m.start() - 30):m.start()]))
     for m in _PRICE_BREAKS_RE.finditer(line):
         if free("quantities", m):
             _add_price_breaks(m, location, out, _period_after(line[m.end():]))
     for m in _COUNT_RE.finditer(line):
-        if not free("quantities", m) or _PACKING_RE.match(line, m.end()) or _MINIMUM_ORDER_RE.search(line[max(0, m.start() - 40):m.start()]):
-            continue
-        if not _add_count(m, line, location, out):
+        before_count = line[max(0, m.start() - 40):m.start()]
+        if (
+            not free("quantities", m) or _PACKING_RE.match(line, m.end()) or _NOT_ORDERED_RE.search(before_count)
+            or _PHONE_BEFORE_RE.search(before_count) or _stock_not_ordered(before_count)
+        ):
             continue
         before, after = line[:m.start()], line[m.end():]
+        if (
+            m.group("low") is None and re.fullmatch(r"\d{3}", m.group("num"))
+            and _SPACE_BEFORE_COUNT_RE.search(before) and not _SIZE_OR_ITEM_RE.search(before)
+        ):
+            continue  # "1 500 pcs": 1500 pieces, or item 1 and 500 pieces
+        if not _add_count(m, line, location, out):
+            continue
         if re.search(r"[\u4e00-\u9fff]\s?$", before):  # "数控车床50台, 加工中心20台"
             _add_noun_before(before, location, out) or _add_noun_after(after, location, out)
         else:
             _add_noun_after(after, location, out) or _add_noun_before(before, location, out)
     for m in _CJK_COUNT_RE.finditer(line):
-        cjk = _cjk_number(m.group("num"))
+        cjk = _cjk_number(m.group("num") or m.group("large"))
         if cjk and free("quantities", m):
-            out.add("quantities", m.group(0), location, quantity=cjk, unit=_UNIT_OF[m.group("unit")], period=None)
+            unit = _UNIT_OF[m.group("unit") or m.group("piece")]
+            out.add("quantities", m.group(0), location, quantity=cjk, unit=unit, period=_period_after(line[m.end():]))
             _add_noun_after(line[m.end():], location, out)
     for m in _REQUEST_COUNT_RE.finditer(line):
         words = m.group("rest").split()
@@ -763,7 +932,11 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree)
         if first in _MEASURE_WORDS or first in _UNIT_OF or not free("quantities", m):
             continue
         raw = m.group("num").lower()
-        number = _NUMBER_WORDS[raw] if raw in _NUMBER_WORDS else _to_number(raw)
+        if any(s.begin <= m.start("num") < s.end for s in materials) or _BEARING_RE.match(line, m.start("num")) or (
+            raw in _GRADE_NUMBERS and _GRADE_NOUN_RE.match(line, m.end("num"))
+        ) or _year_not_a_count(raw, line, m.group("rest")):
+            continue  # "6061 aluminum brackets", "4140 steel shafts", "6205 bearings", "2027 spare parts"
+        number = _NUMBER_WORDS[raw] if raw in _NUMBER_WORDS else _to_count(raw)
         name = _noun_phrase(m.group("rest"))
         if name and number > 0:
             out.add("quantities", f"{m.group('num')} {name}", location, quantity=number, unit=None, period=None)
@@ -875,6 +1048,8 @@ def _add_drawings(line: str, location: str, out: FieldCollector, free: IsFree) -
 def _add_incoterms(line: str, location: str, out: FieldCollector) -> bool:
     found = False
     for m in _INCOTERM_RE.finditer(line):
+        if _UNTICKED_RE.search(line[max(0, m.start() - 6):m.start()]):
+            continue
         term = m.group("term").upper().replace("C&F", "CFR").replace("CNF", "CFR")
         place_match = _PLACE_RE.match(line, m.end())
         place = _AFTER_PLACE_RE.split(place_match.group("place"), maxsplit=1)[0].strip() if place_match else None
@@ -889,12 +1064,16 @@ def _add_incoterms(line: str, location: str, out: FieldCollector) -> bool:
 
 def _add_delivery(value: str, location: str, out: FieldCollector) -> bool:
     """A date, or a period such as "30 days". Anything else under a delivery label is not a date."""
-    parsed = parse_date(value)
-    if parsed:
-        out.add("delivery_dates", parsed[0], location, date=parsed[1])
+    dates = [parsed for m in list(_DATE_RE.finditer(value))[:5] if (parsed := parse_date(m.group(0)))]
+    for text, iso in dates:
+        out.add("delivery_dates", text, location, date=iso)
+    if dates:
         return True
     period = _DURATION_RE.search(value)
-    if period and not _OTHER_PERIOD_RE.search(value[:period.start()]):
+    # "交货后30天付款", "payment 30 days after delivery": not a delivery time
+    if period and not _OTHER_PERIOD_RE.search(value[:period.start()] + value[period.end():period.end() + 10]) and not (
+        re.match(r"\s?(?:after|后)", value)
+    ):
         out.add("delivery_dates", period.group(0), location, date=None)
         return True
     return False
@@ -907,8 +1086,14 @@ def _add_delivery_phrase(line: str, location: str, out: FieldCollector, used: Se
         word = context.group(0).lower()
         before, after = line[max(0, context.start() - 30):context.start()], line[context.end():context.end() + 50]
         after = re.split(r"[;。]|\.\s", after)[0]
-        if word.startswith(("need", "require")) and _QUOTE_CONTEXT_RE.search(before):
-            continue
+        if _OTHER_PERIOD_RE.search(before[-12:]) or re.search(r"\b(?:last|previous|earlier|prior|past)\s$", before, re.I):
+            continue  # "Warranty required: 24 months", "your last shipment on ..."
+        if word.startswith(("need", "require")):
+            # "required by 2027-03-01", but not "certificates required as per drawing dated 2026-11-20"
+            after = re.sub(r"^\s*(?:date|by|before|on|until|in|within|no later than|not later than|latest)?\s*[:\-]?\s*", "", after)
+            direct = _DATE_RE.match(after) or _DURATION_RE.match(after)
+            if direct is None or _QUOTE_CONTEXT_RE.search(before):
+                continue
         if word.startswith("lead"):
             # "price and lead time by 20 January": only a period states a lead time.
             period = _DURATION_RE.search(after)
@@ -932,8 +1117,10 @@ def _add_certifications(line: str, location: str, out: FieldCollector, free: IsF
 
 def _add_labeled_certifications(value: str, location: str, out: FieldCollector) -> bool:
     found = False
-    for part in re.split(r"[,/+&]|\band\b|和|及", value):
-        part = part.strip(" .")
+    for part in re.split(r"[,/+&]|\band\b|和|及|(?=\[\s?[xX✓✔]?\s?\]|[☐☑☒□■])", value):
+        if re.match(r"\s*(?:\[\s?\]|[☐□])", part):
+            continue  # a box that is not ticked
+        part = re.sub(r"^\s*(?:\[[xX✓✔]\]|[☑☒■])", "", part).strip(" .")
         known = _CERTIFICATION_RE.search(part) or _CERTIFICATE_WORD_RE.search(part) or _MARK_RE.search(part)
         if known:
             out.add("certifications", known.groupdict().get("mark") or known.group(0), location)
@@ -949,18 +1136,36 @@ def _add_labeled_certifications(value: str, location: str, out: FieldCollector) 
 # ---------------------------------------------------------------------------
 
 
+# Words that do not change what a header is about: "Order Qty pcs", "Required Material".
+_HEADER_FILLERS = frozenset(
+    "required req reqd needed requested ordered order total type approx est estimated initial first your our customer "
+    "pcs pc ea nos units sets kg mm the".split()
+)
+# "Qty/Set" is the number of parts in one assembly, not the order quantity.
+_PER_ASSEMBLY_RE = re.compile(
+    r"(?:/|\bper|\beach)\s?(?:set|unit|assy|assembly|machine|product)\b|每[台套]|单[台套机]", re.IGNORECASE
+)
+
+
 def _column_for(cell: str) -> Optional[str]:
     key = _header_key(cell)
-    if not key or len(key) > 40:
+    if not key or len(key) > 60:
         return None
+    if _PER_ASSEMBLY_RE.search(cell):
+        return "ignore"
     if key in _HEADERS:
         return _HEADERS[key]
-    # "数量/件", "Material Grade / 材质", "Qty pcs"
-    for part in re.split(r"\s?/\s?|\s", key):
-        column = _HEADERS.get(part)
-        if column and column != "ignore" and len(part) > 1:
-            return column
+    # "数量/件", "Material Grade / 材质", "Part name & description", "品名 Description"
+    for side in re.split(r"\s?[/&+,]\s?|\s(?:and|or)\s|(?<=[\u4e00-\u9fff])\s?(?=[a-z])|(?<=[a-z])\s?(?=[\u4e00-\u9fff])", key):
+        words = side.split()
+        for candidate in (side.strip(), " ".join(w for w in words if w not in _HEADER_FILLERS)):
+            if candidate in _HEADERS:
+                return _HEADERS[candidate]
     return None
+
+
+def is_header_row(cells: Sequence[str]) -> bool:
+    return _header_columns(cells) is not None
 
 
 def _header_columns(cells: Sequence[str]) -> Optional[Dict[int, str]]:
@@ -997,6 +1202,13 @@ def _resolve_ambiguous(columns: Dict[int, str], cells: Sequence[str]) -> None:
         for i in numbers:
             if keys[i] == "part":
                 columns[i] = "part_name"
+    # "数量/套" next to "总数量": the total is what is ordered.
+    amounts = [i for i, c in columns.items() if c == "quantity"]
+    totals = [i for i in amounts if re.search(r"total|order|总|合计|订", keys[i])]
+    if len(amounts) > 1 and totals:
+        for i in amounts:
+            if i != totals[0]:
+                columns[i] = "ignore"
     # Keep the first column of each kind; a second "Description" is free text.
     seen: Set[str] = set()
     for i in sorted(columns):
@@ -1006,7 +1218,7 @@ def _resolve_ambiguous(columns: Dict[int, str], cells: Sequence[str]) -> None:
 
 
 def has_parts_list(rows: Sequence[Tuple[int, List[str]]]) -> bool:
-    return any(_header_columns(cells) is not None for _number, cells in rows)
+    return any(is_header_row(cells) for _number, cells in rows)
 
 
 _TOTAL_ROW_RE = re.compile(r"^(?:sub|grand)?\s?-?total|^合计|^总计|^小计", re.IGNORECASE)
@@ -1040,8 +1252,8 @@ def extract_from_tables(
                     columns = None
                 continue
             empty_rows = 0
-            if columns is not None and not _TOTAL_ROW_RE.match(filled[0].strip()):
-                item = _line_item(cells, columns, header_unit, header_period, location)
+            if columns is not None and not _TOTAL_ROW_RE.match(re.sub(r"\s", "", filled[0])) and not _is_footer(filled[0]):
+                item = _line_item(cells, columns, header_unit, header_period, location, out)
                 if item is not None:
                     if len(line_items) >= max_items:
                         cut = True
@@ -1053,13 +1265,20 @@ def extract_from_tables(
     return cut
 
 
+def _is_footer(first_cell: str) -> bool:
+    """"Lead time | 4 weeks" below the parts."""
+    return _LABEL_FIELD.get(_label_key(normalize_text(first_cell).strip(" :"))) in (
+        "delivery_dates", "destinations", "incoterms", "certifications", "quantities"
+    )
+
+
 def _quantity_header(cells: Sequence[str], columns: Dict[int, str]) -> Tuple[Optional[str], Optional[str]]:
     """Unit and period named in the quantity header: "Qty (pcs)", "数量(件)", "Annual usage"."""
     for index, column in columns.items():
         if column == "quantity":
             text = normalize_text(cells[index]).lower()
             units = (_UNIT_OF.get(word) for word in re.findall(r"[a-z]{2,}|[\u4e00-\u9fff]", text))
-            return next((u for u in units if u), None), "year" if _is_yearly(text) else None
+            return next((u for u in units if u), None), _period_of(text)
     return None, None
 
 
@@ -1081,9 +1300,30 @@ def _row_as_text(cells: Sequence[str]) -> str:
     return " | ".join(parts)
 
 
+def _cell_quantity(value: str, out: FieldCollector) -> Optional[Tuple[Any, Optional[str], Optional[str]]]:
+    """(number, unit, period) if the whole cell is one quantity. "4 weeks" and "100/500" are not."""
+    lead = _ABOUT_RE.match(value)
+    value = _join_spaced_thousands(value[lead.end():] if lead else value, at_start=True)
+    if re.fullmatch(r"\d{1,3}(?:\s\d{3})+", value):
+        value = value.replace(" ", "")
+    m = _ANY_QUANTITY_RE.match(value)
+    if not m:
+        return None
+    rest = value[m.end():].strip()
+    period = _period_after(rest)
+    if rest and not period and not re.match(r"[(（,;.]", rest):
+        return None
+    if re.fullmatch(r"\d{1,3}(?:\.000)+", m.group("num")):
+        out.notes.add("ambiguous_quantities")  # one thousand, or one with three decimals
+        return None
+    unit = _UNIT_OF.get((m.group("unit") or "").lower())
+    number = (_to_number if unit in _MEASURED_UNITS else _to_count)(m.group("num"), m.group("k"))
+    return (number, unit, period) if 0 < number <= _MAX_QUANTITY else None
+
+
 def _line_item(
     cells: Sequence[str], columns: Dict[int, str], header_unit: Optional[str], header_period: Optional[str],
-    location: str,
+    location: str, out: FieldCollector,
 ) -> Optional[Dict[str, Any]]:
     item: Dict[str, Any] = {name: None for name in LINE_ITEM_FIELDS}
     for index, column in columns.items():
@@ -1093,16 +1333,16 @@ def _line_item(
         if not value or _PLACEHOLDER_RE.match(value):
             continue
         if column == "quantity":
-            m = _ANY_QUANTITY_RE.match(value)
-            if m and _to_number(m.group("num")) > 0:
-                item["quantity"] = _to_number(m.group("num"), m.group("k"))
-                item["unit"] = item["unit"] or _UNIT_OF.get((m.group("unit") or "").lower())
-                item["quantity_period"] = _period_after(value[m.end():]) or header_period
+            quantity = _cell_quantity(value, out)
+            if quantity:
+                item["quantity"], unit, period = quantity
+                item["unit"] = item["unit"] or unit
+                item["quantity_period"] = period or header_period
         elif column == "unit":
             item["unit"] = _UNIT_OF.get(value.lower().rstrip("."), value[:20])
         elif column == "destination":
             item["destination"] = value
-        else:
+        elif column != "part_number" or not re.fullmatch(r"\d{1,3}", value):  # "Item No." 10, 20, 30
             item[column] = value
     if item["part_name"] and not re.search(r"[A-Za-z]{2}|[\u4e00-\u9fff]", item["part_name"]):
         item["part_name"] = None  # a line number under an "Item" header

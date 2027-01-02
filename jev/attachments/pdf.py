@@ -10,7 +10,7 @@ import re
 from typing import List, Optional, Tuple
 
 from . import ocr
-from .fields import has_parts_list
+from .fields import has_parts_list, is_header_row
 from .limits import AttachmentLimits
 from .model import Deadline, Document, Table
 from .safety import ExtractionStop
@@ -118,45 +118,62 @@ def _layout_text(page: object) -> str:
         return ""
 
 
+_Cell = Tuple[int, int, str]  # start, end, text
+
+
 def _layout_rows(layout: str) -> List[Tuple[int, List[str]]]:
-    """Split fixed-width lines into cells placed under the column they start closest to."""
-    lines = [line.rstrip() for line in layout.splitlines()]
-    split = [_cells_with_offsets(line) for line in lines]
-    columns: List[int] = []
+    """Split fixed-width lines into cells. Below a header, every cell goes under the header it lines up with."""
+    columns: List[_Cell] = []
     rows: List[Tuple[int, List[str]]] = []
-    for number, cells in enumerate(split, start=1):
+    for number, line in enumerate(layout.splitlines(), start=1):
+        cells = _cells_with_offsets(line.rstrip())
         if not cells:
             continue
-        if len(cells) > len(columns) or (len(cells) >= 2 and not _fits(cells, columns)):
-            columns = [offset for offset, _text in cells]
+        if is_header_row([text for _start, _end, text in cells]):
+            columns = cells
+        if not columns or len(cells) > len(columns):
+            rows.append((number, [text for _start, _end, text in cells]))
+            continue
         row = [""] * len(columns)
-        for offset, text in cells:
-            nearest = min(range(len(columns)), key=lambda i: abs(columns[i] - offset))
-            row[nearest] = f"{row[nearest]} {text}".strip()
+        for index, (_start, _end, text) in zip(_align(cells, columns), cells):
+            row[index] = text
         rows.append((number, row))
     return rows
 
 
-def _cells_with_offsets(line: str) -> List[Tuple[int, str]]:
+def _cells_with_offsets(line: str) -> List[_Cell]:
     cells = []
     position = 0
     for gap in list(_COLUMN_GAP_RE.finditer(line)) + [None]:
         end = gap.start() if gap else len(line)
         if line[position:end].strip():
-            cells.append((position, line[position:end].strip()))
+            cells.append((position, end, line[position:end].strip()))
         position = gap.end() if gap else end
     return cells
 
 
-def _fits(cells: List[Tuple[int, str]], columns: List[int]) -> bool:
-    """True if every cell starts near a different known column."""
-    used = set()
-    for offset, _text in cells:
-        nearest = min(range(len(columns)), key=lambda i: abs(columns[i] - offset))
-        if nearest in used:
-            return False
-        used.add(nearest)
-    return True
+def _align(cells: List[_Cell], columns: List[_Cell]) -> List[int]:
+    """A column for each cell, from left to right, with the smallest total distance.
+
+    Left-, center-, and right-aligned columns all work: cells that overlap their header have
+    distance 0, whichever edge they share with it.
+    """
+    far = float("inf")
+    best: List[List[Tuple[float, List[int]]]] = [[(0.0, [])] * (len(columns) + 1)]
+    for count, cell in enumerate(cells, start=1):
+        row: List[Tuple[float, List[int]]] = [(far, [])] * (len(columns) + 1)
+        for c, column in enumerate(columns, start=1):
+            skipped, used = row[c - 1], best[count - 1][c - 1]
+            cost = used[0] + _distance(cell, column)
+            row[c] = (cost, used[1] + [c - 1]) if cost < skipped[0] else skipped
+        best.append(row)
+    return best[-1][-1][1]
+
+
+def _distance(cell: _Cell, column: _Cell) -> float:
+    gap = max(cell[0] - column[1], column[0] - cell[1], 0)
+    edges = min(abs(cell[0] - column[0]), abs(cell[1] - column[1]), abs(cell[0] + cell[1] - column[0] - column[1]) / 2)
+    return gap * 10 + edges
 
 
 def _ocr_pages(

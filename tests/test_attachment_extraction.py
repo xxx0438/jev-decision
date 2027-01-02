@@ -142,6 +142,80 @@ class TestFormats(unittest.TestCase):
         self.assertEqual(r["metadata"]["encoding"], "gb18030")
         self.assertEqual(r["line_items"][1]["material"], "42CrMo")
 
+    def test_xlsx_hidden_rows_and_columns_are_not_read(self):
+        sheet = (
+            b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            b'<cols><col min="3" max="3" hidden="1"/></cols><sheetData>'
+            b'<row r="1"><c r="A1" t="inlineStr"><is><t>Part Name</t></is></c>'
+            b'<c r="B1" t="inlineStr"><is><t>Qty</t></is></c>'
+            b'<c r="C1" t="inlineStr"><is><t>Secret</t></is></c></row>'
+            b'<row r="2"><c r="A2" t="inlineStr"><is><t>Valve body</t></is></c><c r="B2"><v>50</v></c>'
+            b'<c r="C2" t="inlineStr"><is><t>HIDDEN-COL</t></is></c></row>'
+            b'<row r="3" hidden="1"><c r="A3" t="inlineStr"><is><t>Hidden part</t></is></c><c r="B3"><v>9</v></c></row>'
+            b"</sheetData></worksheet>"
+        )
+        r = extract_bytes(workbook(sheet), "bom.xlsx")
+        self.assertEqual([i["part_name"] for i in r["line_items"]], ["Valve body"])
+        self.assertIn("hidden_cells_ignored", r["warnings"])
+        self.assertNotIn("HIDDEN-COL", str(r))
+        self.assertNotIn("Hidden part", str(r))
+
+    def test_xlsx_zero_height_row_is_not_read(self):
+        sheet = (
+            b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            b'<row r="1"><c r="A1" t="inlineStr"><is><t>Part Name</t></is></c>'
+            b'<c r="B1" t="inlineStr"><is><t>Qty</t></is></c></row>'
+            b'<row r="2" ht="0"><c r="A2" t="inlineStr"><is><t>SecretRow</t></is></c><c r="B2"><v>99</v></c></row>'
+            b'<row r="3"><c r="A3" t="inlineStr"><is><t>Valve</t></is></c><c r="B3"><v>5</v></c></row>'
+            b"</sheetData></worksheet>"
+        )
+        r = extract_bytes(workbook(sheet), "bom.xlsx")
+        self.assertEqual([i["part_name"] for i in r["line_items"]], ["Valve"])
+        self.assertIn("hidden_cells_ignored", r["warnings"])
+
+    def test_docx_fallback_only_text_box_is_read(self):
+        table = (
+            "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Part Name</w:t></w:r></w:p></w:tc>"
+            "<w:tc><w:p><w:r><w:t>Qty</w:t></w:r></w:p></w:tc></w:tr>"
+            "<w:tr><w:tc><w:p><w:r><w:t>Pump</w:t></w:r></w:p></w:tc>"
+            "<w:tc><w:p><w:r><w:t>5</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+        )
+        document = (
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+            'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+            'xmlns:v="urn:schemas-microsoft-com:vml"><w:body><w:p><w:r><mc:AlternateContent>'
+            f"<mc:Fallback><w:pict><v:textbox><w:txbxContent>{table}</w:txbxContent></v:textbox></w:pict>"
+            "</mc:Fallback></mc:AlternateContent></w:r></w:p></w:body></w:document>"
+        )
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("word/document.xml", document)
+        r = extract_bytes(buffer.getvalue(), "rfq.docx")
+        self.assertEqual([(i["part_name"], i["quantity"]) for i in r["line_items"]], [("Pump", 5)])
+
+    def test_docx_text_box_fallback_is_not_read_twice(self):
+        def row(*cells):
+            return "<w:tr>" + "".join(
+                f"<w:tc><w:p><w:r><w:t>{cell}</w:t></w:r></w:p></w:tc>" for cell in cells
+            ) + "</w:tr>"
+
+        table = "<w:tbl>" + row("Part Name", "Qty") + row("Pump", "5") + "</w:tbl>"
+        document = (
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+            'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+            'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" '
+            'xmlns:v="urn:schemas-microsoft-com:vml"><w:body><w:p><w:r><mc:AlternateContent>'
+            f'<mc:Choice Requires="wps"><w:drawing><wps:txbx><w:txbxContent>{table}</w:txbxContent>'
+            "</wps:txbx></w:drawing></mc:Choice>"
+            f"<mc:Fallback><w:pict><v:textbox><w:txbxContent>{table}</w:txbxContent></v:textbox></w:pict>"
+            "</mc:Fallback></mc:AlternateContent></w:r></w:p></w:body></w:document>"
+        )
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("word/document.xml", document)
+        r = extract_bytes(buffer.getvalue(), "rfq.docx")
+        self.assertEqual([(i["part_name"], i["quantity"]) for i in r["line_items"]], [("Pump", 5)])
+
     def test_docx_text_tables_and_hidden_text(self):
         r = fixture("TEST_FIXTURE_rfq_en.docx")
         self.check_shape(r)
@@ -306,6 +380,62 @@ class TestFieldRules(unittest.TestCase):
         ):
             _got, raw = from_text(text)
             self.assertEqual([(q["quantity"], q["unit"]) for q in raw["quantities"]], want, text)
+
+    def test_numbers_that_are_not_order_quantities(self):
+        for text in (
+            "We need 6205 bearings.",
+            "We need 6205-2RS deep groove bearings.",
+            "Packing: 50 pcs/ctn",
+            "包装：每箱20件",
+            "RFQ 2027-01: we need 2027 spare parts kits",
+            "Tel: +49 40 1234 pcs",
+            "Our stock is 200 pcs.",
+        ):
+            _got, raw = from_text(text)
+            self.assertEqual(raw["quantities"], [], text)
+        got, raw = from_text("Our stock is 200 pcs, please quote another 500 pcs.")
+        self.assertEqual([q["quantity"] for q in raw["quantities"]], [500])
+        got, _raw = from_text("We are looking for 4140 steel shafts.")
+        self.assertEqual(got["materials"], ["4140 steel"])
+        self.assertEqual(got["quantities"], [])
+
+    def test_negation_after_the_word_and_unticked_boxes(self):
+        for text in ("ISO 9001 is not required.", "Anodizing is not required.", "CE is not required."):
+            got, _raw = from_text(text)
+            self.assertEqual({k: v for k, v in got.items() if v}, {}, text)
+        got, _raw = from_text("Incoterms: ☐ EXW ☐ FOB ☒ CIF")
+        self.assertEqual(got["incoterms"], ["CIF"])
+        got, _raw = from_text("Certificates: [ ] ISO 9001 [x] CE")
+        self.assertEqual(got["certifications"], ["CE"])
+
+    def test_payment_periods_are_not_delivery_dates(self):
+        for text in (
+            "Payment: 30 days net",
+            "付款方式：交货后30天付款",
+            "Payment required within 30 days of invoice.",
+            "Warranty required: 24 months",
+            "Delivery terms: 30 days net, FOB Shanghai.",
+        ):
+            got, _raw = from_text(text)
+            self.assertEqual(got["delivery_dates"], [], text)
+        got, raw = from_text("Delivery: 30 days after order. Payment: 30 days net.")
+        self.assertEqual([d["value"] for d in raw["delivery_dates"]], ["30 days"])
+
+    def test_sentence_end_and_decimal_comma_keep_the_value(self):
+        got, _raw = from_text("Machined to ±0,05 mm, surface Ra 1,6.")
+        self.assertEqual(got["tolerances"], ["±0,05 mm"])
+        self.assertEqual(got["surface_finishes"], ["Ra 1,6"])
+        got, _raw = from_text("Tolerance ±0.05. Finish Ra 1.6.")
+        self.assertEqual(got["tolerances"], ["±0.05"])
+        self.assertEqual(got["surface_finishes"], ["Ra 1.6"])
+        _got, raw = from_text("Quantity: bolts M12x50, 200")
+        self.assertEqual([q["quantity"] for q in raw["quantities"]], [200])
+        _got, raw = from_text("Quantity: 1.234,56 kg")
+        self.assertEqual([(q["quantity"], q["unit"]) for q in raw["quantities"]], [(1234.56, "kg")])
+        _got, raw = from_text("Quantity: 1.234,56 pcs")
+        self.assertEqual(raw["quantities"], [])
+        _got, raw = from_text("Quantity: 2,5 pcs")
+        self.assertEqual([q["quantity"] for q in raw["quantities"]], [2.5])
 
     def test_chinese_quantity_before_a_latin_code(self):
         for text, quantity, name in (
@@ -551,6 +681,8 @@ class TestPaths(unittest.TestCase):
         self.refused("link.csv")
         self.refused("dir/secret.csv")
         self.refused("pipe.csv", "not_a_file")
+        os.link(self.outside / "secret.csv", self.root / "hardlink.csv")
+        self.refused("hardlink.csv")
         (self.root / "sub").mkdir()
         self.refused("sub", "not_a_file")
 

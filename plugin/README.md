@@ -123,7 +123,7 @@ If an operators file is configured (`JEV_OPERATORS_FILE` in the server environme
 
 - Runs over **stdio only** (binds no network port).
 - Does **not** connect or write to HubSpot and does **not** send email.
-- Parses each attachment in a separate local process with size, page, unpacking, memory, and time limits. Macros and scripts never run, and attachment content is never logged or uploaded.
+- Parses each attachment in a separate local process with size, page, unpacking, memory, and time limits. Macros and scripts never run, and attachment content is never logged, uploaded, or written to disk. Hidden rows and columns are left out.
 - For `inquiry_classification`, the default numeric `confidence` is `0.628`: the mean overall confidence (0.6278, shown as 0.628) from a local read-only run over the HubSpot company backup (1611 classified records; company profiles, not labeled inquiries, and no human labels). It is **not** real-world accuracy, **not** agreement with manual sorting, and **not** a calibrated model probability (`probabilities_available` remains `false`; evaluation status stays 未评测). The earlier default `0.84` came from 10,000 synthetic simulation runs (`seed=20261224`, `50,519/60,000 = 0.8420`); that is a historical simulation result.
 - Not published to any external marketplace and not offered as a hosted service.
 

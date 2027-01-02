@@ -135,9 +135,14 @@ def open_attachment(raw: Any, roots: Sequence[Path]) -> Tuple[int, str]:
             continue
         except OSError:
             raise AttachmentPathError("file_not_readable", "The file could not be opened.") from None
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
             os.close(fd)
             raise AttachmentPathError("not_a_file", "'path' is not a regular file.")
+        if info.st_nlink > 1:
+            # A hard link can name a file that lives outside the allowed folder.
+            os.close(fd)
+            raise AttachmentPathError("path_not_allowed", "'path' is not read because the file has another hard link.")
         return fd, os.path.basename(candidate)
     if inside_any:
         raise AttachmentPathError("file_not_found", "No such file in the allowed attachment folders.")

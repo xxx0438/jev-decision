@@ -160,11 +160,40 @@ class _SheetFull(Exception):
     """Row limit reached; the rows read so far are kept."""
 
 
+def _zero_size(raw: Optional[str]) -> bool:
+    """A row of height 0, or a column of width 0, is hidden even without hidden="1"."""
+    try:
+        return raw is not None and float(raw) == 0
+    except ValueError:
+        return False
+
+
+_MERGE_RE = re.compile(r"^([A-Z]{1,3}\d+):([A-Z]{1,3}\d+)$")
+_MAX_MERGES = 5_000
+
+
+def _fill_down(rows: List[List[str]], text: str, column: int) -> None:
+    """Repeat the text of a cell that is merged over several rows, as a reader of the table sees it.
+
+    Numbers are not repeated: a merged quantity may be the total of its rows.
+    """
+    if re.fullmatch(r"[\d\s.,]*", text):
+        return
+    for cells in rows:
+        cells.extend([""] * (column + 1 - len(cells)))
+        if not cells[column]:
+            cells[column] = text
+
+
 class _SheetReader:
     def __init__(self, strings: List[str], date_styles: Set[int], date1904: bool,
                  limits: AttachmentLimits, row_budget: int) -> None:
         self.rows: List[Tuple[int, List[str]]] = []
         self.cut_columns = False
+        self.skipped_hidden = False
+        self._hidden_columns: List[Tuple[int, int]] = []
+        self._row_hidden = False
+        self._merges: List[Tuple[int, int, int]] = []  # (column, first row, last row)
         self._strings = strings
         self._dates = date_styles
         self._date1904 = date1904
@@ -190,6 +219,21 @@ class _SheetReader:
                 self._row_no += 1
             self._cells = {}
             self._next_col = 0
+            self._row_hidden = attrs.get("hidden", "0").lower() in ("1", "true") or _zero_size(attrs.get("ht"))
+        elif tag == "col" and (
+            attrs.get("hidden", "0").lower() in ("1", "true") or _zero_size(attrs.get("width"))
+        ):
+            try:
+                self._hidden_columns.append((int(attrs.get("min", "")) - 1, int(attrs.get("max", "")) - 1))
+            except ValueError:
+                pass
+        elif tag == "mergeCell" and len(self._merges) < _MAX_MERGES:
+            m = _MERGE_RE.match(attrs.get("ref", ""))
+            if m:
+                first, last = (int(re.sub(r"\D", "", ref)) for ref in m.groups())
+                column = _column_index(m.group(1))
+                if last > first and column is not None and column < self._limits.max_columns:
+                    self._merges.append((column, first, last))
         elif tag == "c":
             col = _column_index(attrs.get("r", ""))
             self._col = self._next_col if col is None else col
@@ -216,7 +260,9 @@ class _SheetReader:
             self._in_cell = False
             text = self._cell_text("".join(self._value))
             if text and self._col is not None:
-                if self._col < self._limits.max_columns:
+                if self._row_hidden or any(a <= self._col <= b for a, b in self._hidden_columns):
+                    self.skipped_hidden = True
+                elif self._col < self._limits.max_columns:
                     self._cells[self._col] = text
                 else:
                     self.cut_columns = True
@@ -225,6 +271,12 @@ class _SheetReader:
                 raise _SheetFull
             width = max(self._cells) + 1
             self.rows.append((self._row_no, [self._cells.get(i, "") for i in range(width)]))
+
+    def fill_merged_cells(self) -> None:
+        for column, first, last in self._merges:
+            covered = [cells for number, cells in self.rows if first <= number <= last] if self.rows else []
+            if len(covered) > 1 and column < len(covered[0]):
+                _fill_down(covered[1:], covered[0][column], column)
 
     def text(self, chunk: str) -> None:
         if self._capture and len(self._value) < 64:
@@ -303,6 +355,9 @@ def read_xlsx(data: bytes, limits: AttachmentLimits, deadline: Deadline) -> Docu
             parse_xml(archive.read(member), start=reader.start, end=reader.end, text=reader.text)
         except _SheetFull:
             doc.warn("rows_truncated", partial=True)
+        reader.fill_merged_cells()
+        if reader.skipped_hidden:
+            doc.warn("hidden_cells_ignored")
         if reader.cut_columns:
             doc.warn("columns_truncated", partial=True)
         sheets_read += 1
@@ -458,6 +513,12 @@ class _DocxBody:
         self._rows: List[Tuple[int, List[str]]] = []
         self._row: List[str] = []
         self._cell: List[str] = []
+        self._fallback_depth = 0
+        self._alt: List[bool] = []  # whether this AlternateContent already had a Choice
+        self._fallback_skip: List[bool] = []
+        self._span = 1
+        self._merge: Optional[str] = None  # "restart" or "continue"
+        self._merged: Dict[int, str] = {}  # text of the cells that are merged downwards, by column
         self._para_no = 0
 
     @staticmethod
@@ -469,7 +530,17 @@ class _DocxBody:
             self._paragraphs[-1].append(text)
 
     def start(self, name: Name, attrs: Dict[str, str]) -> None:
-        if not self._is_word(name):
+        if name[1] == "AlternateContent":
+            self._alt.append(False)
+        elif name[1] == "Choice" and self._alt:
+            self._alt[-1] = True
+        elif name[1] == "Fallback":
+            # Word stores the text box again for older versions. Read Fallback only when there is no Choice.
+            skip = bool(self._alt and self._alt[-1])
+            self._fallback_skip.append(skip)
+            if skip:
+                self._fallback_depth += 1
+        if self._fallback_depth or not self._is_word(name):
             return
         tag = name[1]
         if tag == "p":
@@ -491,13 +562,27 @@ class _DocxBody:
             self._table_depth += 1
             if self._table_depth == 1:
                 self._rows = []
+                self._merged = {}
         elif tag == "tr" and self._table_depth == 1:
             self._row = []
         elif tag == "tc" and self._table_depth == 1:
-            self._cell = []
+            self._cell, self._span, self._merge = [], 1, None
+        elif tag == "gridSpan" and self._table_depth == 1:
+            value = attrs.get("val", "")
+            self._span = min(int(value), 100) if value.isdecimal() and int(value) else 1
+        elif tag == "vMerge" and self._table_depth == 1:
+            self._merge = attrs.get("val", "continue")
 
     def end(self, name: Name) -> None:
-        if not self._is_word(name):
+        if name[1] == "Fallback":
+            if self._fallback_skip and self._fallback_skip.pop():
+                self._fallback_depth -= 1
+            return
+        if name[1] == "AlternateContent":
+            if self._alt:
+                self._alt.pop()
+            return
+        if self._fallback_depth or not self._is_word(name):
             return
         tag = name[1]
         if tag == "t":
@@ -507,7 +592,7 @@ class _DocxBody:
         elif tag == "p" and self._paragraphs:
             self._finish_paragraph("".join(self._paragraphs.pop()))
         elif tag == "tc" and self._table_depth == 1:
-            self._row.append(" ".join(self._cell)[:_MAX_CELL_CHARS].strip())
+            self._finish_cell(" ".join(self._cell)[:_MAX_CELL_CHARS].strip())
         elif tag == "tr" and self._table_depth == 1:
             self._rows.append((len(self._rows) + 1, self._row))
         elif tag == "tbl":
@@ -523,6 +608,17 @@ class _DocxBody:
             return
         self._append(chunk[: self._left])
         self._left -= len(chunk)
+
+    def _finish_cell(self, text: str) -> None:
+        column = len(self._row)
+        self._row.append(text)
+        if self._merge == "continue" and column in self._merged:
+            _fill_down([self._row], self._merged[column], column)
+        elif self._merge == "restart":
+            self._merged[column] = text
+        else:
+            self._merged.pop(column, None)
+        self._row.extend([""] * (self._span - 1))
 
     def _finish_paragraph(self, text: str) -> None:
         if self._table_depth:

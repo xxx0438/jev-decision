@@ -117,6 +117,8 @@ def extract(data: bytes, header: Dict[str, Any]) -> Dict[str, Any]:
         result["status"] = "rejected"
         result["error"] = error_object("memory_limit")
         return result
+    for code in sorted(collector.notes):
+        doc.warn(code)
     if cut or collector.truncated:
         doc.warn("values_truncated", partial=True)
     result.update(
