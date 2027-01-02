@@ -232,7 +232,15 @@ _NOT_A_COUNT_RE = re.compile(
 _RANGE_END_RE = re.compile(
     rf"\s?(?:[\-–—~至到]|to)\s?(?:{_COUNT_NUMBER})\s*(?P<unit>{_alternatives(_UNIT_OF)})(?![A-Za-z0-9])", re.IGNORECASE
 )
-_QTY_WORD_RE = re.compile(r"(?<![A-Za-z])(?:qty|q'ty|quantity)\.?\s+(?P<list>\d[\d,./ ~–\-]{0,60}[A-Za-z]{0,7})", re.IGNORECASE)
+_QTY_WORD_RE = re.compile(r"(?<![A-Za-z])(?:qty|q'ty|quantity)\.?\s+(?P<list>\d[\d,./ *×x~–\-]{0,60}[A-Za-z]{0,7})", re.IGNORECASE)
+# "3 x 500 pcs", "3*500 pcs", "5 boxes x 100 pcs": a pack, not an order quantity.
+_PACK_TIMES_RE = re.compile(
+    r"\d[\d,.]*\s*(?:(?:boxes|box|cartons|carton|ctns?|cases|case|bags|bag|packs|pack|crates|crate)\s+)?[x×*]\s*\d",
+    re.IGNORECASE,
+)
+_CONTAINER_NOUNS = frozenset(
+    "box boxes carton cartons ctn ctns case cases bag bags pack packs crate crates pallet pallets".split()
+)
 # "need 10 000 pcs". Without the word before it, "10 500 pcs" may be item 10 of a list, 500 pieces.
 _SPACED_THOUSANDS_RE = re.compile(
     r"(?P<before>^|\b(?:needs?|requires?|wants?|quote|orders?|ordering|buy|purchase|about|approx\.?|around|of|for|supply|total|qty|quantity)\s*:?\s)"
@@ -895,8 +903,9 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
     joined = _join_spaced_thousands(line, at_start=False)
     if joined != line:
         line, materials = joined, ()  # positions have moved
+    packed = [(m.start(), m.end()) for m in _PACK_TIMES_RE.finditer(line)]
     for m in _QTY_WORD_RE.finditer(line):
-        if free("quantities", m):
+        if free("quantities", m) and not any(a <= m.start("list") < b for a, b in packed):
             _add_labeled_quantity(m.group("list"), location, out, _period_of(line[max(0, m.start() - 30):m.start()]))
     for m in _PRICE_BREAKS_RE.finditer(line):
         if free("quantities", m):
@@ -906,6 +915,7 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
         if (
             not free("quantities", m) or _PACKING_RE.match(line, m.end()) or _NOT_ORDERED_RE.search(before_count)
             or _PHONE_BEFORE_RE.search(before_count) or _stock_not_ordered(before_count)
+            or any(a <= m.start() < b or a < m.end() <= b for a, b in packed)
         ):
             continue
         before, after = line[:m.start()], line[m.end():]
@@ -929,7 +939,9 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
     for m in _REQUEST_COUNT_RE.finditer(line):
         words = m.group("rest").split()
         first = words[0].lower().strip("-")
-        if first in _MEASURE_WORDS or first in _UNIT_OF or not free("quantities", m):
+        if first in _MEASURE_WORDS or first in _UNIT_OF or first in _CONTAINER_NOUNS or not free("quantities", m):
+            continue
+        if any(a <= m.start("num") < b for a, b in packed) or re.search(r"[x×*]\s*\d", m.group("rest")):
             continue
         raw = m.group("num").lower()
         if any(s.begin <= m.start("num") < s.end for s in materials) or _BEARING_RE.match(line, m.start("num")) or (

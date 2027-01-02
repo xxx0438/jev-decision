@@ -392,6 +392,10 @@ class TestFieldRules(unittest.TestCase):
             "Our stock is 200 pcs.",
             "We need 3 x 500 pcs",
             "Please quote 3 × 500 pcs of the flange",
+            "Qty 3*500pcs of housings",
+            "qty 3*500 pcs",
+            "We need 5 boxes x 100 pcs",
+            "We need 3 cartons x 500 pcs",
         ):
             _got, raw = from_text(text)
             self.assertEqual(raw["quantities"], [], text)
