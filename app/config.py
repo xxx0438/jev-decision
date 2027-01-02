@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = Field(default=10, gt=0)
     csv_max_rows_per_import: int = Field(default=1000, gt=0)
 
+    # 附件内容提取（本机受限进程；与 jev 命令行和 MCP 使用同名环境变量）
+    jev_attachment_extraction: bool = True
+    jev_attachment_ocr: bool = False
+
     @field_validator("decision_engine_mode", "hubspot_sync_mode", mode="before")
     @classmethod
     def _normalize_mode(cls, value: object) -> object:

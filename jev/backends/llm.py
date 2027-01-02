@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
 
-from ..models import BackendName, EngineMode, SCENARIO_SCHEMAS, VALID_REASON_CODES
+from ..models import BackendName, EngineMode, RULE_COMPUTED_FIELDS, SCENARIO_SCHEMAS, VALID_REASON_CODES
 from ..validation import JevValidationError, validate_decision_fields
 from .base import BackendResult, DecisionBackend
 from .heuristic import HeuristicBackend
@@ -136,6 +136,14 @@ def _resolve_model(explicit_model: Optional[str] = None) -> str:
     return "gpt-4o-mini"
 
 
+def _without_attachment_content(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Text read from attachments stays on this machine. Jev's own rules use it instead."""
+    out = {k: v for k, v in payload.items() if k != "attachment_extractions"}
+    if isinstance(out.get("email"), dict):
+        out["email"] = {k: v for k, v in out["email"].items() if k != "attachment_extractions"}
+    return out
+
+
 class LLMBackend(DecisionBackend):
     """OpenAI-compatible / xAI JSON decision backend.
 
@@ -189,7 +197,7 @@ class LLMBackend(DecisionBackend):
         return bool(self.api_key)
 
     def _build_messages(self, scenario: str, payload: Dict[str, Any]) -> List[Dict[str, str]]:
-        schema_spec = SCENARIO_SCHEMAS[scenario]["fields"]
+        schema_spec = {k: v for k, v in SCENARIO_SCHEMAS[scenario]["fields"].items() if k not in RULE_COMPUTED_FIELDS}
         system_prompt = (
             "You are Jev, a strict structured decision engine. "
             "Return ONLY a single valid JSON object with keys: "
@@ -203,7 +211,7 @@ class LLMBackend(DecisionBackend):
                 "scenario": scenario,
                 "required_decision_schema": schema_spec,
                 "allowed_reason_codes": sorted(VALID_REASON_CODES),
-                "input": payload,
+                "input": _without_attachment_content(payload),
             },
             ensure_ascii=False,
         )

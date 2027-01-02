@@ -5,9 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "jev-decision"
 version = "0.1.0"
-description = "Jev local structured decision engine + Inquiry Intelligence platform (Stage 0)"
+description = "Jev local structured decision engine for B2B inquiries and RFQs, with attachment content extraction, plus the Inquiry Intelligence platform"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE"]
 dependencies = [
     # Inquiry Intelligence（Stage 0 起使用；版本固定）
     "fastapi==0.168.4",
@@ -18,6 +20,9 @@ dependencies = [
     "jinja2==3.1.6",
     "python-multipart==0.0.37",
     "httpx==0.29.0",
+    # 附件内容提取：PDF 文字层与旧版 .xls（jev/ 中可选，缺少时其他格式仍可用）
+    "pypdf==7.4.2",
+    "xlrd==2.0.2",
 ]
 
 [project.optional-dependencies]

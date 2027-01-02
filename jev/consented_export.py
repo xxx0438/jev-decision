@@ -249,7 +249,9 @@ _AT_MENTION_RE = re.compile(
     r"(?<![A-Za-z0-9_.])@(?P<name>[" + "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤" + r"][\u4e00-\u9fff]{1,2}?|[A-Za-z][A-Za-z'\-]{1,30})"
 )
 _HANDLE_RE = re.compile(
-    r"(?:skype|telegram|whatsapp|wechat|weixin|qq|微信)\s*(?:id)?\s*[:：]\s*\+?[A-Za-z0-9_.\-]{3,}",
+    r"(?:skype|telegram|whatsapp|wechat|weixin|qq|微信)\s*(?:id|号)?\s*[:：]\s*\+?[A-Za-z0-9_.\-]{3,}"
+    r"|(?:whatsapp|wechat|weixin|微信)\s*(?:id|号)?\s+is\s+[A-Za-z][A-Za-z0-9_.\-]{2,}"
+    r"|(?:whatsapp|wechat|weixin|微信|加微信)\s+[A-Za-z][A-Za-z0-9_.\-]*\d[A-Za-z0-9_.\-]*",
     re.IGNORECASE,
 )
 _ID_LABEL_RE = re.compile(
@@ -471,11 +473,22 @@ _COMPANY_SUFFIX_RE = re.compile(
     r"\b(?:[A-Z][\w&.'\-]*\s+){1,5}(?:Co\.,?\s*Ltd\.?|Co\.|Ltd\.?|Limited|Inc\.?|LLC|L\.L\.C\.|GmbH|Corp\.?|Corporation|Company|S\.A\.|S\.r\.l\.|B\.V\.|PLC|Pte\.?\s*Ltd\.?|Sp\.\s*z\s*o\.?\s*o\.?|S\.p\.A\.|s\.r\.o\.|"
     r"A/S|ApS|Oy|AB|AS|NV|N\.V\.|AG|KG|GmbH\s*&\s*Co\.\s*KG|Kft\.?|Ltd\.\s*Şti\.?)(?=\W|$)",
 )
+# "Novak Co confirmed." is a company even when the abbreviation has no period.
+_COMPANY_CO_BARE_RE = re.compile(
+    r"\b[A-Z][\w&.'\-]*(?:\s+[A-Z][\w&.'\-]*){0,4}\s+Co\b(?!\.)"
+)
+# A Latin name after a messaging cue, including "微信 Novak."
+_CHANNEL_LATIN_NAME_RE = re.compile(
+    r"(?P<cue>微信|加微信|企微|企业微信|(?i:whatsapp|wechat|weixin|line))"
+    r"(?P<gap>\s+)"
+    r"(?P<name>[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?)"
+    r"(?=\W|$)"
+)
 _COMPANY_SUFFIX_TAIL_RE = re.compile(
     r"[\s,]+(?:Co\.,?\s*Ltd\.?|Ltd\.?|Limited|Inc\.?|LLC|GmbH|Corp\.?|Corporation|Company|有限公司)\s*$",
     re.IGNORECASE,
 )
-_CN_COMPANY_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9（）()]{2,30}(?:有限公司|股份公司|集团|工厂)")
+_CN_COMPANY_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9（）()]{2,30}(?:有限公司|股份公司|贸易公司|集团|工厂)")
 _COMPANY_INTRO_RE = re.compile(
     r"\b((?:[Ww]e are|[Tt]his is|[Ff]rom|[Cc]ompany\s*[:：])\s+)([A-Z][\w&.'\-]+(?:\s+[A-Z][\w&.'\-]+){0,4})",
 )
@@ -2105,6 +2118,15 @@ class Redactor:
             ):
                 self._count("[PERSON]")
                 return m.group(1) + "[PERSON]" + trail
+            # "Thanks, Novak and Qelvin." is two people, not a signature block.
+            if (
+                len(name_words) == 3
+                and name_words[1].casefold() == "and"
+                and all(w[:1].isupper() or w.startswith("[") for w in (name_words[0], name_words[2]))
+            ):
+                self._count("[PERSON]")
+                self._count("[PERSON]")
+                return m.group(1) + "[PERSON] and [PERSON]" + trail
             self._count("[SIGNATURE]")
             return m.group(1) + "[SIGNATURE]"
 
@@ -2441,6 +2463,13 @@ class Redactor:
             return "[COMPANY]"
 
         text = _COMPANY_SUFFIX_RE.sub(company_suffix, text)
+        text = _COMPANY_CO_BARE_RE.sub(company_suffix, text)
+
+        def channel_latin_name(m: "re.Match[str]") -> str:
+            self._count("[PERSON]")
+            return m.group("cue") + m.group("gap") + "[PERSON]"
+
+        text = _CHANNEL_LATIN_NAME_RE.sub(channel_latin_name, text)
         # GmbH/LLC matches can leave the following sentence period attached.
         text = re.sub(r"\[COMPANY\][.．](?=\s+\S)", "[COMPANY]", text)
         text = _CN_COMPANY_RE.sub(self._cn_company, text)
@@ -2627,6 +2656,22 @@ class Redactor:
             return [self.value(x) for x in v]
         return v
 
+    def decision_value(self, v: Any) -> Any:
+        """Redact a stored decision, leaving the product's own quote-question templates unchanged."""
+        if isinstance(v, str):
+            return self.text(v, replace_lowercase_standalone=False)
+        if isinstance(v, dict):
+            out = {}
+            for key, item in v.items():
+                if key in {"why_it_matters", "suggested_question"} and isinstance(item, str):
+                    out[key] = item
+                else:
+                    out[key] = self.decision_value(item)
+            return out
+        if isinstance(v, list):
+            return [self.decision_value(x) for x in v]
+        return v
+
 
 # ---------------------------------------------------------------------------
 # Export document
@@ -2703,7 +2748,7 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
 def build_inquiryos_export(conn: sqlite3.Connection) -> Dict[str, Any]:
     """Build the de-identified export document from an open InquiryOS connection."""
     red = Redactor()
-    inquiries = [dict(r) for r in conn.execute("SELECT * FROM inquiries ORDER BY id")]
+    inquiries = [dict(r) for r in conn.execute("SELECT * FROM inquiries" + (" WHERE id NOT IN (SELECT inquiry_id FROM inquiry_deletions)" if _table_exists(conn, "inquiry_deletions") else "") + " ORDER BY id")]
     reviews_all = [dict(r) for r in conn.execute("SELECT * FROM reviews ORDER BY id")]
 
     for inq in inquiries:
@@ -2731,7 +2776,7 @@ def build_inquiryos_export(conn: sqlite3.Connection) -> Dict[str, Any]:
                     "version": c["version"],
                     "is_latest": bool(c["is_latest"]),
                     "backend": c["backend"],
-                    "decision": red.value(env.get("decision")),
+                    "decision": red.decision_value(env.get("decision")),
                     "confidence": env.get("confidence"),
                     "reason_codes": env.get("reason_codes"),
                     "evaluated": env.get("evaluated", False),
@@ -2748,7 +2793,7 @@ def build_inquiryos_export(conn: sqlite3.Connection) -> Dict[str, Any]:
                     "status": rv["status"],
                     "reviewer": "[PERSON]" if rv.get("reviewer") else None,
                     "corrected_fields": red.value(_json(rv["corrected_fields_json"], {})),
-                    "effective_decision": red.value(_json(rv["effective_decision_json"], {})),
+                    "effective_decision": red.decision_value(_json(rv["effective_decision_json"], {})),
                     "note": red.text(rv.get("note")),
                     "created_at": rv["created_at"],
                 }
@@ -2798,11 +2843,17 @@ def build_inquiryos_export(conn: sqlite3.Connection) -> Dict[str, Any]:
     return make_document("inquiryos", records, red.counts, red.known)
 
 
+_QUOTE_TEMPLATE_KEYS = frozenset({"why_it_matters", "suggested_question"})
+
+
 def _walk_strings(v: Any) -> Iterable[str]:
     if isinstance(v, str):
         yield v
     elif isinstance(v, dict):
-        for x in v.values():
+        for key, x in v.items():
+            # Quote-readiness questions are product templates, not customer text.
+            if key in _QUOTE_TEMPLATE_KEYS:
+                continue
             yield from _walk_strings(x)
     elif isinstance(v, list):
         for x in v:
@@ -2840,6 +2891,8 @@ _RESIDUAL_PATTERNS: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
     ("identifier_number", _VAT_RE),
     ("identifier_number", _ID_LABEL_RE),
     ("company", _COMPANY_SUFFIX_RE),
+    ("company", _COMPANY_CO_BARE_RE),
+    ("person", _CHANNEL_LATIN_NAME_RE),
     ("company", _CN_COMPANY_RE),
     ("company", _CN_COMPANY_TAIL_RE),
     ("person", _PERSON_TITLE_RE),
@@ -4091,6 +4144,8 @@ def residual_scan(records: Any, known: Iterable[Tuple[str, str]] = ()) -> List[D
                     yield from content_strings(item.get("body"), True)
                 elif key in {"subject", "body", "note"}:
                     yield from content_strings(item, True)
+                elif key in _QUOTE_TEMPLATE_KEYS:
+                    continue
                 elif isinstance(item, (dict, list)):
                     yield from content_strings(item, allow_standalone)
 

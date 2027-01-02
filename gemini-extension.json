@@ -1,7 +1,7 @@
 {
   "name": "jev-inquiryos",
   "version": "1.0.0",
-  "description": "Local stdio MCP for Jev structured decisions and InquiryOS industrial inquiry classification, browsing, and local import.",
+  "description": "Local stdio MCP for Jev structured decisions and InquiryOS industrial inquiry classification, missing quote fields, consented de-identified usage return, RFQ attachment content extraction (PDF, Excel, CSV, Word, CAD metadata), browsing, local import, human review, and inquiry editing and deletion.",
   "mcpServers": {
     "jev-inquiryos": {
       "command": "python3",

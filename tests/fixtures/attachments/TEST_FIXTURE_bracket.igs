@@ -1,0 +1,11 @@
+TEST FIXTURE - fictional data, not a real RFQ                           S      1
+1H,,1H;,12HTest bracket,20HTEST_FIXTURE_bracket,12HTest fixture,12HTest G      1
+fixture,32,38,6,308,15,,1.,1,4HINCH,1,0.01,15H20270101.000000,0.001,100.G      2
+,12HTest fixture,12HTest fixture,11,0;                                  G      3
+     110       1       0       0       0       0       0       000000000D      1
+     110       0       0       1       0                               0D      2
+     110       1       0       0       0       0       0       000000000D      3
+     110       0       0       1       0                               0D      4
+110,0.,0.,0.,1.,0.,0.;                                                 1P      1
+110,0.,0.,0.,1.,0.,0.;                                                 3P      2
+S      1G      3D      4P      2                                        T      1

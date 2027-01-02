@@ -191,8 +191,12 @@ class ConsentedExport22767afFixesTest(unittest.TestCase):
         db = self.dir / "fresh.db"
         self.assertFalse(ce.status(str(db))["export_enabled"])
         self.assertEqual(ce.status(str(db))["default"], "off")
-        license_text = (Path(__file__).resolve().parent.parent / "LICENSE").read_text(encoding="utf-8")
-        self.assertTrue(license_text.startswith("Personal Use, Noncommercial License"))
+        root = Path(__file__).resolve().parent.parent
+        license_text = (root / "LICENSE").read_text(encoding="utf-8")
+        notice = (root / "NOTICE").read_text(encoding="utf-8")
+        self.assertIn("GNU AFFERO GENERAL PUBLIC LICENSE", license_text)
+        self.assertIn("AGPL-3.0-only", notice)
+        self.assertIn("MachineryAEO", notice)
 
 
 if __name__ == "__main__":

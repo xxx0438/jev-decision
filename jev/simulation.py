@@ -159,6 +159,29 @@ _PRODUCTS: Tuple[Tuple[str, Tuple[str, ...], Tuple[str, ...]], ...] = (
     ),
 )
 
+# These phrases belonged to broader labels until the categories were split. Only the expected label
+# changes, so a seed still gives the same inquiries as before.
+_SPLIT_INDUSTRY_LABELS = {
+    "heavy equipment": "heavy_machinery",
+    "通用机械设备": "mechanical_equipment",
+    "sheet metal enclosures": "sheet_metal",
+    "stainless stamping brackets": "sheet_metal",
+    "钣金机箱加工": "sheet_metal",
+    "不锈钢冲压件": "sheet_metal",
+    "excavator attachments": "construction_machinery",
+    "construction crane parts": "construction_machinery",
+    "earthmoving equipment": "construction_machinery",
+    "工程机械配件": "construction_machinery",
+    "挖掘机属具": "construction_machinery",
+    "建筑施工设备": "construction_machinery",
+}
+_SPLIT_PRODUCT_LABELS = {
+    "rotary screw air compressor": "mechanical_equipment",
+    "industrial conveyor": "mechanical_equipment",
+    "螺杆空压机": "mechanical_equipment",
+    "工业输送设备": "mechanical_equipment",
+}
+
 _QUANTITIES = ("50 pcs", "200 units", "10 sets", "1,000 pcs", "5 machines", "300 pcs")
 _NOISE_EN = (
     "",
@@ -222,6 +245,8 @@ def _generate_one(rng: random.Random, index: int) -> Tuple[Dict[str, Any], Dict[
     cust_txt = rng.choice(cust_en if lang == "en" else cust_zh)
     ind_txt = rng.choice(ind_en if lang == "en" else ind_zh)
     prod_txt = rng.choice(prod_en if lang == "en" else prod_zh)
+    ind_label = _SPLIT_INDUSTRY_LABELS.get(ind_txt, ind_label)
+    prod_label = _SPLIT_PRODUCT_LABELS.get(prod_txt, prod_label)
     qty = rng.choice(_QUANTITIES)
     noise = rng.choice(_NOISE_EN if lang == "en" else _NOISE_ZH)
 

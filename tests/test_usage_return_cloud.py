@@ -223,8 +223,12 @@ class SurnameLeakFollowupTest(unittest.TestCase):
                 self.assertEqual(doc["residual_identifier_check"]["residual_count"], 0, got)
 
     def test_license_unchanged(self):
-        text = (Path(__file__).resolve().parent.parent / "LICENSE").read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("Personal Use, Noncommercial License"))
+        root = Path(__file__).resolve().parent.parent
+        text = (root / "LICENSE").read_text(encoding="utf-8")
+        notice = (root / "NOTICE").read_text(encoding="utf-8")
+        self.assertIn("GNU AFFERO GENERAL PUBLIC LICENSE", text)
+        self.assertIn("AGPL-3.0-only", notice)
+        self.assertIn("MachineryAEO", notice)
 
 
 if __name__ == "__main__":

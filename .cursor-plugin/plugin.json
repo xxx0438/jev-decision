@@ -2,14 +2,14 @@
   "name": "jev-inquiryos",
   "displayName": "Jev / InquiryOS",
   "version": "1.0.0",
-  "description": "Local stdio MCP for Jev structured decisions and InquiryOS industrial inquiry classification, browsing, and local import.",
+  "description": "Local stdio MCP for Jev structured decisions and InquiryOS industrial inquiry classification, missing quote fields, consented de-identified usage return, RFQ attachment content extraction (PDF, Excel, CSV, Word, CAD metadata), browsing, local import, human review, and inquiry editing and deletion.",
   "author": {
     "name": "MachineryAEO",
     "email": "hello@machineryaeo.com"
   },
   "homepage": "https://machineryaeo.com",
   "repository": "https://github.com/xxx0438/jev-decision",
-  "license": "LicenseRef-Personal-Use-Noncommercial",
-  "keywords": ["jev", "inquiryos", "mcp", "inquiry", "manufacturing"],
+  "license": "AGPL-3.0-only",
+  "keywords": ["jev", "inquiryos", "mcp", "inquiry", "rfq", "attachments", "manufacturing"],
   "mcpServers": "./mcp.json"
 }

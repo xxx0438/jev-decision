@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -11,6 +12,7 @@ from app.db.models import Classification, Inquiry
 from app.services.deduplication import find_duplicate_inquiry, upsert_company_and_contact
 from app.services.email_parser import ParsedEmail
 from app.services.inquiry_pipeline import classify_inquiry
+from jev.attachments import extract_parts
 
 
 @dataclass
@@ -19,6 +21,17 @@ class IngestionOutcome:
     inquiry: Inquiry
     matched_by: str | None = None
     classification: Classification | None = None
+
+
+def _attachments_with_content(parsed: ParsedEmail, settings: Settings) -> list[dict[str, Any]]:
+    """附件元数据加上提取结果（extraction）。在独立的受限进程中读取，失败只体现为状态码，不影响导入。"""
+    if not parsed.attachment_parts or not settings.jev_attachment_extraction:
+        return parsed.attachments_meta
+    results = extract_parts(parsed.attachment_parts, ocr=settings.jev_attachment_ocr)
+    return [
+        {**meta, "extraction": results[index]} if index in results else meta
+        for index, meta in enumerate(parsed.attachments_meta)
+    ]
 
 
 def ingest_parsed_email(
@@ -38,6 +51,16 @@ def ingest_parsed_email(
     if existing is not None:
         return IngestionOutcome(duplicate=True, inquiry=existing, matched_by=matched_by)
 
+    cfg = settings or get_settings()
+    # 在第一次写库之前读取附件，避免读取期间占用 SQLite 写锁。
+    attachments_meta = _attachments_with_content(parsed, cfg)
+    if attachments_meta is not parsed.attachments_meta:
+        # 读取附件可能需要几十秒，期间另一个请求可能已经导入了同一封邮件。
+        existing, matched_by = find_duplicate_inquiry(
+            session, message_id=parsed.message_id, content_hash=parsed.content_hash
+        )
+        if existing is not None:
+            return IngestionOutcome(duplicate=True, inquiry=existing, matched_by=matched_by)
     company, contact = upsert_company_and_contact(session, parsed)
     inquiry = Inquiry(
         contact_id=contact.id,
@@ -54,7 +77,7 @@ def ingest_parsed_email(
         subject=parsed.subject,
         body_text=parsed.body_text,
         raw_content=parsed.raw_content,
-        attachments_meta=parsed.attachments_meta,
+        attachments_meta=attachments_meta,
         received_at=parsed.received_at,
         processing_status="ingested",
         review_status="pending_review",
@@ -65,6 +88,6 @@ def ingest_parsed_email(
 
     cls: Classification | None = None
     if auto_classify:
-        cls = classify_inquiry(session, inquiry, settings=settings or get_settings())
+        cls = classify_inquiry(session, inquiry, settings=cfg)
 
     return IngestionOutcome(duplicate=False, inquiry=inquiry, classification=cls)

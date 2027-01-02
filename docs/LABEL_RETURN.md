@@ -29,6 +29,7 @@ MCP / 插件：
 {"name": "jev_label_return_consent", "arguments": {"action": "explain"}}
 {"name": "jev_label_return_consent", "arguments": {"action": "agree", "agree": true}}
 {"name": "jev_label_return_send", "arguments": {}}
+{"name": "jev_usage_return_send", "arguments": {}}
 {"name": "jev_label_return_consent", "arguments": {"action": "disable"}}
 ```
 

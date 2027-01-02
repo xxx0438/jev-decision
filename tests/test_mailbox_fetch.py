@@ -347,6 +347,29 @@ def test_failed_parse_and_import_are_retried(client, server, mailbox, monkeypatc
     assert _count(client) == 3
 
 
+def test_slow_run_stops_early_and_the_next_run_goes_on(client, server, mailbox, monkeypatch):
+    from app.services import mailbox_fetch
+
+    tok = _token(client)
+    _connect_imap(client, server)
+    mailbox.add(3, _eml("m3@fictional", "Buyer C <c@fictional-c.example>", "RFQ shafts", "Please quote 20 shafts."))
+    mailbox.unreadable.add(1)
+    monkeypatch.setattr(mailbox_fetch, "MAX_RUN_SECONDS", 0)  # each run only has time for one email
+    _fetch(client, tok)
+    assert _count(client) == 1  # UID 2; UID 1 could not be read
+    assert _state(client)["cursor"]["last_uid"] == 2
+    assert _state(client)["last_remaining"] == 1
+    mailbox.unreadable.clear()
+    _fetch(client, tok)
+    assert _count(client) == 2  # the earlier failure comes first
+    assert _state(client)["last_remaining"] == 1
+    _fetch(client, tok)
+    assert _count(client) == 3
+    assert (_state(client)["last_remaining"], _state(client)["retry"]) == (0, [])
+    _fetch(client, tok)
+    assert _count(client) == 3
+
+
 def test_retry_stops_when_failed_message_was_removed_from_inbox(client, server, mailbox):
     tok = _token(client)
     _connect_imap(client, server)

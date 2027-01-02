@@ -1,6 +1,6 @@
 # Third-party notices
 
-InquiryOS app 本身的许可见 LICENSE（Personal Use, Noncommercial）。以下第三方组件随包附带，各自保留原许可。
+InquiryOS app 本身的许可是 AGPL-3.0-only，见 LICENSE 和 NOTICE。以下第三方组件随包附带，各自保留原许可。
 
 | 组件 | 来源仓库 | 版本 / 提交 | 许可 | 包内文件 |
 | --- | --- | --- | --- | --- |
@@ -10,6 +10,8 @@ InquiryOS app 本身的许可见 LICENSE（Personal Use, Noncommercial）。以�
 
 这两个文件以前由页面从 cdn.tailwindcss.com 和 unpkg.com 加载，现在改为随包附带，安装后的页面不再从网络加载它们。Inter 字体也随包附带，页面不从 Google Fonts 加载字体；字体不可用时回退到系统字体。
 
-Python 依赖（FastAPI、uvicorn、Pydantic、SQLAlchemy、Jinja2、python-multipart、httpx，以及用于本机加密保存连接凭据的 cryptography 51.0.1（Apache-2.0 OR BSD-3-Clause）及其依赖 cffi 2.1.1（MIT-0）、pycparser 3.12（BSD-3-Clause）等，版本见 requirements.lock.txt）在安装时由 pip 下载，不随包附带。
+Python 依赖（FastAPI、uvicorn、Pydantic、SQLAlchemy、Jinja2、python-multipart、httpx，以及用于本机加密保存连接凭据的 cryptography 51.0.1（Apache-2.0 OR BSD-3-Clause）及其依赖 cffi 2.1.1（MIT-0）、pycparser 3.12（BSD-3-Clause），用于读取附件的 pypdf 7.4.2（BSD-3-Clause，PDF 文字层）和 xlrd 2.0.2（BSD，旧版 .xls）等，版本见 requirements.lock.txt）在安装时由 pip 下载，不随包附带。
+
+可选的 OCR 调用本机另外安装的程序，不随包附带，也不链接：Tesseract OCR（Apache-2.0）和 Poppler 的 pdftoppm（GPL-2.0 或 GPL-3.0，作为独立进程运行）。
 
 没有引入 openbot 或其他非商业许可的代码。

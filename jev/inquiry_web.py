@@ -278,6 +278,7 @@ def render_detail(
         "<h2>Body</h2>",
         f"<pre>{_e(item['body'] or '')}</pre>",
     ]
+    parts.extend(_attachments_section(item.get("attachment_extractions") or []))
 
     # Effective classification summary
     parts.append("<h2>Effective classification</h2>")
@@ -381,6 +382,37 @@ def render_detail(
     if older:
         parts.append(f"<p class='muted'>{len(older)} earlier classification version(s) kept.</p>")
     return _page(f"Inquiry {item['id']}", "".join(parts))
+
+
+def _attachments_section(extractions: List[Dict[str, Any]]) -> List[str]:
+    if not extractions:
+        return []
+    parts = [
+        "<h2>Attachments</h2>",
+        "<p class='muted'>Content found by local rules in the files the sender attached. Not evaluated; "
+        "check it against the original file before quoting.</p>",
+        "<table><tr><th>File</th><th>Type</th><th>Status</th><th>Found</th></tr>",
+    ]
+    for r in extractions:
+        found = [
+            f"<div><strong>{_e(name)}</strong>: {_e('; '.join(v['value'] for v in values))}</div>"
+            for name, values in r["fields"].items() if values
+        ]
+        found.extend(
+            f"<div class='muted'>{_e(name)}: {_e(value)}</div>"
+            for name, value in r["metadata"].items() if value not in (None, False, {}, [])
+        )
+        status = _e(r["status"])
+        if r["error"]:
+            status += f"<div class='muted'>{_e(r['error']['message'])}</div>"
+        if r["warnings"]:
+            status += f"<div class='muted'>{_e(', '.join(r['warnings']))}</div>"
+        parts.append(
+            f"<tr><td>{_e(r['filename'])}</td><td>{_e(r['kind'])}</td><td>{status}</td>"
+            f"<td>{''.join(found) or '<span class=muted>nothing</span>'}</td></tr>"
+        )
+    parts.append("</table>")
+    return parts
 
 
 def render_import(

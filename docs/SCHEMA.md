@@ -1,5 +1,10 @@
 # Jev 返回字段契约与枚举值规范（Schema v1.0.0）
 
+下游程序可以按 [`schemas/jev-decision-output-1.0.0.schema.json`](../schemas/jev-decision-output-1.0.0.schema.json) 校验决策输出。
+`schema_version` 仍为 `"1.0.0"`。`inquiry_triage` 和 `inquiry_classification` 的 `missing_fields` 与 `quote_readiness`
+在 schema 中是可选字段，这样旧版本存下的决策仍然有效。当前引擎给出的这两类决策都会带上这两个字段。
+契约测试见 `tests/test_output_schema.py`。
+
 所有 Jev 决策输出均经过 `jev/validation.py` 严格校验：
 - 不允许缺失字段，不允许出现未声明的多余字段；
 - 所有分类字段均为固定枚举值（小写下划线字符串）；
@@ -27,6 +32,7 @@
 
 ### `inquiry_classification`（工业询盘分类）
 - 对一条询盘输出 `inquiry_type`、`customer_type`、`industry`、`product_category`、`buying_stage`、`purchase_intent_score`（1–5）、`urgency_score`（1–5）、`is_spam` 等固定字段；字段与允许值见 `jev/inquiry_classification.py` 和 [`RFQ_LABELING_SPEC.md`](RFQ_LABELING_SPEC.md) 第 3 节。
+- `inquiry_triage` 和 `inquiry_classification` 另外返回 `missing_fields` 和 `quote_readiness`。原有字段不变。规则、状态和原因代码见 [`QUOTE_READINESS.md`](QUOTE_READINESS.md)。
 - 默认 `confidence` 为 `0.628`，是本地对 HubSpot 公司备份做只读运行得到的平均 overall confidence（0.6278，记为 0.628；共 1611 条已分类记录，这些是公司资料，不是已标注的询盘，也没有人工标注），不是真实准确率，不是与人工分拣的一致率，也不是模型概率。评测状态保持 `未评测`，直到有经确认来源的真实脱敏 RFQ 标注。
 
 ### 0. `inquiry_triage`（v1 头条功能：询盘/RFQ 邮件与 CRM 分拣）
