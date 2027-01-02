@@ -396,9 +396,16 @@ class TestFieldRules(unittest.TestCase):
             "qty 3*500 pcs",
             "We need 5 boxes x 100 pcs",
             "We need 3 cartons x 500 pcs",
+            "Qty: 4 ctns x 200 pcs",
+            "Order qty: 5 boxes x 100 pcs",
+            "2 pallets x 48 pcs",
+            "6 packs @ 50 pcs",
+            "We need 6 packs of 50 pcs",
         ):
             _got, raw = from_text(text)
             self.assertEqual(raw["quantities"], [], text)
+        _got, raw = from_text("need 3 flanges and 2 x 100 pcs seals")
+        self.assertEqual([q["quantity"] for q in raw["quantities"]], [3])
         got, raw = from_text("Our stock is 200 pcs, please quote another 500 pcs.")
         self.assertEqual([q["quantity"] for q in raw["quantities"]], [500])
         got, _raw = from_text("We are looking for 4140 steel shafts.")

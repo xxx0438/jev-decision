@@ -235,7 +235,12 @@ _RANGE_END_RE = re.compile(
 _QTY_WORD_RE = re.compile(r"(?<![A-Za-z])(?:qty|q'ty|quantity)\.?\s+(?P<list>\d[\d,./ *×x~–\-]{0,60}[A-Za-z]{0,7})", re.IGNORECASE)
 # "3 x 500 pcs", "3*500 pcs", "5 boxes x 100 pcs": a pack, not an order quantity.
 _PACK_TIMES_RE = re.compile(
-    r"\d[\d,.]*\s*(?:(?:boxes|box|cartons|carton|ctns?|cases|case|bags|bag|packs|pack|crates|crate)\s+)?[x×*]\s*\d",
+    r"(?<![A-Za-z0-9])\d[\d,.]*\s*(?:(?:boxes|box|cartons|carton|ctns?|cases|case|bags|bag|packs|pack|crates|crate|pallets|pallet)\s+)?"
+    r"(?:[x×*]|@)\s*\d[\d,.]*",
+    re.IGNORECASE,
+)
+_PACK_SIZE_BEFORE_RE = re.compile(
+    r"(?:boxes|box|cartons|carton|ctns?|cases|case|bags|bag|packs|pack|crates|crate|pallets|pallet)\s*(?:of|@|[x×*])\s*$",
     re.IGNORECASE,
 )
 _CONTAINER_NOUNS = frozenset(
@@ -811,6 +816,8 @@ def _period_after(text: str) -> Optional[str]:
 
 
 def _add_labeled_quantity(value: str, location: str, out: FieldCollector, period: Optional[str] = None) -> bool:
+    if _PACK_TIMES_RE.search(value) or _PACK_SIZE_BEFORE_RE.search(value):
+        return False  # "4 ctns x 200 pcs" is a pack, not an order of 4 or 200
     value = _join_spaced_thousands(value, at_start=True)
     breaks = _QUANTITY_LIST_RE.match(value)
     if breaks and _add_price_breaks(breaks, location, out, period):
@@ -916,6 +923,7 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
             not free("quantities", m) or _PACKING_RE.match(line, m.end()) or _NOT_ORDERED_RE.search(before_count)
             or _PHONE_BEFORE_RE.search(before_count) or _stock_not_ordered(before_count)
             or any(a <= m.start() < b or a < m.end() <= b for a, b in packed)
+            or _PACK_SIZE_BEFORE_RE.search(before_count)
         ):
             continue
         before, after = line[:m.start()], line[m.end():]
@@ -941,7 +949,11 @@ def _add_quantities(line: str, location: str, out: FieldCollector, free: IsFree,
         first = words[0].lower().strip("-")
         if first in _MEASURE_WORDS or first in _UNIT_OF or first in _CONTAINER_NOUNS or not free("quantities", m):
             continue
-        if any(a <= m.start("num") < b for a, b in packed) or re.search(r"[x×*]\s*\d", m.group("rest")):
+        if any(a <= m.start("num") < b for a, b in packed) or re.match(
+            r"\s*(?:(?:boxes|box|cartons|carton|ctns?|cases|case|bags|bag|packs|pack|pallets|pallet)\s+)?(?:[x×*]|@|of)\s*\d",
+            m.group("rest"),
+            re.IGNORECASE,
+        ):
             continue
         raw = m.group("num").lower()
         if any(s.begin <= m.start("num") < s.end for s in materials) or _BEARING_RE.match(line, m.start("num")) or (
