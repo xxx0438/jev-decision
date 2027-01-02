@@ -8,6 +8,13 @@ Notable changes to Jev / InquiryOS. Changes before this file was added are in th
 
 ### Added
 
+- **Missing information and quote readiness.** `inquiry_triage` and `inquiry_classification` also return `missing_fields`
+  and `quote_readiness`. Required fields depend on the product category, and the email, CRM notes, and attachment
+  extractions are read together. Suggested questions are in the buyer's language. See [docs/QUOTE_READINESS.md](docs/QUOTE_READINESS.md).
+- Product categories `injection_molding`, `sheet_metal`, `heavy_machinery`, `construction_machinery`,
+  `engineering_vehicles`, `mechanical_equipment`, and `transportation_equipment`, with English, Chinese, and other
+  European-language keywords. Sheet metal is separate from metal fabrication.
+
 - **Attachment RFQ content extraction** (`jev/attachments/`, [docs/ATTACHMENTS.md](docs/ATTACHMENTS.md)). Jev reads PDF (text layer),
   XLSX, XLS, CSV, TXT, and DOCX attachments and returns part names, part numbers, materials, quantities, tolerances, surface finish,
   drawings, delivery date, destination, Incoterms, and certifications, each with its location, plus the rows of parts lists. STEP,
@@ -32,6 +39,9 @@ Notable changes to Jev / InquiryOS. Changes before this file was added are in th
 - `POST /api/v1/inquiries/ingest/eml` in the app runs in a worker thread, so reading attachments does not block other requests.
 
 ### 中文摘要
+
+- `inquiry_triage` 和 `inquiry_classification` 增加 `missing_fields` 和 `quote_readiness`。按产品类别检查报价所需信息，邮件、CRM 备注和附件提取结果一起看。建议问题使用买家的语言。规则未评测。
+- 新增产品类别：注塑、钣金、重型机械、工程机械、工程车辆、机械设备、运输设备。钣金从金属加工中单独列出。
 
 - 新增**询盘附件内容提取**：读取 PDF（文字层）、XLSX / XLS / CSV、TXT、DOCX 中的零件名称、材料、数量、公差、表面处理、图纸、交期、目的地 / 贸易术语和认证，
   以及 STEP / IGES / DXF / DWG 的基本信息；新增 MCP 工具 `jev_extract_attachment`（共 14 个工具）和命令 `extract-attachment`；导入 `.eml` 时自动读取附件；OCR 可选，默认关闭。

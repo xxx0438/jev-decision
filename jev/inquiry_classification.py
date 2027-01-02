@@ -15,15 +15,28 @@ The offline rules have not been evaluated against a labeled dataset.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+import re
+from typing import Any, Dict, List, Tuple
 
 from .backends.heuristic import (
     HeuristicBackend,
     _contains_any_words,
+    _find_keyword_spans,
     _flatten_text,
     _has_rfq_signal,
     _has_unnegated_urgent_signal,
     _normalize_inquiry_payload,
+)
+from .categories import (
+    INDUSTRIES,
+    INDUSTRY_KEYWORDS,
+    PRODUCT_CATEGORIES,
+    PRODUCT_KEYWORDS,
+    KeywordTable,
+    asks_for_parts,
+    best_label,
+    keyword_hits,
+    requested_text,
 )
 
 INQUIRY_TYPES = (
@@ -33,14 +46,6 @@ INQUIRY_TYPES = (
 CUSTOMER_TYPES = (
     "manufacturer", "distributor", "trading_company", "end_user", "procurement_agent",
     "service_provider", "other", "unknown",
-)
-INDUSTRIES = (
-    "machinery", "automotive", "electronics", "metal_fabrication", "construction",
-    "packaging", "energy", "other", "unknown",
-)
-PRODUCT_CATEGORIES = (
-    "cnc_machinery", "industrial_machinery", "spare_parts", "tools",
-    "industrial_automation", "electrical_equipment", "other", "unknown",
 )
 BUYING_STAGES = (
     "early_research", "comparing_suppliers", "requesting_quotation", "negotiation",
@@ -101,23 +106,13 @@ CUSTOMER_TYPE_KEYWORDS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("end_user", ("end user", "end-user", "for our own use", "our workshop", "our plant", "our factory uses", "终端用户", "自用", "我们车间", "我们工厂使用")),
 )
 
-INDUSTRY_KEYWORDS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-    ("automotive", ("automotive", "automobile", "car parts", "vehicle parts", "auto parts", "汽车", "汽配")),
-    ("electronics", ("electronics", "electronic", "pcb", "semiconductor", "circuit board", "电子", "电路板", "半导体")),
-    ("metal_fabrication", ("metal fabrication", "sheet metal", "stamping", "welding fabrication", "钣金", "冲压", "金属加工", "焊接加工")),
-    ("construction", ("construction", "excavator", "wheel loader", "bulldozer", "road roller", "crane", "earthmoving", "建筑", "工程机械", "挖掘机", "装载机", "起重机")),
-    ("packaging", ("packaging", "packing machine", "filling machine", "包装", "灌装")),
-    ("energy", ("energy", "solar", "wind turbine", "oil and gas", "oil & gas", "power plant", "battery storage", "能源", "光伏", "风电", "石油", "储能")),
-    ("machinery", ("machinery", "machine", "cnc", "lathe", "milling", "machining", "hydraulic press", "compressor", "机械", "机床", "数控", "设备")),
-)
-
-PRODUCT_KEYWORDS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
-    ("spare_parts", ("spare part", "spare parts", "replacement part", "replacement parts", "wear parts", "consumables", "备件", "配件", "易损件")),
-    ("cnc_machinery", ("cnc", "lathe", "machining center", "milling machine", "5-axis", "turning center", "数控", "加工中心", "车床", "铣床", "五轴")),
-    ("industrial_automation", ("plc", "servo", "robot", "robotic", "automation", "controller", "自动化", "机器人", "伺服", "控制器")),
-    ("electrical_equipment", ("electrical", "switchgear", "circuit breaker", "transformer", "motor drive", "inverter", "电气", "开关柜", "断路器", "变压器", "变频器")),
-    ("tools", ("cutting tool", "cutting tools", "tool holder", "end mill", "drill bit", "inserts", "tooling", "刀具", "刀柄", "钻头", "刀片")),
-    ("industrial_machinery", ("machine", "machinery", "press", "compressor", "pump", "conveyor", "packaging machine", "excavator", "forklift", "机械", "设备", "机床", "泵", "压缩机")),
+# "Please quote 50 pumps, delivery date 1 May, warranty 2 years" asks for a quote. Without this, the
+# delivery date or the warranty would decide the inquiry type.
+_QUOTE_REQUEST_RE = re.compile(
+    r"\brfq\b|\brequest(?:ing)? (?:for )?(?:an? |your )?(?:quote|quotation|price)\b"
+    r"|\b(?:please|pls|kindly|could you|can you|would you|we would like to)\s+(?:\w+\s+){0,3}?quot(?:e|ation)\b"
+    r"|\bquote (?:us|me)\b|\b(?:need|want|require|looking for|send|give|provide)\s+(?:\w+\s+){0,4}?(?:quote|quotation|pricing)\b"
+    r"|询价|请.{0,8}报价|求报价|报价并|报个价|报一下价"
 )
 
 STAGE_KEYWORDS: Dict[str, Tuple[str, ...]] = {
@@ -145,14 +140,21 @@ STAGE_KEYWORDS: Dict[str, Tuple[str, ...]] = {
 }
 
 
-def _first_match(text: str, table: Tuple[Tuple[str, Tuple[str, ...]], ...]) -> str:
-    best: Optional[str] = None
-    best_hits = 0
-    for label, kws in table:
-        hits = sum(1 for kw in kws if _contains_any_words(text, (kw,)))
-        if hits > best_hits:
-            best, best_hits = label, hits
-    return best or "unknown"
+def find_categories(text: str, table: KeywordTable) -> Dict[str, List[str]]:
+    """Keywords of lower-case ``text`` per category."""
+    return keyword_hits(table, lambda keyword: _find_keyword_spans(text, (keyword,)))
+
+
+def match_product_category(subject: str, message: str, everything: str) -> str:
+    """What the buyer asks for. Its application and the CRM fields only count if nothing else matches."""
+    in_subject = find_categories(requested_text(subject), PRODUCT_KEYWORDS)
+    if asks_for_parts(message):
+        return "spare_parts"
+    for text in (requested_text(message), message, everything):
+        label = best_label(PRODUCT_KEYWORDS, find_categories(text, PRODUCT_KEYWORDS), preferred=in_subject)
+        if label != "unknown":
+            return label
+    return "unknown"
 
 
 def _contains_phrase(text: str, phrases: Tuple[str, ...]) -> bool:
@@ -176,6 +178,7 @@ def classify_inquiry(payload: Dict[str, Any]) -> Dict[str, Any]:
     auto_or_bounce = triage["next_branch"] == "human_review" and base_type == "other" and not triage["worth_follow_up"] and (
         triage["intent_level"] in ("none", "low")
     ) and _looks_auto_or_bounce(email)
+    asks_for_quote = base_type == "rfq_quote" and bool(_QUOTE_REQUEST_RE.search(signal_text))
 
     # ---- inquiry_type ----
     if not combined:
@@ -194,6 +197,8 @@ def classify_inquiry(payload: Dict[str, Any]) -> Dict[str, Any]:
         inquiry_type = "quote_follow_up"
     elif _contains_phrase(signal_text, ORDER_STATUS):
         inquiry_type = "order_status"
+    elif asks_for_quote:
+        inquiry_type = "rfq"
     elif _contains_phrase(signal_text, DELIVERY) and not _contains_phrase(signal_text, AFTER_SALES):
         inquiry_type = "delivery_inquiry"
     elif base_type == "support" or _contains_phrase(signal_text, AFTER_SALES):
@@ -227,10 +232,10 @@ def classify_inquiry(payload: Dict[str, Any]) -> Dict[str, Any]:
     if inquiry_type == "marketing" and customer_type == "unknown":
         customer_type = "service_provider"
 
-    industry = _first_match(combined, INDUSTRY_KEYWORDS)
+    industry = best_label(INDUSTRY_KEYWORDS, find_categories(combined, INDUSTRY_KEYWORDS))
     if industry == "unknown" and triage["is_icp"] == "no":
         industry = "other"
-    product_category = _first_match(combined, PRODUCT_KEYWORDS)
+    product_category = match_product_category(_flatten_text(email.get("subject", "")).lower(), signal_text, combined)
 
     # ---- buying_stage ----
     if is_spam or inquiry_type in ("marketing",) or auto_or_bounce:

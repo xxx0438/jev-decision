@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from .attachments import EXTRACTION_FORMAT, STATUSES
 from .models import (
     SCHEMA_VERSION,
     SCENARIO_SCHEMAS,
@@ -62,10 +63,44 @@ def _check_text_field(container: Dict[str, Any], key: str, label: str) -> None:
         )
 
 
+_MAX_ATTACHMENT_EXTRACTIONS = 100
+
+
+def _check_attachment_extractions(container: Dict[str, Any], label: str) -> None:
+    """Results of ``jev_extract_attachment``, passed along with the message they belong to."""
+    results = container.get("attachment_extractions")
+    if results is None:
+        return
+    if not isinstance(results, list) or len(results) > _MAX_ATTACHMENT_EXTRACTIONS:
+        raise JevValidationError(
+            f"Field '{label}' must be an array of at most {_MAX_ATTACHMENT_EXTRACTIONS} jev_extract_attachment results."
+        )
+    for index, result in enumerate(results):
+        where = f"{label}[{index}]"
+        if not isinstance(result, dict) or result.get("format") != EXTRACTION_FORMAT:
+            raise JevValidationError(f"Field '{where}' must be a jev_extract_attachment result ({EXTRACTION_FORMAT}).")
+        fields, items = result.get("fields"), result.get("line_items")
+        if (
+            result.get("status") not in STATUSES
+            or not isinstance(result.get("filename"), str)
+            or not isinstance(result.get("kind"), str)
+            or not isinstance(result.get("metadata"), dict)
+            or not isinstance(fields, dict)
+            or not all(
+                isinstance(values, list) and all(isinstance(v, dict) and isinstance(v.get("value"), str) for v in values)
+                for values in fields.values()
+            )
+            or not isinstance(items, list)
+            or not all(isinstance(item, dict) for item in items)
+        ):
+            raise JevValidationError(f"Field '{where}' is not a complete jev_extract_attachment result.")
+
+
 def _validate_inquiry_field_types(payload: Dict[str, Any]) -> None:
     """Reject inquiry_triage fields whose types would be silently misread by the engine."""
     email = payload.get("email")
     if isinstance(email, dict):
+        _check_attachment_extractions(email, "email.attachment_extractions")
         for key in _INQUIRY_EMAIL_TEXT_FIELDS:
             _check_text_field(email, key, f"email.{key}")
         attachments = email.get("attachments")
@@ -91,6 +126,7 @@ def _validate_inquiry_field_types(payload: Dict[str, Any]) -> None:
         _check_text_field(payload, key, key)
     for key in _INQUIRY_CRM_TEXT_FIELDS:
         _check_text_field(payload, key, key)
+    _check_attachment_extractions(payload, "attachment_extractions")
     if "attachments" in payload and payload["attachments"] is not None and not isinstance(email, dict):
         flat_attachments = payload["attachments"]
         if not isinstance(flat_attachments, (str, list)) or (
@@ -178,11 +214,8 @@ def validate_decision_fields(scenario: str, decision: Any) -> None:
         raise JevValidationError("Envelope field 'decision' must be an object.")
 
     spec = SCENARIO_SCHEMAS[scenario]["fields"]
-    expected_keys = set(spec.keys())
-    actual_keys = set(decision.keys())
-
-    missing = sorted(expected_keys - actual_keys)
-    extra = sorted(actual_keys - expected_keys)
+    missing = sorted(name for name, rule in spec.items() if name not in decision and not rule.get("optional"))
+    extra = sorted(set(decision) - set(spec))
     if missing:
         raise JevValidationError(
             f"Decision for '{scenario}' missing required fields: {missing}"
@@ -193,31 +226,54 @@ def validate_decision_fields(scenario: str, decision: Any) -> None:
         )
 
     for field_name, rule in spec.items():
-        value = decision[field_name]
-        ftype = rule["type"]
-        if ftype == "enum":
-            if not isinstance(value, str) or value not in rule["enum"]:
-                raise JevValidationError(
-                    f"Field '{field_name}' got invalid value {value!r}; allowed: {rule['enum']}"
-                )
-        elif ftype == "bool":
-            if not isinstance(value, bool):
-                raise JevValidationError(
-                    f"Field '{field_name}' must be a boolean, got {type(value).__name__}"
-                )
-        elif ftype == "int":
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise JevValidationError(
-                    f"Field '{field_name}' must be an integer, got {type(value).__name__}"
-                )
-            if "min" in rule and value < rule["min"]:
-                raise JevValidationError(
-                    f"Field '{field_name}' value {value} is below minimum {rule['min']}"
-                )
-            if "max" in rule and value > rule["max"]:
-                raise JevValidationError(
-                    f"Field '{field_name}' value {value} exceeds maximum {rule['max']}"
-                )
+        if field_name in decision:
+            _check_value(field_name, decision[field_name], rule)
+
+
+def _check_value(field_name: str, value: Any, rule: Dict[str, Any]) -> None:
+    ftype = rule["type"]
+    if value is None and rule.get("nullable"):
+        return
+    if ftype == "enum":
+        if not isinstance(value, str) or value not in rule["enum"]:
+            raise JevValidationError(
+                f"Field '{field_name}' got invalid value {value!r}; allowed: {rule['enum']}"
+            )
+    elif ftype == "bool":
+        if not isinstance(value, bool):
+            raise JevValidationError(
+                f"Field '{field_name}' must be a boolean, got {type(value).__name__}"
+            )
+    elif ftype == "int":
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise JevValidationError(
+                f"Field '{field_name}' must be an integer, got {type(value).__name__}"
+            )
+        if "min" in rule and value < rule["min"]:
+            raise JevValidationError(
+                f"Field '{field_name}' value {value} is below minimum {rule['min']}"
+            )
+        if "max" in rule and value > rule["max"]:
+            raise JevValidationError(
+                f"Field '{field_name}' value {value} exceeds maximum {rule['max']}"
+            )
+    elif ftype == "str":
+        if not isinstance(value, str) or not value.strip():
+            raise JevValidationError(f"Field '{field_name}' must be a non-empty string.")
+    elif ftype == "list":
+        if not isinstance(value, list):
+            raise JevValidationError(f"Field '{field_name}' must be a list, got {type(value).__name__}")
+        for index, item in enumerate(value):
+            _check_value(f"{field_name}[{index}]", item, rule["items"])
+    elif ftype == "object":
+        if not isinstance(value, dict):
+            raise JevValidationError(f"Field '{field_name}' must be an object, got {type(value).__name__}")
+        fields = rule["fields"]
+        wrong = sorted((set(value) - set(fields)) | {k for k, r in fields.items() if k not in value and not r.get("optional")})
+        if wrong:
+            raise JevValidationError(f"Field '{field_name}' has missing or unexpected keys: {wrong}")
+        for key, item in value.items():
+            _check_value(f"{field_name}.{key}", item, fields[key])
 
 
 def validate_envelope(envelope: Any) -> Dict[str, Any]:

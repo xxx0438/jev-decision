@@ -27,6 +27,7 @@
 
 ### `inquiry_classification`（工业询盘分类）
 - 对一条询盘输出 `inquiry_type`、`customer_type`、`industry`、`product_category`、`buying_stage`、`purchase_intent_score`（1–5）、`urgency_score`（1–5）、`is_spam` 等固定字段；字段与允许值见 `jev/inquiry_classification.py` 和 [`RFQ_LABELING_SPEC.md`](RFQ_LABELING_SPEC.md) 第 3 节。
+- `inquiry_triage` 和 `inquiry_classification` 另外返回 `missing_fields` 和 `quote_readiness`。原有字段不变。规则、状态和原因代码见 [`QUOTE_READINESS.md`](QUOTE_READINESS.md)。
 - 默认 `confidence` 为 `0.628`，是本地对 HubSpot 公司备份做只读运行得到的平均 overall confidence（0.6278，记为 0.628；共 1611 条已分类记录，这些是公司资料，不是已标注的询盘，也没有人工标注），不是真实准确率，不是与人工分拣的一致率，也不是模型概率。评测状态保持 `未评测`，直到有经确认来源的真实脱敏 RFQ 标注。
 
 ### 0. `inquiry_triage`（v1 头条功能：询盘/RFQ 邮件与 CRM 分拣）

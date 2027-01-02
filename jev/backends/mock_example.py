@@ -2,10 +2,31 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any, Dict
 
 from ..models import BackendName, EngineMode, ReasonCode
+from ..quote_questions import suggested_question, why_it_matters
 from .base import BackendResult, DecisionBackend
+
+_DEMO_QUOTE: Dict[str, Any] = {
+    "missing_fields": [
+        {
+            "field": "material",
+            "importance": "required",
+            "why_it_matters": why_it_matters("material", "en"),
+            "suggested_question": suggested_question("material", "en"),
+        }
+    ],
+    "quote_readiness": {
+        "status": "needs_info",
+        "score": 50,
+        "reasons": ["REQUIRED_INFO_MISSING"],
+        "rule_set": "custom_parts",
+        "provided_fields": [],
+        "question_language": "en",
+    },
+}
 
 DEMO_PRESETS: Dict[str, Dict[str, Any]] = {
     "inquiry_triage": {
@@ -16,6 +37,7 @@ DEMO_PRESETS: Dict[str, Dict[str, Any]] = {
         "next_branch": "sales_follow_up",
         "inquiry_type": "rfq_quote",
         "priority": "high",
+        **_DEMO_QUOTE,
     },
     "inquiry_classification": {
         "inquiry_type": "unknown",
@@ -30,6 +52,7 @@ DEMO_PRESETS: Dict[str, Dict[str, Any]] = {
         "triage_inquiry_type": "other",
         "triage_next_branch": "request_more_info",
         "triage_priority": "low",
+        **_DEMO_QUOTE,
     },
     "lead_qualification": {
         "is_icp": "yes",
@@ -92,7 +115,7 @@ class MockExampleBackend(DecisionBackend):
 
     def decide(self, scenario: str, payload: Dict[str, Any]) -> BackendResult:
         return BackendResult(
-            decision=dict(DEMO_PRESETS[scenario]),
+            decision=copy.deepcopy(DEMO_PRESETS[scenario]),
             confidence=0.50,
             reason_codes=[ReasonCode.DEMO_EXAMPLE_PRESET.value],
             model=None,

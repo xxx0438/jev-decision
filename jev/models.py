@@ -5,6 +5,10 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Dict, List
 
+from .categories import INDUSTRIES, PRODUCT_CATEGORIES
+from .quote_questions import QUESTION_LANGUAGES
+from .quote_rules import FIELD_SOURCES, IMPORTANCE, QUOTE_FIELDS, QUOTE_REASONS, QUOTE_STATUSES, RULES
+
 SCHEMA_VERSION = "1.0.0"
 EVALUATION_STATUS_DEFAULT = "未评测"
 
@@ -314,9 +318,51 @@ def _enum_values(enum_cls: type[Enum]) -> List[str]:
     return [member.value for member in enum_cls]
 
 
+# Decision fields that Jev's own rules fill in for every backend (jev.quote_readiness). A model is
+# never asked for them. They are optional so that decisions stored by older versions stay valid.
+RULE_COMPUTED_FIELDS = ("missing_fields", "quote_readiness")
+_QUOTE_SCHEMA: Dict[str, Dict[str, Any]] = {
+    "missing_fields": {
+        "type": "list",
+        "optional": True,
+        "items": {
+            "type": "object",
+            "fields": {
+                "field": {"type": "enum", "enum": list(QUOTE_FIELDS)},
+                "importance": {"type": "enum", "enum": list(IMPORTANCE)},
+                "why_it_matters": {"type": "str"},
+                "suggested_question": {"type": "str"},
+                # Rows of the buyer's parts list without this value, when other rows have it.
+                "incomplete_rows": {"type": "int", "min": 1, "optional": True},
+            },
+        },
+    },
+    "quote_readiness": {
+        "type": "object",
+        "optional": True,
+        "fields": {
+            "status": {"type": "enum", "enum": list(QUOTE_STATUSES)},
+            "score": {"type": "int", "min": 0, "max": 100},
+            "reasons": {"type": "list", "items": {"type": "enum", "enum": list(QUOTE_REASONS)}},
+            "rule_set": {"type": "enum", "enum": list(RULES), "nullable": True},
+            "provided_fields": {
+                "type": "list",
+                "items": {
+                    "type": "object",
+                    "fields": {
+                        "field": {"type": "enum", "enum": list(QUOTE_FIELDS)},
+                        "sources": {"type": "list", "items": {"type": "enum", "enum": list(FIELD_SOURCES)}},
+                    },
+                },
+            },
+            "question_language": {"type": "enum", "enum": list(QUESTION_LANGUAGES)},
+        },
+    },
+}
+
 SCENARIO_SCHEMAS: Dict[str, Dict[str, Any]] = {
     Scenario.INQUIRY_TRIAGE.value: {
-        "description": "询盘/RFQ 邮件与 CRM 记录分拣（v1 核心功能）",
+        "description": "询盘/RFQ 邮件与 CRM 记录分拣（v1 核心功能），并给出缺失信息与可报价状态",
         "fields": {
             "is_icp": {"type": "enum", "enum": _enum_values(TriState)},
             "intent_level": {"type": "enum", "enum": _enum_values(IntentLevel)},
@@ -325,6 +371,7 @@ SCENARIO_SCHEMAS: Dict[str, Dict[str, Any]] = {
             "next_branch": {"type": "enum", "enum": _enum_values(InquiryNextBranch)},
             "inquiry_type": {"type": "enum", "enum": _enum_values(InquiryType)},
             "priority": {"type": "enum", "enum": _enum_values(PriorityLevel)},
+            **_QUOTE_SCHEMA,
         },
     },
     Scenario.LEAD_QUALIFICATION.value: {
@@ -405,7 +452,7 @@ SCENARIO_SCHEMAS: Dict[str, Dict[str, Any]] = {
 SCENARIO_SCHEMAS["inquiry_classification"] = {
     "description": (
         "InquiryOS 工业询盘多维分类：询盘类型、客户类型、行业、产品大类、采购阶段、"
-        "采购意向分 1-5、紧急度分 1-5、是否垃圾邮件；同时保留 inquiry_triage 原始结论"
+        "采购意向分 1-5、紧急度分 1-5、是否垃圾邮件、缺失信息与可报价状态；同时保留 inquiry_triage 原始结论"
     ),
     "fields": {
         "inquiry_type": {"type": "enum", "enum": [
@@ -414,12 +461,8 @@ SCENARIO_SCHEMAS["inquiry_classification"] = {
         "customer_type": {"type": "enum", "enum": [
             "manufacturer", "distributor", "trading_company", "end_user", "procurement_agent",
             "service_provider", "other", "unknown"]},
-        "industry": {"type": "enum", "enum": [
-            "machinery", "automotive", "electronics", "metal_fabrication", "construction",
-            "packaging", "energy", "other", "unknown"]},
-        "product_category": {"type": "enum", "enum": [
-            "cnc_machinery", "industrial_machinery", "spare_parts", "tools",
-            "industrial_automation", "electrical_equipment", "other", "unknown"]},
+        "industry": {"type": "enum", "enum": list(INDUSTRIES)},
+        "product_category": {"type": "enum", "enum": list(PRODUCT_CATEGORIES)},
         "buying_stage": {"type": "enum", "enum": [
             "early_research", "comparing_suppliers", "requesting_quotation", "negotiation",
             "ready_to_order", "existing_order", "after_sales", "unknown"]},
@@ -430,6 +473,7 @@ SCENARIO_SCHEMAS["inquiry_classification"] = {
         "triage_inquiry_type": {"type": "enum", "enum": _enum_values(InquiryType)},
         "triage_next_branch": {"type": "enum", "enum": _enum_values(InquiryNextBranch)},
         "triage_priority": {"type": "enum", "enum": _enum_values(PriorityLevel)},
+        **_QUOTE_SCHEMA,
     },
 }
 
